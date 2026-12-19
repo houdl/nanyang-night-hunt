@@ -1,6 +1,7 @@
 import { enterHunt } from './ui/hunt'
 import { setupParty } from './ui/party'
-import { readBest } from './game/progress'
+import { cleared, type Stage } from './game/progress'
+import { setupRoute } from './ui/route'
 import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
 import type { Appearance } from './game/character'
@@ -69,7 +70,7 @@ function refresh() {
   el('role').textContent = job.role
   const playable = job.id === 'pendekar'
   el('depart').querySelector('span')!.textContent = playable ? '进入第一关' : '切换至剑客'
-  el('notice').textContent = !playable ? '第一关仅开放马来剑客' : readBest() ? '村口夜市 · 已通关' : ''
+  el('notice').textContent = !playable ? '第一关仅开放马来剑客' : cleared(2) ? '雨后巷道 · 已通关' : cleared(1) ? '第二关已解锁 · 打开夜狩地图' : ''
   jobs.querySelectorAll('button').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.job === job.id))
   })
@@ -152,11 +153,16 @@ depart.onclick = () => {
     refresh()
     return
   }
+  launch(1)
+}
+function launch(stage:Stage) {
+  const outfit=appearance({...character,profession:'pendekar'})
   try {
-    enterHunt(appearance(character), () => audio, () => {
+    enterHunt(outfit, () => audio, map => {
       refresh()
-      depart.focus({preventScroll:true})
-    })
+      if(map) route.show()
+      else depart.focus({preventScroll:true})
+    }, undefined, stage)
   } catch (error) {
     console.error(error)
     el('notice').textContent = '无法进入场景，请检查 WebGL 支持后刷新'
@@ -168,9 +174,11 @@ const coop = setupParty(character,(party,first) => {
   enterHunt(appearance(members[party.seat]!), () => audio, () => {
     coop.exit()
     refresh()
-  }, {party, first, ally:appearance(members[1-party.seat]!)})
+  }, {party, first, ally:appearance(members[1-party.seat]!)},first.alley ? 2 : 1)
 })
 coop.open.disabled = !viewer
+const route=setupRoute(launch,coop.inviteTo)
+route.trigger.disabled=!viewer
 
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
 const camp = document.querySelector('main')!
@@ -182,6 +190,11 @@ window.addEventListener('keydown', e => {
     return
   }
   if (camp.hidden || coop.dialog.open) return
+  if (e.code==='KeyG' && !e.repeat) {
+    e.preventDefault()
+    route.trigger.click()
+    return
+  }
   if (e.code === 'KeyT' && !e.repeat) {
     e.preventDefault()
     coop.open.click()

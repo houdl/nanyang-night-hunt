@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRooms } from '../server/rooms.mjs'
-import { RULES } from '../src/game/combat.ts'
+import { ALLEY, RULES } from '../src/game/combat.ts'
 
 const idle = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
 
@@ -237,4 +237,244 @@ test('同服房间数量受限、房间号不重复，回收超时房间和连�
   peers[0].command('create')
   last.command('join', { code: peers[0].seat.code })
   assert.deepEqual(last.room.connected, [true,true])
+})
+
+function alleySession() {
+  const room = session()
+  const { a, b } = room
+  a.command('create', { stage: 2, character: { cloth: 2 } })
+  b.command('join', { code: a.seat.code, stage: 1, character: { cloth: 4 } })
+  a.command('start')
+  return room
+}
+
+const framesOf = peer => peer.packets.filter(m => m.type === 'frame')
+const eventsOf = peer => framesOf(peer).flatMap(m => m.state.events)
+
+test('房主可直接开第二关，F 仅在双方就绪后开战，短按铺沙与滑倒只同步一次', () => {
+  const { a, b, tick } = alleySession()
+  assert.equal(a.room.stage, 2)
+  assert.equal(a.room.phase, 'intro')
+  assert.deepEqual(a.room, b.room)
+  assert.deepEqual(b.room.characters.map(c => c.cloth), [2,4])
+  assert.equal(b.state.boss.maxHp, ALLEY.bossHp)
+  assert.deepEqual(b.state.shades, [])
+  a.command('ready')
+  a.input(0, { interact: true })
+  b.command('ready')
+  b.input(0, { interact: 'true' })
+  tick(30)
+  assert.equal(a.room.phase, 'ready')
+  assert.equal(b.state.time, 0)
+  assert.equal(b.state.alley.sand, 0)
+  b.input(1, { interact: true })
+  b.input(2, { interact: false })
+  assert.equal(a.room.phase, 'active')
+  tick(3)
+  assert.equal(a.state.alley.ropeX, ALLEY.ropeX)
+  assert.ok(a.state.alley.sand > 0 && a.state.alley.cooldown > 0)
+  tick(60*3)
+  assert.equal(a.state.boss.action, 'stunned')
+  assert.equal(a.state.alley.sand, 0)
+  assert.equal(a.state.player.hp, 100)
+  tick(60*6)
+  assert.deepEqual(framesOf(a), framesOf(b))
+  const effects = eventsOf(a).filter(e => e.type === 'sand' || e.type === 'slip')
+  assert.deepEqual(effects.map(e => [e.type, e.seat]), [['sand',1],['slip',0]])
+  assert.equal(effects[0].x, ALLEY.ropeX)
+  assert.ok(Math.abs(Math.hypot(effects[1].x, effects[1].z) - ALLEY.sandRadius) < 1e-6)
+})
+
+test('第二关开场任一席位断线后等真人开战，AI 代拉绳，重连后只接受新连接的输入', () => {
+  for (const index of [0,1]) {
+    const { a, b, tick, peer, advance } = alleySession()
+    const bot = [a,b][index], human = [b,a][index]
+    const actor = index ? 'partner' : 'player'
+    const { code, token } = bot.seat
+    const replacement = peer()
+    replacement.command('resume', { code, token })
+    assert.equal(replacement.seat, undefined)
+    human.command('ready')
+    bot.disconnect()
+    const offlineCount = bot.packets.length
+    tick(15)
+    assert.equal(human.room.phase, 'ready')
+    assert.equal(human.state.time, 0)
+    assert.equal(human.room.connected[index], false)
+    human.input(0, { attack: true })
+    tick(90)
+    assert.equal(bot.packets.length, offlineCount)
+    assert.equal(human.room.phase, 'active')
+    assert.ok(human.state.time > 1)
+    assert.equal(eventsOf(human).find(e => e.type === 'sand').seat, index)
+    const before = human.state
+    advance(20_000)
+    replacement.command('resume', { code, token })
+    assert.equal(replacement.seat.seat, index)
+    assert.notEqual(replacement.seat.token, token)
+    assert.deepEqual(replacement.room.connected, [true,true])
+    assert.deepEqual(replacement.state, before)
+    assert.deepEqual(replacement.state, human.state)
+    bot.input(100, { x: -1 })
+    assert.equal(bot.last('error').type, 'error')
+    replacement.input(0, { x: 1 })
+    tick(6)
+    const dx = human.state[actor].x - before[actor].x
+    assert.ok(Math.abs(dx - .1*RULES.speed) < 1e-8)
+    assert.deepEqual(replacement.state, human.state)
+    replacement.disconnect()
+    const stranger = peer()
+    stranger.command('resume', { code, token })
+    assert.equal(stranger.seat, undefined)
+    stranger.command('join', { code })
+    assert.match(stranger.last('error').message, /开战/)
+  }
+})
+
+test('第二关 30 秒到期后不能凭旧令牌取代 AI，留在房间的玩家仍可继续战斗', () => {
+  const { a, b, peer, advance, tick } = alleySession()
+  const { code, token } = b.seat
+  a.command('ready')
+  b.command('ready')
+  a.input(0, { attack: true })
+  tick(6)
+  b.disconnect()
+  const before = a.state.time
+  advance(30_000)
+  const c = peer()
+  for (const expired of [token, null]) {
+    c.command('resume', { code, token: expired })
+    assert.match(c.last('error').message, /重连/)
+    assert.equal(c.seat, undefined)
+  }
+  tick(180)
+  assert.equal(a.last('closed'), undefined)
+  assert.ok(a.state.time > before)
+  assert.deepEqual(a.room.connected, [true,false])
+  assert.ok(eventsOf(a).some(e => e.type === 'hit' && e.seat === 1 && e.target === 'boss'))
+})
+
+test('第二关托管席位已过期时，最后一名真人仍有自己的 30 秒重连期，无人在线时战斗冻结', () => {
+  const { a, b, peer, advance, tick } = alleySession()
+  const { code, token } = a.seat
+  a.command('ready')
+  b.command('ready')
+  a.input(0, { interact: true })
+  tick(6)
+  b.disconnect()
+  advance(30_000)
+  tick(3)
+  const current = a.state
+  a.disconnect()
+  tick(60)
+  advance(28_999)
+  const c = peer()
+  c.command('resume', { code, token })
+  assert.equal(c.seat.seat, 0)
+  assert.deepEqual(c.room.connected, [true,false])
+  assert.deepEqual(c.state, current)
+  tick(3)
+  assert.ok(c.state.time > current.time)
+  c.disconnect()
+  advance(30_000)
+  tick(1)
+  const d = peer()
+  d.command('resume', { code, token:c.seat.token })
+  assert.equal(d.seat, undefined)
+  assert.match(d.last('error').message, /不存在|已结束/)
+})
+
+test('第一关获胜后双方可改票，只有一致选择 next 才保留原队进入第二关开场', () => {
+  const { a, b, ready, tick } = session()
+  ready()
+  const members = a.room.characters
+  const seats = [a.seat, b.seat]
+  a.command('next')
+  b.command('next')
+  assert.equal(a.room.stage, 1)
+  // 只根据服务器快照移动、踏影和连斩，走完一次真实的首关结算。
+  for (let seq=0; seq<900 && a.room.phase !== 'settled'; seq++) {
+    const { player, partner, boss } = a.state
+    for (const [client, p] of [[a,player],[b,partner]]) {
+      const dx = boss.x-p.x, dz = boss.z-p.z, d = Math.hypot(dx,dz)
+      client.input(seq, { x: d>1.4 ? dx/d : 0, z: d>1.4 ? dz/d : 0, attack: true, dash: seq===0 })
+    }
+    tick(3)
+  }
+  assert.equal(a.state.status, 'won')
+  assert.equal(a.room.phase, 'settled')
+  a.command('next')
+  a.command('next')
+  b.command('retry')
+  assert.deepEqual(b.room.next, [true,false])
+  assert.deepEqual(b.room.retry, [false,true])
+  assert.equal(b.room.round, 1)
+  b.command('next')
+  assert.equal(b.room.round, 2)
+  assert.equal(b.room.stage, 2)
+  assert.equal(b.room.phase, 'intro')
+  assert.deepEqual(a.room, b.room)
+  assert.deepEqual(a.room.characters, members)
+  assert.deepEqual([a.seat, b.seat], seats)
+  assert.deepEqual(a.room.next, [false,false])
+  assert.deepEqual(a.room.retry, [false,false])
+  assert.equal(a.state.boss.hp, ALLEY.bossHp)
+  assert.equal(a.state.time, 0)
+  assert.deepEqual(a.state.events, [])
+  a.command('ready')
+  b.command('ready')
+  tick(60)
+  assert.equal(a.room.phase, 'ready')
+  a.input(0, { interact: true })
+  tick(3)
+  assert.equal(a.state.events[0].type, 'sand')
+  assert.deepEqual(a.state, b.state)
+})
+
+test('第一关战败不能跳关，第二关双方在线时重试须双确认，离线席位由 AI 补位再战', () => {
+  const first = session()
+  first.ready()
+  first.a.input(0, { interact: true })
+  first.tick(6)
+  assert.equal(first.a.room.phase, 'ready')
+  assert.equal(first.a.state.time, 0)
+  first.a.input(1, { attack: true })
+  first.tick(60*100)
+  assert.equal(first.a.state.status, 'lost')
+  first.a.command('next')
+  first.b.command('next')
+  assert.equal(first.a.room.stage, 1)
+  assert.equal(first.a.room.phase, 'settled')
+  assert.deepEqual(first.a.room.next, [false,false])
+
+  const { a, b, tick } = alleySession()
+  a.command('ready')
+  b.command('ready')
+  const initial = a.state
+  for (const round of [1,2]) {
+    a.input(0, { interact: true })
+    a.command('retry')
+    b.command('retry')
+    assert.equal(a.room.phase, 'active')
+    tick(60*60)
+    assert.equal(a.room.phase, 'settled')
+    assert.equal(a.state.status, 'lost')
+    a.command('next')
+    b.command('next')
+    assert.deepEqual(a.room.next, [false,false])
+    a.command('retry')
+    assert.deepEqual(a.room.retry, [true,false])
+    assert.equal(a.room.round, round)
+    if (round === 1) b.command('retry')
+    else b.disconnect()
+    assert.equal(a.room.round, round+1)
+    assert.equal(a.room.phase, 'ready')
+    assert.equal(a.room.stage, 2)
+    assert.deepEqual(a.room.retry, [false,false])
+    assert.deepEqual(a.state, initial)
+  }
+  a.input(0, { attack: true })
+  tick(120)
+  assert.equal(a.room.phase, 'active')
+  assert.equal(a.state.alley.ropeX, ALLEY.ropeX)
 })

@@ -4,6 +4,8 @@ const {sin, cos, max, PI} = Math
 const capacity = 6, rays = 12, shards = 18
 // 宽度、持续时间与轨迹随动作区分。坐标在触发瞬间固定，命中后不会追着目标跑。
 const styles = {
+  sand:    { color:0xffbe64, life:.72, scale:1.28, height:.18 },
+  oil:     { color:0xc07cff, life:.52, scale:1.21, height:.21 },
   cut:     { color:0xffac36, life:.39, scale:1, height:1.02 },
   strong:  { color:0xff9226, life:.55, scale:1.38, height:.98 },
   draw:    { color:0xffbe4c, life:.5, scale:.75, height:1.22 },

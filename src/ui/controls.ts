@@ -8,7 +8,8 @@ const moveKeys = ['KeyA', 'KeyD', 'KeyW', 'KeyS']
 const turnKeys = ['ArrowLeft', 'ArrowRight']
 
 // 按键和触摸共用一次性技能队列，避免低帧率下漏掉快速点击。
-export function controls(root: HTMLElement, pause: () => void) {
+export function controls(root: HTMLElement, pause: () => void, alley=false) {
+  const bindings: Record<string, Skill> = alley ? { ...skills, KeyF:'interact' } : skills
   const abort = new AbortController()
   const opts = { signal: abort.signal }
   const field = root.querySelector('canvas')!
@@ -36,11 +37,11 @@ export function controls(root: HTMLElement, pause: () => void) {
       if (!e.repeat) pause()
       return
     }
-    if (!enabled() || !(skills[e.code] || moveKeys.includes(e.code) || turnKeys.includes(e.code))) return
+    if (!enabled() || !(bindings[e.code] || moveKeys.includes(e.code) || turnKeys.includes(e.code))) return
     e.preventDefault()
     if (e.repeat) return
     keys.add(e.code)
-    if (skills[e.code]) pending.add(skills[e.code])
+    if (bindings[e.code]) pending.add(bindings[e.code])
   }, opts)
   window.addEventListener('keyup', e => keys.delete(e.code), opts)
   field.addEventListener('contextmenu', e => e.preventDefault(), opts)
@@ -116,6 +117,7 @@ export function controls(root: HTMLElement, pause: () => void) {
       x: x*c + z*s, z: z*c - x*s,
       attack: attacks.size > 0 || keys.has('KeyJ') || pending.has('attack'),
       dodge: pending.has('dodge'), counter: pending.has('counter'), dash: pending.has('dash'),
+      ...(alley ? {interact:pending.has('interact')} : {}),
     }
     pending.clear()
     // 慢动作里玩家看到破阵就会按 J。踏影收势前短按的这一剑留到落脚时执行。

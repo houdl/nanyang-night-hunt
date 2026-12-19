@@ -1,5 +1,6 @@
 import { appearance } from '../game/character'
 import type { Character } from '../game/character'
+import type { Stage } from '../game/progress'
 import type { Battle } from '../game/combat'
 import { fromMySeat } from '../game/duo'
 import type { Party, Room, Seat } from '../game/duo'
@@ -42,7 +43,12 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   const web = ['http:','https:'].includes(location.protocol)
   let socket: WebSocket | undefined, ticket:Ticket|undefined, party:Party|undefined
   let host:string|null = null, seq = 0, retryUntil = 0, timer = 0
-  let inBattle = false
+  let inBattle = false, stage: Stage=1
+  function showStage(id:Stage) {
+    stage=id
+    dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
+    entry.querySelector('p')!.textContent=id===2?'两位剑客拉绳铺沙，合力讨伐油鬼仔':'两位马来剑客，共同讨伐小鬼'
+  }
 
   function busy(pending:boolean) {
     create.disabled = pending
@@ -83,6 +89,7 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   function lobby() {
     if (!party) return
     const {room,seat,online}=party
+    showStage(room.stage ?? 1)
     const owner = seat===0
     entry.hidden = true
     hall.hidden = false
@@ -96,7 +103,7 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
     })
     const invite = byId('invite-info')
     invite.hidden = !owner || !!room.characters[1]
-    link.value = (host || location.origin)+'/?room='+party.code
+    link.value = (host || location.origin)+'/?room='+party.code+(room.stage===2?'&stage=2':'')
     invite.querySelector('label')!.textContent = host ? '将链接发给同一网络的伙伴' : '仅限本机，另开一个标签页即可联调'
     byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
     const full = online && room.connected.every(Boolean)
@@ -163,7 +170,7 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
     channel.onopen = () => {
       if (socket!==channel) return
       const msg = ticket ? {type:'resume',code:ticket.code,token:ticket.token} :
-        {type:code.value?'join':'create',code:code.value,character}
+        {type:code.value?'join':'create',code:code.value,character,stage}
       channel.send(JSON.stringify(msg))
     }
     channel.onmessage = event => {
@@ -186,7 +193,7 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   }
   function requestRoom() {
     busy(true)
-    status.textContent='正在连接夜市…'
+    status.textContent='正在连接房间…'
     connect()
   }
   create.onclick = () => { code.value=''; requestRoom() }
@@ -204,11 +211,18 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   start.onclick = () => party?.send('start')
   byId('exit-room').onclick = byId('dismiss').onclick = exit
   dialog.oncancel = e => { e.preventDefault(); exit() }
-  open.onclick = () => menu()
+  function inviteTo(id:Stage) {
+    code.value=''
+    showStage(id)
+    menu()
+  }
+  open.onclick = () => inviteTo(1)
   const url = new URL(location.href)
   const invite = url.searchParams.get('room')
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   if (web && invite && /^\d{6}$/.test(invite)) {
+    showStage(url.searchParams.get('stage')==='2' ? 2 : 1)
+    url.searchParams.delete('stage')
     code.value=invite
     url.searchParams.delete('room')
     history.replaceState(null,'',url)
@@ -219,5 +233,5 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
     busy(true)
     connect()
   }
-  return {dialog,open,exit}
+  return {dialog,open,exit,inviteTo}
 }

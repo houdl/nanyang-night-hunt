@@ -1,0 +1,63 @@
+#map-open { pointer-events:auto; margin-left:auto; display:flex; align-items:center; height:40px; gap:9px; margin-right:22px; color:var(--gold); font:600 16px var(--serif); letter-spacing:.09em }
+#map-open:hover,#map-close:hover,#map-invite:hover { color:white }
+#map-open + #coop { margin-left:0 }
+#map-open kbd { font-size:11px }
+#route { width:100vw; height:100svh; max-width:none; max-height:none; border:0; margin:0; padding:0; color:#fff0cc; background:radial-gradient(ellipse at 28% 52%,#104353,#071f2c 49%,#03121d 85%); overflow:auto }
+#route::backdrop { background:#051621 }
+.route-top,.route-top>div,.map-layout,.map-band { display:flex; align-items:center }
+.route-top { position:absolute; top:6%; width:100%; padding:0 var(--pad); justify-content:space-between; z-index:2 }
+.route-top>div { gap:15px }
+.route-top img { width:clamp(34px,3vw,55px) }
+.route-top h2 { font-size:clamp(24px,2.1vw,40px); letter-spacing:.16em; line-height:1.1 }
+.route-top small { font-size:10px; letter-spacing:.18em }
+#map-close,#map-invite { color:var(--gold); font:600 16px var(--serif); letter-spacing:.15em; padding:11px }
+#route kbd { font:12px system-ui; letter-spacing:0 }
+.map-layout { gap:3vw; min-height:100%; padding:116px 6vw 74px 2vw }
+#islands { position:relative; flex:1; aspect-ratio:1.6; background:radial-gradient(ellipse,#15454d44 15%,transparent 70%) }
+#islands button { position:absolute; transform:translate(-50%,-20px); color:#ffdea0; display:grid; justify-items:center; gap:7px }
+#islands button span { display:grid; place-items:center; background:#0a2233; border:1px solid currentColor; box-shadow:0 0 0 3px #09232e,inset 0 0 0 3px #09232e,0 0 22px #021421; width:40px; height:40px; border-radius:50%; font:700 19px var(--serif) }
+#islands button strong { font:700 clamp(15px,1.3vw,22px) var(--serif); letter-spacing:.13em; text-shadow:0 2px 4px black; padding:5px 18px; background:linear-gradient(90deg,transparent,#021827f5 19% 81%,transparent); white-space:nowrap }
+#islands .future { color:#b0c1c3 }
+#islands .passed { color:#89f6cf }
+#islands [aria-pressed=true],#islands button:hover { color:#fff1bf }
+#islands [aria-pressed=true] span { background:linear-gradient(135deg,#fff1bc,#e4b45e); color:#291c15; border-color:#ffe2a3; box-shadow:0 0 0 3px #522e16,0 0 0 5px #f9d68d,0 0 30px 6px #efc471aa }
+#stage-info { width:min(25vw,440px) }
+#map-meta { color:var(--gold); font:600 clamp(13px,1.1vw,19px) var(--serif); letter-spacing:.12em }
+#map-name { font-size:clamp(37px,4.2vw,82px); margin:14px 0; letter-spacing:.1em }
+.map-band { gap:7px; margin:23px 0; color:var(--gold) }
+.map-band:before,.map-band:after { content:''; flex:1; height:1px; background:linear-gradient(90deg,transparent,#b18b4e) }
+.map-band:after { transform:rotate(180deg) }
+.map-band i { width:8px; height:8px; background:currentColor; transform:rotate(45deg) }
+#map-enemy { font:700 22px var(--serif); margin:0 0 14px; letter-spacing:.1em }
+#map-enemy em { color:var(--gold); font:14px Georgia,serif; text-transform:uppercase; margin-left:4px }
+#map-brief { font-size:clamp(14px,1.1vw,20px); line-height:1.95; color:#d2dfe0; min-height:6em; letter-spacing:.06em }
+#map-status { color:#88e4d6; font-size:14px; margin:24px 0 13px }
+#map-invite { margin-top:10px; width:100%; padding:14px; border:1px solid #e9c47860; background:#17384677 }
+#map-start { font-size:clamp(17px,1.42vw,24px) }
+.map-guide { position:absolute; bottom:6%; width:62%; text-align:center; color:#a9bdc0; font-size:13px }
+@media (max-width:920px) {
+  #map-open { margin-right:10px; font-size:13px; gap:4px; letter-spacing:0 }
+  #map-open kbd { display:none }
+  #stage-info { width:32vw }
+  .map-layout { padding:94px 4vw 60px 1vw }
+  #map-enemy em { font-size:12px }
+  #islands button strong { padding:4px 9px; font-size:13px }
+}
+@media(max-width:650px) {
+  #map-open { position:absolute; top:55px; right:0; height:34px; margin-right:0; background:#0a2634dc; border:1px solid #efc78066; padding:0 8px }
+  #map-open svg { width:17px }
+  #map-open + #coop { margin-left:auto }
+  .map-layout { flex-direction:column; padding:94px 0 34px; gap:26px; justify-content:center }
+  #islands { flex:none; width:100% }
+  #islands button { transform:translate(-50%,-15px); gap:5px }
+  #islands button span { width:30px; height:30px; font-size:15px }
+  .route-top { top:22px }
+  #stage-info { width:88% }
+  #map-name { font-size:31px; margin:12px 0 }
+  .map-band,.map-guide { display:none }
+  #map-enemy { font-size:17px; margin-bottom:6px }
+  #map-brief { min-height:0; line-height:1.7 }
+  #map-status { margin:14px 0 10px }
+}
+@media(pointer:coarse) { .map-guide,#route kbd,#map-open kbd { display:none } }
+@media(max-height:599px) and (min-width:651px) { .map-guide { display:none } .route-top { top:18px } .map-layout { min-height:0; padding:80px 4vw 28px 1vw } }

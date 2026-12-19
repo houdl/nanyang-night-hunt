@@ -4,7 +4,7 @@ import { controls } from '../src/ui/controls.ts'
 import { createBattle, stepBattle } from '../src/game/combat.ts'
 
 // 最小化模拟浏览器事件，键盘输入直接接入实际战斗循环。
-function setup(t) {
+function setup(t,alley=false) {
   globalThis.window = new EventTarget()
   const field = new EventTarget()
   const hud = { inert: false }
@@ -13,13 +13,32 @@ function setup(t) {
     querySelector: selector => ({ canvas: field, '#stick': stick, '#hud': hud })[selector],
     querySelectorAll: () => [],
   })
-  const pad = controls(root, () => { hud.inert = !hud.inert; pad.reset() })
+  const pad = controls(root, () => { hud.inert = !hud.inert; pad.reset() }, alley)
   t.after(() => { pad.dispose(); delete globalThis.window })
   const key = (code, type='keydown', extra={}) => window.dispatchEvent(
     Object.assign(new Event(type, {cancelable:true}), {code, ...extra}))
   const tap = code => { key(code); key(code,'keyup') }
   return {pad, key, tap, field}
 }
+
+test('第二关 F 拉绳只触发一次，暂停清除待处理的操作', t => {
+  const {pad,key,tap} = setup(t,true)
+  key('KeyF')
+  assert.equal(pad.read().interact,true)
+  key('KeyF','keydown',{repeat:true})
+  assert.equal(pad.read().interact,false)
+  key('KeyF','keyup')
+  tap('KeyF')
+  tap('KeyP')
+  tap('KeyP')
+  assert.equal(pad.read().interact,false)
+})
+
+test('第一关 F 不触发机关', t => {
+  const {pad,tap} = setup(t)
+  tap('KeyF')
+  assert.equal(pad.read().interact,undefined)
+})
 
 test('仅用 E、J、Q 可从三影开场打到首关胜利', t => {
   const {pad, key, tap} = setup(t)

@@ -1,0 +1,168 @@
+import * as T from 'three'
+import { disposeModel } from './surfaces.js'
+
+// 斜俯视海图。岛屿、建筑、椰林、灯窗和山脊都写入同一批三角面。
+const islands = [
+  [-5,3.38,2.3,1.77], [-.82,2.71,2.57,2.2], [4.31,3.09,2.32,1.74],
+  [5.15,-1.67,2.23,2.24], [.82,-3.54,2.48,2.18], [-4.28,-2.27,2.86,2.33],
+]
+export function archipelago() {
+  const positions=[],colors=[]
+  let seed=4961
+  const random=()=> (seed=seed*16807%2147483647)/2147483647
+  const color=new T.Color()
+  function side(a,b,c,tint,shade=1,d){
+    color.setHex(tint).multiplyScalar(shade)
+    for(const p of d?[a,b,c,a,c,d]:[a,b,c]){
+      positions.push(...p)
+      colors.push(color.r,color.g,color.b)
+    }
+  }
+  function column(x,y,z,w,h,top,tint,depth=1,n=7){
+    const ring=(i,r,height)=>[x+Math.sin(i*6.283185/n)*r,height,z+Math.cos(i*6.283185/n)*depth*r]
+    for(let i=0;i<n;i++){
+      const a=ring(i,w,y), b=ring(i+1,w,y), c=ring(i+1,top,y+h), d=ring(i,top,y+h)
+      side(a,b,c,tint,.65+.34*Math.cos(i*6.283/n+1),d)
+      if(top)side(d,c,[x,y+h,z],tint)
+    }
+  }
+  function palm(x,z,h){
+    column(x,.28,z,.04,h,.025,0xa37744)
+    for(let i=0;i<7;i++){
+      const a=i*2.4
+      const tip=(d,y,shift=0)=>[x+h*d*Math.sin(a+shift),.28+h*(1+y),z+h*d*Math.cos(a+shift)]
+      side(tip(0,0),tip(.42,.16,.29),tip(.83,-.07),0x338c74,.74+.35*random(),tip(.42,.23))
+      side(tip(0,0),tip(.42,.23),tip(.83,-.07),0x91bf71,.68+.32*random(),tip(.42,.13,-.22))
+    }
+  }
+  function house(x,z,s,roof){
+    const corner=(u,v,t)=>[x+u*s,.28+v*s,z+t*s]
+    for(const sign of [-1,1]){
+      side(corner(-.5,0,sign*.4),corner(.5,0,sign*.4),corner(.5,.72,sign*.4),0x99634b,.83,corner(-.5,.72,sign*.4))
+      side(corner(-.65,.62,sign*.53),corner(.65,.62,sign*.53),corner(.65,1.07,0),roof,sign>0?1:.65,corner(-.65,1.07,0))
+      side(corner(sign*.5,0,-.4),corner(sign*.5,0,.4),corner(sign*.5,.72,.4),0x724330,1,corner(sign*.5,.72,-.4))
+      side(corner(sign*.5,.66,-.4),corner(sign*.5,.66,.4),corner(sign*.5,1.07,0),0xebae65)
+      for(const u of [-.32,0,.32]) side(corner(u-.08,.17,.41),corner(u+.08,.17,.41),corner(u+.08,.45,.41),0xffd875,1.6,corner(u-.08,.45,.41))
+    }
+  }
+  for(const [id,[x,z,rx,rz]] of islands.entries()){
+    const contour=Array.from({length:32},(_,i)=> {
+      const a=i*Math.PI/16, r=.84+.17*random()+.058*Math.sin(a*4+id)
+      return [rx*Math.cos(a)*r,rz*Math.sin(a)*r]
+    })
+    const at=(i,y,r)=>[x+contour[i%32][0]*r,y,z+contour[i%32][1]*r]
+    for(let i=0;i<32;i++){
+      side(at(i,.01,1.13),at(i+1,.01,1.13),at(i+1,.02,1),0x208687,.64+.25*random(),at(i,.02,1))
+      side(at(i,.02,1),at(i+1,.02,1),at(i+1,.08,.94),0xe6bb72,.67,at(i,.08,.94))
+      side(at(i,.08,.94),at(i+1,.08,.94),at(i+1,.28,.84),0x294e47,.6+.5*random(),at(i,.28,.84))
+      side(at(i,.28,.84),at(i+1,.28,.84),[x,.28,z],id===1 ? 0x44757b:0x287465,.68+.26*random())
+      if(i%3===0) {
+        const [u,,v]=at(i,0,1.22+.1*random())
+        column(u,.01,v,.08+.08*random(),.14,.039,0x47736c)
+      }
+    }
+    for(let i=0;i<20;i++){
+      const a=2.4*i
+      const u=x+rx*(.48+.22*random())*Math.sin(a),v=z+rz*.59*Math.cos(a)
+      if (v>z && Math.abs(u-x)<1.06) continue
+      if(i%4===0 || id===3) palm(u,v,.4+random()*.59)
+      else column(u,.28,v,.26,.33+random()*.46,.07,random()>.5?0x31956a:0x16725b)
+    }
+    if(id<3){
+      for(let i=0;i<5;i++) house(x+.56*(i%3-1),z-.26-.56*Math.floor(i/3),id===1?.55:.43,id===1?0xc45268:0xde7b46)
+      if(id===1) for(let i=0;i<3;i++){
+        column(x+.61,.24+.49*i,z-.76,.28,.52,.22,0xe7b16f,1,5)
+        column(x+.61,.68+.49*i,z-.76,.47,.29,.06,0xc54c43,1,5)
+      }
+    }
+    if(id===4 || id===5){
+      for(let i=0;i<4;i++) {
+        const peak=i===2 ? 1.65 : .91
+        column(x+i*.57-1,.28,z-.52,.74,peak,.08,0x41857e)
+        column(x+i*.57-1,.28+peak*.72,z-.52,.27,.32*peak,0,0xa8c1a2)
+      }
+      if(id===5) column(x,.285,z+.27,1.16,.018,1.16,0x189eac,.55,16)
+    }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}))
+}
+
+export function chart(canvas, pins) {
+  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true})
+  const scene=new T.Scene(),camera=new T.OrthographicCamera(-8,8,5,-5,.1,80)
+  camera.position.set(0,20,15)
+  camera.lookAt(0,0,0)
+  camera.updateMatrixWorld()
+  const sea=new T.Mesh(new T.PlaneGeometry(18,14),new T.ShaderMaterial({
+    transparent:true,uniforms:{t:{value:0}},
+    vertexShader:`varying vec2 v; void main(){v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`
+      varying vec2 v; uniform float t;
+      void main(){
+        vec2 q=v-.5;
+        float bands=sin(q.y*367.+sin(22.*q.x+t)+t);
+        float wave=smoothstep(.92,1.,bands)*smoothstep(.1,1.,sin(q.x*71.+sin(154.*q.y)-t));
+        float ink=.065*wave+.016*sin(13.*v.y+6.*v.x+t*.36);
+        gl_FragColor=vec4(vec3(.03,.25,.32)+vec3(ink,2.*ink,1.6*ink),1.-smoothstep(.27,.51,length(q)));
+      }`,
+  }))
+  sea.rotation.x=-Math.PI/2
+  const ring=new T.Mesh(new T.RingGeometry(.74,.78,56),new T.MeshBasicMaterial({color:0xffce77,transparent:true,depthWrite:false}))
+  ring.rotation.x=-Math.PI/2
+  const dots=new T.InstancedMesh(new T.OctahedronGeometry(.044),new T.MeshBasicMaterial({color:0xf4c97b}),60)
+  let n=0
+  islands.forEach(([x,z],i)=>{
+    const point=new T.Vector3(x,.39,z+.32).project(camera)
+    pins[i].style.left=(point.x+1)*50+'%'
+    pins[i].style.top=(1-point.y)*50+'%'
+    if(!i)return
+    const [a,b]=islands[i-1]
+    for(let k=1;k<=11;k++){
+      const f=k/12
+      dots.setMatrixAt(n++,new T.Matrix4().makeTranslation(a+(x-a)*f,.36,b+(z-b)*f+.32+.29*Math.sin(f*Math.PI)))
+    }
+  })
+  dots.count=n
+  scene.add(sea,archipelago(),dots,ring)
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+  let frame=0,last=-Infinity
+  function render(t){
+    sea.material.uniforms.t.value=t*.00065
+    const phase=(t%1800)/1800
+    ring.scale.setScalar(.81+.77*phase)
+    ring.material.opacity=.92*(1-phase)
+    renderer.render(scene,camera)
+  }
+  function animate(t){
+    if(t-last>=50){render(t);last=t}
+    frame=requestAnimationFrame(animate)
+  }
+  function resize(){
+    const {clientWidth:w,clientHeight:h}=canvas
+    if(!w||!h)return
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.65))
+    renderer.setSize(w,h,false)
+    render(0)
+  }
+  const observer=new ResizeObserver(resize)
+  observer.observe(canvas)
+  resize()
+  if(!reduced)frame=requestAnimationFrame(animate)
+  return {
+    select(i){
+      const [x,z]=islands[i]
+      ring.position.set(x,.38,z+.32)
+      render(0)
+    },
+    dispose(){
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      disposeModel(scene)
+      renderer.dispose()
+      renderer.forceContextLoss()
+    },
+  }
+}

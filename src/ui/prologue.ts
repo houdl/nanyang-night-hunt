@@ -11,7 +11,11 @@ const notes = [
   [INTRO.arrival, 220, .58, .05], [INTRO.landing, 86, .82, .14], [INTRO.landing, 130, .62, .08],
   [INTRO.split, 294, .45, .042], [INTRO.split+.16, 440, .5, .043], [INTRO.split+.32, 587, .6, .041],
 ]
-export function prologue(root: HTMLElement, sound: () => AudioContext | undefined, skip: () => void) {
+export function prologue(root: HTMLElement, sound: () => AudioContext | undefined, skip: () => void, alley=false) {
+  const scenes = alley ? [
+    {...cards[0],sub:'第二关',title:'雨后巷道',caption:'LORONG HUJAN'},
+    {...cards[1],sub:'潜行者',title:'油鬼仔',caption:'ORANG MINYAK'},
+  ] : cards
   const screen=root.querySelector<HTMLElement>('#prologue')!
   const card=screen.querySelector<HTMLElement>('#scene-card')!
   const line=screen.querySelector<HTMLElement>('#scene-line')!
@@ -43,7 +47,7 @@ export function prologue(root: HTMLElement, sound: () => AudioContext | undefine
   return {
     draw(t:number){
       screen.hidden=false
-      const shot=cards.find(s=>t>=s.start && t<s.end)
+      const shot=scenes.find(s=>t>=s.start && t<s.end)
       card.hidden=!shot
       if (shot) {
         if (card.dataset.side!==shot.side) {

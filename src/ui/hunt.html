@@ -20,12 +20,12 @@
     </div>
   </div>
   <div id="ally" hidden>
-    <div><i></i><strong>队友</strong><span id="ally-hp"></span></div>
+    <div><i></i><strong id="ally-name">队友</strong><span id="ally-hp"></span></div>
     <div class="track"><i id="ally-bar"></i></div>
     <small id="battle-code"></small>
   </div>
   <div id="enemy">
-    <div class="enemy-title"><span id="rage" hidden>狂暴</span>小鬼 <em>TOYOL</em><span id="boss-txt"></span></div>
+    <div class="enemy-title"><span id="rage" hidden>狂暴</span><strong id="boss-name">小鬼</strong> <em id="boss-title">TOYOL</em><span id="boss-txt"></span></div>
     <div class="track"><i id="boss-hp"></i></div>
     <div class="track poise"><i id="stagger"></i></div>
     <p id="intent"></p>
@@ -33,10 +33,11 @@
   <div id="battle-tools">
     <button id="pause" aria-label="暂停" title="暂停 / P / Esc"><svg viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="3"/></svg></button>
   </div>
-  <div class="location"><span>壹</span>村口夜市 <time id="timer">00:00</time></div>
+  <div class="location"><span id="stage-no">壹</span><b id="stage-name">村口夜市</b> <time id="timer">00:00</time></div>
   <div id="hint" role="status"></div>
   <div class="desktop-guide"><kbd>W A S D</kbd> 移动 <b>·</b> <kbd>← →</kbd> 视角 <b>·</b> <kbd>P</kbd> <span id="pause-label">暂停</span></div>
   <div id="stick" aria-label="移动摇杆"><i></i></div>
+  <button hidden id="pull-rope" data-action="interact" aria-keyshortcuts="F" aria-label="拉绳铺沙"><kbd>F</kbd><span>拉绳铺沙</span></button>
   <div id="actions">
     <button data-action="dodge" aria-label="闪避" aria-keyshortcuts="Space" title="闪避 · 可指定方向，消耗独立冷却">
       <i><svg viewBox="0 0 32 32"><path d="M4 21h9L27 7l-2 10-10 9H8m-5-10h10l7-8H10m-5 4h7"/></svg></i><kbd>空格</kbd><span>闪避</span>
@@ -55,12 +56,13 @@
 <div id="sync-status" role="status" hidden></div>
 <div id="curtain" hidden>
   <section role="dialog" aria-labelledby="result" aria-modal="true">
-    <p>第一关　·　村口夜市</p>
+    <p id="result-place">第一关　·　村口夜市</p>
     <h2 id="result"></h2>
     <div class="divider"><i></i></div>
     <p id="result-note"></p>
     <p id="record"></p>
     <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>
+    <button hidden class="primary" id="next-stage">前往第二关</button>
     <button class="primary" id="retry">重新挑战 <kbd>↵</kbd></button>
     <button id="return">返回营地 <kbd>B</kbd></button>
   </section>

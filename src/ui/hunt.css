@@ -187,3 +187,33 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   #ally .track { display:none }
   #sync-status { top:calc(var(--top) + 146px); font-size:13px }
 }
+
+/* 第二关的机关提示锚定最近的拉绳，和技能按钮共用输入队列。 */
+#pull-rope {
+  position:absolute; transform:translate(-50%,-50%); pointer-events:auto;
+  padding:8px 13px; color:#ffe2a1; background:#181321e8; border:1px solid #ffd284;
+  box-shadow:0 0 16px #f9ac4d55; font:600 14px var(--serif); white-space:nowrap;
+  display:flex; align-items:center; gap:9px; letter-spacing:.1em;
+}
+#pull-rope:after { position:absolute; content:''; top:100%; left:50%; transform:translate(-50%,0); border:6px solid transparent; border-top-color:#ffd284 }
+#pull-rope:disabled { pointer-events:none; font-size:12px; padding:4px 8px; border-color:#ffc77688; color:#f8d28a; background:#060f27cc; box-shadow:none }
+#pull-rope:disabled kbd { display:none }
+#pull-rope:active { background:#694127 }
+.alley #scene-card[data-side=right] { color:#ffd589 }
+.alley #scene-caption { letter-spacing:.34em }
+.alley .enemy-title { letter-spacing:.09em; white-space:nowrap }
+.alley .enemy-title em { font-size:clamp(10px,1vw,14px); letter-spacing:.09em }
+.alley .location b { font-weight:inherit }
+.alley #intent.warning { color:#ffbc87 }
+#curtain button:disabled { opacity:.62 }
+#curtain #retry:not(.primary) { color:var(--gold); margin-top:8px }
+@media(max-width:860px) {
+  #pull-rope { padding:7px 10px; font-size:12px }
+  .alley .enemy-title em { display:none }
+}
+@media(pointer:coarse) { #pull-rope kbd { display:none } }
+@media(max-width:640px) {
+  .alley #battle-code { display:none }
+  .alley #scene-card[data-side=right] { top:58%; right:6% }
+  .alley #scene-caption { font-size:11px }
+}

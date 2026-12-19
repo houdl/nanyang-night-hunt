@@ -12,6 +12,14 @@ export const RULES = {
   duoBossHp: 880, playerSpacing: 1.15,
 } as const
 
+// 雨后巷道的两根绳索共用一袋沙。预警宽度为直径，lockAt 是蓄力动作的进度。
+export const ALLEY = {
+  ropeX: 2.6, ropeZ: 4, reach: 1.9, sandRadius: 2.45, sandTime: 4, cooldown: 8,
+  bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 3,
+  windup: 1.5, firstWindup: 2.05, rageWindup: 1.1, damage: 24, rageDamage: 30,
+  oilDamage: .55, oilStagger: .45,
+} as const
+
 const formation = [[0, .1], [-2.2, -1.35], [2.2, -1.35]]
 const combo = [
   { duration: .4, damage: 10, stagger: 4 },
@@ -40,10 +48,11 @@ export type Shade = Point & {
 }
 export type BattleInput = Point & {
   attack: boolean, dodge: boolean, counter: boolean, dash: boolean
+  interact?: boolean
 }
 export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
-    | 'shatter' | 'break'
+    | 'shatter' | 'break' | 'sand' | 'slip'
   target: 'player' | 'boss'
   seat?: Seat
   amount?: number
@@ -52,6 +61,7 @@ export type BattleEvent = {
 export type Battle = {
   time: number, status: 'playing' | 'won' | 'lost', player: Player, partner?: Player, boss: Boss
   shades: Shade[], shattered: number
+  alley?: { sand: number, cooldown: number, ropeX: number, hits: number }
   orb: (Point & { amount: number, readyAt: number, seat?: Seat }) | null
   events: BattleEvent[]
 }
@@ -78,12 +88,16 @@ export function createBattle({ opening = false } = {}): Battle {
   }
 }
 
-export function createDuoBattle(): Battle {
-  const state = createBattle({ opening: true })
+function pair(opening: boolean, hp: number) {
+  const state = createBattle({ opening })
   state.player.x = -RULES.playerSpacing
-  state.partner = { ...state.player, x: RULES.playerSpacing }
-  state.boss.maxHp = state.boss.hp = RULES.duoBossHp
+  state.boss.maxHp = state.boss.hp = hp
   state.boss.targetSeat = 0
+  return { ...state, partner: { ...state.player, x: RULES.playerSpacing } }
+}
+
+export function createDuoBattle(): Battle {
+  const state = pair(true, RULES.duoBossHp)
   // 中、左两只扑向左侧出生点，右边一只扑向右侧。出招后路径不随玩家改变。
   for (const shade of state.shades) {
     const target = shade.x > 0 ? state.partner : state.player
@@ -92,6 +106,22 @@ export function createDuoBattle(): Battle {
     shade.targetZ = target.z
   }
   return state
+}
+
+export function createAlleyBattle(): Battle {
+  const state = pair(false, ALLEY.bossHp)
+  state.alley = { sand: 0, cooldown: 0, ropeX: 0, hits: 0 }
+  pose(state.boss, 'chase', .35)
+  return state
+}
+
+export function nearRope(p: Point) {
+  return Math.hypot(Math.abs(p.x) - ALLEY.ropeX, p.z - ALLEY.ropeZ) <= ALLEY.reach
+}
+
+export function canPullSand(state: Battle, p: Player) {
+  return state.status === 'playing' && state.alley?.cooldown === 0 && p.hp > 0 && nearRope(p)
+    && (p.action === 'idle' || p.action === 'run' || p.action === 'attack' || p.progress === 1)
 }
 
 function emit(state: Battle, p: Player, event: BattleEvent) {
@@ -128,6 +158,11 @@ function cooldown(remaining: number, dt: number) {
 function hurtBoss(state: Battle, p: Player, damage: number, stagger: number) {
   const { boss: b } = state
   const weak = b.action === 'stunned'
+  // 油层使正面硬拼效率较低。引滑、闪开或格挡后的破绽期可打出完整伤害。
+  if (state.alley && !weak && b.action !== 'recover') {
+    damage *= ALLEY.oilDamage
+    stagger = Math.round(stagger * ALLEY.oilStagger)
+  }
   const amount = Math.min(b.hp, Math.round(damage * (weak ? RULES.weaknessBonus : 1)))
   b.hp -= amount
   emit(state, p, { type: 'hit', target: 'boss', amount })
@@ -387,7 +422,146 @@ function updateShades(state: Battle) {
 function resumeChase(state: Battle) {
   const { boss: b, player, partner } = state
   if (partner) b.targetSeat = partner.hp && (!player.hp || b.targetSeat === 0) ? 1 : 0
-  pose(b, 'chase')
+  pose(b, 'chase', state.alley ? .65 : 1)
+}
+
+// 拉绳按席位顺序结算。先扣上一帧的计时，同帧双拉也只会铺一次沙。
+function updateSand(state: Battle, first: BattleInput, second: BattleInput | undefined, dt: number) {
+  const { alley, player, partner } = state
+  if (!alley) return
+  alley.sand = cooldown(alley.sand, dt)
+  alley.cooldown = cooldown(alley.cooldown, dt)
+  const puller = first.interact && canPullSand(state, player) ? player :
+    partner && second?.interact && canPullSand(state, partner) ? partner : null
+  if (!puller) return
+  alley.sand = ALLEY.sandTime
+  alley.cooldown = ALLEY.cooldown
+  alley.ropeX = Math.sign(puller.x) * ALLEY.ropeX
+  emit(state, puller, { type: 'sand', target: 'player', x: alley.ropeX, z: ALLEY.ropeZ })
+}
+
+const center = { x: 0, z: 0 }
+
+// 线段首次进入圆的比例。滑行每步都扫过整段距离，也用于伙伴判断预警线。
+function crossing(from: Point, toX: number, toZ: number, point: Point, radius: number) {
+  const x = from.x - point.x, z = from.z - point.z
+  const outside = x*x + z*z - radius*radius
+  if (outside <= 0) return 0
+  const dx = toX - from.x, dz = toZ - from.z
+  const ahead = -x*dx - z*dz, length2 = dx*dx + dz*dz
+  const discriminant = ahead*ahead - length2*outside
+  if (ahead <= 0 || discriminant < 0) return Infinity
+  const fraction = (ahead - Math.sqrt(discriminant)) / length2
+  return fraction <= 1 ? fraction : Infinity
+}
+
+// 当前路线上的沙地是否能先于接触玩家截住滑行，计入沙地消退时间。
+export function sandProtects(state: Battle, player: Player): boolean {
+  const { boss:b, alley } = state
+  if (!alley?.sand || b.action!=='windup') return false
+  const at = crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)
+  const contactAt = crossing(b,b.targetX,b.targetZ,player,ALLEY.slideWidth/2)
+  const length = Math.hypot(b.targetX-b.x,b.targetZ-b.z)
+  return at<=1 && at<=contactAt &&
+    alley.sand > b.duration*(1-b.progress)+at*Math.max(.14,length/ALLEY.slideSpeed)+1/60
+}
+
+// 预警延伸到剑客身后，沿射线截到场地边界，避免贴边时改变滑行方向。
+function aimSlide(b: Boss, p: Player) {
+  b.yaw = heading(b, p)
+  const dx = Math.sin(b.yaw), dz = Math.cos(b.yaw)
+  const dot = b.x*dx + b.z*dz
+  const wall = Math.sqrt(Math.max(0, dot*dot + ARENA_RADIUS**2 - b.x*b.x - b.z*b.z)) - dot
+  const length = Math.min(Math.max(0, wall), Math.max(8, distance(b, p) + 2.8))
+  b.targetX = b.x + dx*length
+  b.targetZ = b.z + dz*length
+}
+
+function slide(state: Battle, target: Player, fraction: number) {
+  const { boss: b, player, partner, alley } = state
+  if (!alley) return
+  const dx = (b.targetX-b.x)*fraction, dz = (b.targetZ-b.z)*fraction
+  const entry = (p: Point, radius: number) => crossing(b, b.x+dx, b.z+dz, p, radius)
+  const stop = alley.sand ? entry(center, ALLEY.sandRadius) : Infinity
+  // 油鬼仔能穿过两人。按先后判定拦截与沙地，每名剑客每轮最多受击一次。
+  const hits = []
+  for (const p of [player, partner]) {
+    const bit = p === player ? 1 : 2
+    if (!p?.hp || p.action === 'dodge' || (alley.hits & bit)) continue
+    const at = entry(p, ALLEY.slideWidth/2)
+    if (at < stop) hits.push({ p, bit, at })
+  }
+  for (const { p, bit, at } of hits.sort((a,b) => a.at-b.at)) {
+    if (p.action === 'guard') {
+      b.x += dx*at
+      b.z += dz*at
+      parry(state, p)
+      pose(b, 'recover', 1.15)
+      return
+    }
+    alley.hits |= bit
+    hurtPlayer(state, p, b.enraged ? ALLEY.rageDamage : ALLEY.damage)
+    if (state.status === 'lost') {
+      b.x += dx*at
+      b.z += dz*at
+      return
+    }
+  }
+  b.x += dx*Math.min(stop, 1)
+  b.z += dz*Math.min(stop, 1)
+  if (stop <= 1) {
+    alley.sand = 0
+    b.stagger = b.maxStagger
+    pose(b, 'stunned', ALLEY.slipTime)
+    emit(state, target, { type: 'slip', target: 'boss', x: b.x, z: b.z })
+  } else if (b.progress === 1) {
+    if (!alley.hits) emit(state, target, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' })
+    pose(b, 'recover', alley.hits ? .55 : .95)
+  }
+}
+
+function updateOilGhost(state: Battle, dt: number) {
+  const { boss: b, player, partner, alley } = state
+  if (!alley) return
+  const target = b.targetSeat === 1 && partner ? partner : player
+  const previous = b.progress
+  advance(b, dt)
+  switch (b.action) {
+    case 'chase': {
+      // 滑行前先拉开一段助跑距离。距离过远时则追近，给下一轮引诱留出时间。
+      const gap = distance(b, target)
+      b.yaw = heading(b, target)
+      if (gap > 8) move(b, b.yaw, 5.8*dt)
+      else if (gap < 6) move(b, b.yaw + Math.PI, 5.8*dt)
+      if (b.progress === 1 && gap <= 8) {
+        b.attacks++
+        b.dodged = false
+        alley.hits = 0
+        aimSlide(b, target)
+        pose(b, 'windup', b.enraged ? ALLEY.rageWindup : b.attacks === 1 ? ALLEY.firstWindup : ALLEY.windup)
+      }
+      break
+    }
+    case 'windup':
+      if (previous < ALLEY.lockAt) aimSlide(b, target)
+      else if (target.action === 'dodge') b.dodged = true
+      if (b.progress === 1) {
+        const length = Math.hypot(b.targetX-b.x, b.targetZ-b.z)
+        pose(b, 'pounce', Math.max(.14, length / ALLEY.slideSpeed))
+      }
+      break
+    case 'pounce':
+      if (target.action === 'dodge') b.dodged = true
+      slide(state, target, (b.progress-previous)/(1-previous))
+      break
+    case 'recover':
+    case 'stunned':
+      if (b.progress === 1) {
+        if (b.action === 'stunned') b.stagger = 0
+        resumeChase(state)
+      }
+      break
+  }
 }
 
 function updateBoss(state: Battle, dt: number) {
@@ -504,6 +678,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (state.status !== 'playing') return
   state.time += dt
   const { player, partner } = state
+  if (state.alley) updateSand(state, first, second, dt)
   // 先读取双方操作并扣费，再依次结算命中，避免同帧破阵奖励改变另一人的施法条件。
   if (player.hp) preparePlayer(state, player, first, dt)
   if (partner?.hp && second) preparePlayer(state, partner, second, dt)
@@ -511,6 +686,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (partner?.hp && second && state.status === 'playing') updatePlayer(state, partner, second, dt)
   if (state.status !== 'playing') return
   if (state.shades.length) updateShades(state)
+  else if (state.alley) updateOilGhost(state, dt)
   else updateBoss(state, dt)
   if (state.status !== 'playing') return
 
@@ -524,4 +700,60 @@ export function stepBattle(state: Battle, input: BattleInput, dt: number): void 
 
 export function stepDuoBattle(state: Battle, inputs: [BattleInput, BattleInput], dt: number): void {
   step(state, inputs[0], inputs[1], dt)
+}
+
+// 伙伴和真人走同一条输入路径。决策仅读当前场上的位置、预警、技能与机关状态。
+export function allyInput(state: Battle, seat: Seat): BattleInput {
+  const { boss: b, alley } = state
+  const p = seat === 0 ? state.player : state.partner
+  const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
+  if (!alley || !p?.hp || state.status !== 'playing') return keys
+  const walk = (x: number, z: number) => {
+    const scale = Math.max(1, Math.hypot(x-p.x,z-p.z))
+    keys.x = (x-p.x)/scale
+    keys.z = (z-p.z)/scale
+    return keys
+  }
+  const closeIn = () => {
+    const gap = distance(p,b)
+    if (gap > 1.6) walk(b.x,b.z)
+    if (gap <= RULES.attackRange) keys.attack = true
+    else if (b.action === 'stunned' && gap <= 7 && !p.dashCd && p.energy >= RULES.dashCost) keys.dash = true
+    return keys
+  }
+  if (b.action === 'stunned' || b.action === 'recover') return closeIn()
+
+  const targeted = b.targetSeat === seat
+  const warning = b.action === 'windup' || b.action === 'pounce'
+  const locked = b.action === 'pounce' || (b.action === 'windup' && b.progress >= ALLEY.lockAt)
+  const sandAt = crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)
+  const contactAt = crossing(b,b.targetX,b.targetZ,p,ALLEY.slideWidth/2)
+
+  // 给真人留出先拉绳的机会。滑行路线偏离沙地时，先把目标引到另一侧。
+  if (warning && sandAt <= 1 && canPullSand(state,p) && (locked || b.progress > .34)) {
+    keys.interact = true
+    return keys
+  }
+  if (locked && contactAt <= 1 && !(alley.sand && sandAt <= contactAt)) {
+    // 伙伴看到起滑后约 100 毫秒才反应。贴身抢攻时无法保证赶在受击前回锋。
+    if (b.action !== 'pounce' || b.progress*b.duration < .1) return keys
+    if (!p.counterCd && p.energy >= RULES.counterCost) keys.counter = true
+    else if (!p.dodgeCd) {
+      keys.dodge = true
+      keys.x = Math.cos(b.yaw)
+      keys.z = -Math.sin(b.yaw)
+    }
+    return keys
+  }
+  const ropeX = (p.x < 0 ? -1 : 1) * ALLEY.ropeX
+  const canWaitAtRope = !targeted || (nearRope(p) && (!warning || sandAt <= 1))
+  if (!alley.sand && alley.cooldown <= 1.5 && canWaitAtRope) {
+    return walk(ropeX,ALLEY.ropeZ)
+  }
+  if (targeted && !locked && (alley.sand || alley.cooldown < .8)) {
+    const scale = -2.6 / Math.max(1, distance(b,center))
+    return walk(b.x*scale,b.z*scale)
+  }
+  if (alley.sand && warning && sandAt <= 1) return keys
+  return closeIn()
 }

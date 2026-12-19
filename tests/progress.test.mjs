@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readBest, recordWin, stageKey } from '../src/game/progress.ts'
+import { cleared, markCleared, readBest, recordWin, stageKey } from '../src/game/progress.ts'
 
 function withStore(t, storage) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -23,9 +23,24 @@ test('首通只保存最佳用时，非法记录不会覆盖有效成绩', t => 
   assert.equal(bag.get('appearance'), 'keeper')
 })
 
+test('沿用旧版小鬼通关记录，双人胜利不写入单人用时，两关成绩独立', t => {
+  const bag = new Map([[stageKey,'13.5']])
+  withStore(t, { getItem:key => bag.get(key), setItem:(key,value) => bag.set(key,value) })
+  assert.equal(cleared(1),true)
+  assert.equal(cleared(2),false)
+  markCleared(2)
+  assert.equal(cleared(2),true)
+  assert.equal(readBest(2),null)
+  assert.equal(recordWin(23.2,2),23.2)
+  assert.equal(readBest(2),23.2)
+  assert.equal(readBest(1),13.5)
+})
+
 test('禁用存储时读取和结算不抛出异常', t => {
   const blocked = () => { throw new Error('unavailable') }
   withStore(t, {getItem: blocked, setItem: blocked})
   assert.equal(readBest(), null)
   assert.equal(recordWin(10), null)
+  markCleared(1)
+  assert.equal(cleared(1),true)
 })

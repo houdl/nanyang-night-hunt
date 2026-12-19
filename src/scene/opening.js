@@ -226,7 +226,8 @@ function embers() {
 }
 
 export function enchantments(scene,team,partner,reduced=false) {
-  const sigil=seal(6.8,0x50ffcd)
+  const alley=!team.toyol
+  const sigil=seal(6.8,alley ? 0xc054ef : 0x50ffcd)
   const flash=seal(7.8,0xffbd4f)
   const motes=embers()
   const trail=swordTrail(team,reduced)
@@ -248,7 +249,7 @@ export function enchantments(scene,team,partner,reduced=false) {
     reset() { breakTime=-Infinity;trail.reset();partnerTrail?.reset() },
     update(state,time,intro,pose) {
       const {player:p,boss:b,shades,partner:ally}=state
-      const magic=pose ? pose.omen : (shades.length ? .46 : b.action==='stunned' ? .39 : 0)
+      const magic=pose ? pose.omen*(alley ? .58 : 1) : (shades.length ? .46 : b.action==='stunned' ? .39 : 0)
       const hit=time-breakTime
       const landing=pose ? time-INTRO.landing : -1
       const impact=landing>=0 && landing<.83 ? landing : hit
@@ -280,7 +281,7 @@ export function enchantments(scene,team,partner,reduced=false) {
       motes.mesh.position.set(b.x,0,b.z)
       motes.update(time,reduced ? 0 : magic+pulse*.67)
       const bright=slash||hit<.65
-      light.color.setHex(bright?0xffbb55:0x4affa7)
+      light.color.setHex(bright ? 0xffbb55 : alley ? 0xbd66ff : 0x4affa7)
       if (slash) light.position.set(ally ? (p.x+ally.x)*.5 : p.x,1.7,p.z-1)
       else if (bright) light.position.set(x,1.7,z-1)
       else light.position.set(b.x,1.7,b.z+1.2)

@@ -3,6 +3,8 @@ import type { Battle, BattleInput } from './combat'
 
 export type Seat = 0 | 1
 export type Room = {
+  stage: 1 | 2
+  next: [boolean,boolean]
   phase: 'lobby' | 'intro' | 'ready' | 'active' | 'settled'
   characters: [Character, Character | null]
   connected: [boolean, boolean]
@@ -15,7 +17,7 @@ export type Party = {
   seat: Seat
   room: Room
   online: boolean
-  send: (type: 'ready' | 'start' | 'retry' | 'input', input?: BattleInput) => void
+  send: (type: 'ready' | 'start' | 'retry' | 'next' | 'input', input?: BattleInput) => void
   update?: (frame?: Battle) => void
   ended?: (reason: string) => void
 }
