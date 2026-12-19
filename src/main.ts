@@ -3,9 +3,11 @@ import { enterHunt } from './ui/hunt'
 import { setupParty } from './ui/party'
 import { cleared, type Stage } from './game/progress'
 import { setupRoute } from './ui/route'
+import { actionList, symbols } from './ui/skills'
+import { KITS } from './game/combat'
 import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
-import type { Appearance } from './game/character'
+import type { Appearance, Profession } from './game/character'
 import { preview } from './scene/preview.js'
 
 const el = (id: string) => document.getElementById(id)!
@@ -20,11 +22,11 @@ let saved: string | null = null
 try { saved = localStorage.getItem(saveKey) } catch { /* 禁用存储时仍可预览 */ }
 const character = restore(saved)
 
-const symbols = {
-  pendekar: 'm7 19 4-4m-6-3 7 7m-3-6 8-9 4-1-1 5-8 8M5 17l2 2-3 2-1-1zM4 4l4 1 2 3-2 2-3-2zM16 16l5 5m-5-3 3-3',
-  bomoh: 'M12 2 9 9 3 12l6 3 3 7 3-7 6-3-6-3zM12 9l-2 3 2 3 2-3zM4 3v4M2 5h4m14 12v4m-2-2h4',
-  ranger: 'M5 20 21 4m-6 0h6v6M2 16l4 2 2 4m-5-9C4 7 8 4 12 3L21 13q-1 6-9 8M5 10l9 9',
-  healer: 'M12 21C5 17 7 8 12 3c5 5 7 14 0 18ZM7 11 2 8q0 11 10 13 10-2 10-13l-5 3M12 21v-9',
+function selectJob(id: Profession) {
+  if (character.profession === id) return
+  character.profession = id
+  character.cloth = getProfession(id).cloth
+  refresh()
 }
 
 const jobs = el('jobs')
@@ -34,12 +36,7 @@ for (const job of professions) {
   button.dataset.hotkey = String(jobs.childElementCount + 1)
   button.setAttribute("aria-keyshortcuts", button.dataset.hotkey)
   button.innerHTML = '<svg viewBox="0 0 24 24"><path d="'+symbols[job.id]+'"/></svg><span>'+job.name+'</span>'
-  button.onclick = () => {
-    if (character.profession === job.id) return
-    character.profession = job.id
-    character.cloth = job.cloth
-    refresh()
-  }
+  button.onclick = () => selectJob(job.id)
   jobs.append(button)
 }
 
@@ -69,9 +66,10 @@ function refresh() {
   el('name').textContent = job.name
   el('description').textContent = job.description
   el('role').textContent = job.role
-  const playable = job.id === 'pendekar'
-  el('depart').querySelector('span')!.textContent = playable ? '进入第一关' : '切换至剑客'
-  el('notice').textContent = !playable ? '第一关仅开放马来剑客' : cleared(2) ? '雨后巷道 · 已通关' : cleared(1) ? '第二关已解锁 · 打开夜狩地图' : ''
+  el('camp-skills').innerHTML = actionList(job.id,KITS[job.id]).map(skill =>
+    `<span title="${skill.tip}"><kbd>${skill.key}</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="${skill.icon}"/></svg>${skill.name}</span>`
+  ).join('')
+  el('notice').textContent = cleared(2) ? '雨后巷道 · 已通关' : cleared(1) ? '第二关已解锁 · 打开夜狩地图' : ''
   jobs.querySelectorAll('button').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.job === job.id))
   })
@@ -121,16 +119,9 @@ const audio = gameAudio(sound)
 
 const depart = el('depart') as HTMLButtonElement
 depart.disabled = !viewer
-depart.onclick = () => {
-  if (character.profession !== 'pendekar') {
-    character.profession = 'pendekar'
-    refresh()
-    return
-  }
-  launch(1)
-}
+depart.onclick = () => launch(1)
 function launch(stage:Stage) {
-  const outfit=appearance({...character,profession:'pendekar'})
+  const outfit=appearance(character)
   try {
     enterHunt(outfit, audio, map => {
       refresh()
@@ -143,7 +134,7 @@ function launch(stage:Stage) {
   }
 }
 
-const coop = setupParty(character,(party,first) => {
+const coop = setupParty(character,selectJob,(party,first) => {
   const members = party.room.characters
   enterHunt(appearance(members[party.seat]!), audio, () => {
     coop.exit()
@@ -151,7 +142,7 @@ const coop = setupParty(character,(party,first) => {
   }, {party, first, ally:appearance(members[1-party.seat]!)},first.alley ? 2 : 1)
 })
 coop.open.disabled = !viewer
-const route=setupRoute(launch,coop.inviteTo)
+const route=setupRoute(character,launch,coop.inviteTo)
 route.trigger.disabled=!viewer
 
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。

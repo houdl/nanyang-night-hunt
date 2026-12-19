@@ -84,6 +84,11 @@ small { display: block; color:var(--gold); font: .28em Georgia, serif; margin-to
 #role { border-left:1px solid #f5d08d85; padding-left:14px; font-size:13px; letter-spacing:.24em; line-height:1 }
 #name { font-size:clamp(39px, 3.44vw, 60px); letter-spacing:.09em; margin: .27em 0 }
 #description { font-size:clamp(14px,1.12vw,18px); line-height:1.85; color:#d1d9d9; min-height:3.7em; letter-spacing:.05em }
+#camp-skills { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:10px; color:#efd6a8; font:600 clamp(12px,1vw,16px) var(--serif) }
+#camp-skills span { display:flex; align-items:center; white-space:nowrap; gap:5px }
+#camp-skills kbd { padding:1px 4px; font-size:.87em; color:var(--gold); border-color:#f2cc897a }
+#camp-skills svg { display:none; width:18px; color:var(--gold) }
+.custom .divider { margin:clamp(10px,2.2vh,28px) 0 }
 .divider { display:flex; align-items:center; gap:9px; margin:clamp(14px,3.4vh,40px) 0 }
 .divider:before { transform:rotate(180deg) }
 .divider i { transform:rotate(45deg); width:8px; height:8px; background:var(--gold); outline:1px solid #f2c87d7a; outline-offset:3px }
@@ -176,4 +181,6 @@ small { display: block; color:var(--gold); font: .28em Georgia, serif; margin-to
 }
 @media (pointer:coarse) {
   .keyboard-guide, #jobs button:before { display:none }
+  #camp-skills svg { display:block }
+  #camp-skills kbd { display:none }
 }

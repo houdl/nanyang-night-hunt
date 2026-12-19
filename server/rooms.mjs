@@ -1,6 +1,6 @@
 // 每个连接只能控制一个席位。房间不依赖 WebSocket，收发边界是解码后的消息对象。
 import { randomBytes, randomInt } from 'node:crypto'
-import { defaultCharacter, palettes } from '../src/game/character.ts'
+import { defaultCharacter, palettes, professions } from '../src/game/character.ts'
 import { allyInput, createAlleyBattle, createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
 
 const MAX_ROOMS = 100
@@ -16,8 +16,9 @@ const assisted = room => room.stage===2 && room.state && room.seats.some(s => s.
 const error = (peer, message) => peer.send({ type: 'error', message })
 
 function newSeat(raw) {
-  // 只恢复合法色号。职业和战斗属性不能由客户端指定。
-  const character = { ...defaultCharacter }
+  // 职业和配色仅在入席时按白名单读取。伤害、技能、血量均由服务端生成。
+  const job = professions.find(item=>item.id===raw?.profession) ?? professions[0]
+  const character = { ...defaultCharacter, profession:job.id, cloth:job.cloth }
   for (const field of Object.keys(palettes)) {
     const value = raw?.[field]
     if (Number.isInteger(value) && value >= 0 && value < palettes[field].length) character[field] = value
@@ -87,7 +88,8 @@ function begin(room, time, nextStage=false) {
   room.phase = room.round && !nextStage ? 'ready' : 'intro'
   room.round++
   room.activity = time
-  room.state = room.stage===2 ? createAlleyBattle() : createDuoBattle()
+  const jobs=room.seats.map(seat=>seat.character.profession)
+  room.state = room.stage===2 ? createAlleyBattle(...jobs) : createDuoBattle(...jobs)
   room.events = []
   room.slowTicks = room.credit = room.ticks = 0
   for (const seat of room.seats) {
@@ -110,8 +112,10 @@ function advance(room, time) {
     const inputs = room.seats.map((seat,i) => seat.peer ? consume(seat,time) : allyInput(state,i))
     stepDuoBattle(state, inputs, 1 / HZ)
     for (const [i, actor] of [state.player, state.partner].entries()) {
-      // 踏影收势前短按的连斩留到落脚后的第一步。
-      if (inputs[i].attack && actor.action === 'dash') room.seats[i].input.attack = true
+      // 与单机一致，施招中短按的普攻留到收势后的第一步。
+      if (inputs[i].attack && ['dash','castQ','castE'].includes(actor.action)) {
+        room.seats[i].input.attack = true
+      }
     }
     room.events.push(...state.events)
     if (state.events.some(e => e.type === 'break')) room.slowTicks = Math.round(.52 * HZ)

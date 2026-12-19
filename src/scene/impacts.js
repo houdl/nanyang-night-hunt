@@ -6,6 +6,8 @@ const capacity = 6, rays = 12, shards = 18
 const styles = {
   sand:    { color:0xffbe64, life:.72, scale:1.28, height:.18 },
   oil:     { color:0xc07cff, life:.52, scale:1.21, height:.21 },
+  spell:   { color:0x79efe1, life:.35, scale:.72, height:.98 },
+  bolt:    { color:0x69adff, life:.46, scale:1.45, height:.22 },
   cut:     { color:0xffac36, life:.39, scale:1, height:1.02 },
   strong:  { color:0xff9226, life:.55, scale:1.38, height:.98 },
   draw:    { color:0xffbe4c, life:.5, scale:.75, height:1.22 },
@@ -87,10 +89,10 @@ export function createImpacts(scene, reduced=false) {
   const effects=[]
   const dot=new T.Object3D(), tint=new T.Color(), direction=new T.Vector3(), up=new T.Vector3(0,1,0)
 
-  function burst({x,z},kind,color=styles[kind].color) {
+  function burst({x,y,z},kind,color=styles[kind].color) {
     const style=styles[kind]
     if(effects.length===capacity) effects.shift()
-    effects.push({ x,z,kind,age:0,style,color:new T.Color(color) })
+    effects.push({ x,z,kind,age:0,style,height:y ?? style.height,color:new T.Color(color) })
   }
   function add(mesh) {
     dot.updateMatrix()
@@ -102,8 +104,8 @@ export function createImpacts(scene, reduced=false) {
     lamp.intensity=0
     for(let n=effects.length-1;n>=0;n--){
       const fx=effects[n]
-      const {x,z,color,style,kind}=fx
-      const {height,life,scale}=style
+      const {x,z,color,style,kind,height}=fx
+      const {life,scale}=style
       const t=fx.age+=dt/life
       if(t>=1) { effects.splice(n,1); continue }
       const fade=1-t

@@ -1,9 +1,15 @@
 import type { Battle, Boss, BossSkill, Player } from '../game/combat'
 import type { Effect } from './foley'
+import type { Ability } from '../game/roles'
 
 export type PlayEffect = (id:Effect,pan?:number,level?:number,pitch?:number)=>void
 
 type Layer = [sound:Effect, level:number, pitch:number]
+const abilitySounds:Record<Ability,Layer> = {
+  fire:['kindle',1,1], dart:['blowpipe',1,1], herb:['seed',1,1],
+  bind:['summon',.44,1.43], thunder:['kindle',1.1,.58], net:['vines',1,1],
+  seeker:['blowpipe',1.28,.74], mist:['bloom',1,1], shield:['ward',1,1],
+}
 
 // 起手保留统一的预警鼓点，用较轻的材质声提示招式。释放声按落点定位。
 const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
@@ -40,7 +46,7 @@ export function combatCues(play:PlayEffect) {
       if (p.progress>.38) return
       const gain=seat ? .45 : 1
       const side=pan(p)
-      if (p.action==='attack') play('slash',side,gain, [1,1.08,1.19,.8][p.combo])
+      if (p.action==='attack' && p.job==='pendekar') play('slash',side,gain, [1,1.08,1.19,.8][p.combo])
       if (p.action==='dash' || p.action==='dodge') play(p.action,side,gain)
       if (p.action==='counter') play('slash',side,gain,.87)
     }
@@ -79,13 +85,24 @@ export function combatCues(play:PlayEffect) {
       const actor=e.seat===1 && partner ? partner : player
       const gain=e.seat===1 ? .53 : 1
       const side=pan(victim)
+      const at=e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : pan(actor)
       switch (e.type) {
+        case 'ability':
+          if (e.ability) layer(abilitySounds[e.ability],at,gain)
+          if (e.ability==='seeker') play('ward',at,.46*gain,1.4)
+          break
+        case 'bolt': play('lightning',at,gain); break
+        case 'snare': play('vines',at,.82,.67); break
+        case 'heal': play('bloom',at,.34*gain,1.28); break
+        case 'absorb': play('ward',at,gain,.8); break
         case 'cast':
           if (e.skill) release(e.skill, e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : side, gain)
           break
         case 'hit':
           if (e.target==='player') play('hurt',pan(actor),gain)
-          else {
+          else if(e.ability) {
+            if (e.ability!=='bind' && e.ability!=='thunder') play('hit',side,.6*gain,e.ability==='dart'?1.36:.96)
+          } else {
             const heavy=actor.action==='counter' || actor.action==='dash' || actor.combo===3 || !victim.hp
             play(heavy?'heavy':'hit',side,gain)
           }

@@ -56,3 +56,58 @@ test('插值沿最短方向旋转，已破幻影不重现，数值只取新快�
   assert.equal(mid.shades[0].x,before.shades[1].x+1)
   assert.equal(tweenBattle(before,after,2),after)
 })
+
+test('客席交换职业、技能事件、弹体与阵的归属，保持首领编号与世界坐标',()=>{
+  const state=createDuoBattle('bomoh','ranger')
+  state.twin.mark=3
+  state.shots=[
+    {id:1,kind:'fire',seat:0,bossId:0,x:-2,z:1,progress:.25},
+    {id:2,kind:'seeker',seat:1,bossId:1,x:2,z:-1,progress:.75},
+  ]
+  state.fields=[
+    {id:3,kind:'bind',seat:0,x:-2,z:-3,remaining:1.5},
+    {id:4,kind:'net',seat:1,x:2,z:3,remaining:4},
+  ]
+  state.events=[
+    {type:'ability',ability:'seeker',seat:1,bossId:1},
+    {type:'hit',ability:'bind',seat:0,bossId:1,amount:4},
+  ]
+  const host=fromMySeat(structuredClone(state),0)
+  const guest=fromMySeat(structuredClone(state),1)
+  assert.deepEqual(host,state)
+  assert.deepEqual([guest.player.job,guest.partner.job],['ranger','bomoh'])
+  assert.equal(guest.twin.mark,3)
+  for(const key of ['shots','fields','events']){
+    assert.deepEqual(guest[key],host[key].map(effect=>({...effect,seat:1-effect.seat})))
+  }
+})
+
+test('飞行插值按弹体编号匹配，已命中弹体不重现，新发射的箭和场地状态直接采用新快照',()=>{
+  const before=createDuoBattle('bomoh','ranger')
+  before.shots=[
+    {id:1,seat:0,kind:'fire',bossId:0,x:0,z:-2,progress:.88},
+    {id:2,seat:1,kind:'dart',bossId:1,x:2,z:3,progress:.25},
+  ]
+  before.fields=[{id:3,kind:'thunder',seat:0,remaining:.02}]
+  const after=structuredClone(before)
+  after.shots=[
+    {...before.shots[1],x:4,z:-1,progress:.75},
+    {id:4,seat:1,kind:'seeker',bossId:1,x:5,z:2,progress:.1},
+  ]
+  after.fields=[{id:5,kind:'net',seat:1,remaining:4.2}]
+  after.events=[{type:'bolt',seat:0,target:'boss',x:1,z:-2}]
+  after.twin.mark=5
+  for(const seat of [0,1]){
+    const previous=fromMySeat(structuredClone(before),seat)
+    const next=fromMySeat(structuredClone(after),seat)
+    const mid=tweenBattle(previous,next,.5)
+    assert.deepEqual(mid.shots,[
+      {id:2,kind:'dart',seat:1-seat,bossId:1,x:3,z:1,progress:.5},
+      next.shots[1],
+    ])
+    assert.deepEqual(mid.fields,next.fields)
+    assert.deepEqual(mid.events,next.events)
+    assert.equal(mid.twin.mark,5)
+    assert.equal(next.shots[0].progress,.75)
+  }
+})

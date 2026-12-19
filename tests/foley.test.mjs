@@ -6,6 +6,7 @@ const rate = 24000
 const effects = [
   'slash', 'dash', 'dodge', 'hit', 'heavy', 'hurt', 'guard', 'break', 'steal',
   'pickup', 'summon', 'cackle', 'slide', 'sand', 'slip', 'warning', 'rage', 'splash',
+  'kindle', 'blowpipe', 'seed', 'vines', 'lightning', 'bloom', 'ward',
 ]
 
 function rms(pcm) {

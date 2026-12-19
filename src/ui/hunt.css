@@ -24,7 +24,8 @@ html:has(body.playing) { overscroll-behavior-x:none }
 .sigil:before { content:''; position:absolute; inset:11%; background:#10293a; border:1px solid var(--gold); outline:1px solid #fcd7936b; outline-offset:4px; transform:rotate(45deg) }
 .sigil svg { z-index:1; width:67%; color:var(--gold) }
 .bars { flex:1 }
-.who { justify-content:space-between; margin-bottom:6px }
+.who { justify-content:space-between; margin-bottom:6px; gap:6px; white-space:nowrap }
+#health-txt { margin-left:auto }
 .who strong { font:700 clamp(16px,1.3vw,24px) var(--serif); letter-spacing:.12em }
 .who span, .energy-row span, .boss-txt, #timer { font:600 13px Georgia,serif; font-variant-numeric:tabular-nums; letter-spacing:.04em }
 .track { width:100%; height:clamp(9px,1.4vh,16px); padding:2px; background:#02121eeb; box-shadow:0 0 0 1px #eac57bad }
@@ -48,6 +49,7 @@ html:has(body.playing) { overscroll-behavior-x:none }
 .intent, #hint { text-align:center; font-size:14px; font-weight:600; letter-spacing:.12em; color:#ffe5a6 }
 .intent { margin-top:10px }
 .intent.warning { color:#ffb18a; text-shadow:0 2px 5px #360400,0 1px 11px #7c1000 }
+.debuff { color:#89ffd5; font:600 13px/1.45 system-ui; text-align:center; margin-top:3px }
 #battle-tools { position:absolute; top:var(--top); right:var(--right); gap:12px }
 #battle-tools .tools { gap:12px }
 #battle-tools button { border-radius:50%; width:40px; height:40px; display:grid; place-items:center; color:var(--gold); background:#0419269c; border:1px solid #ffdc8d85 }
@@ -74,7 +76,9 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #stick i { width:40%; aspect-ratio:1; border-radius:50%; border:1px solid #fde0b4; background:#edd19480 }
 #numbers b { position:absolute; animation:rise .77s ease-out forwards; color:#ffda80; font:700 clamp(21px,2.3vw,42px) Georgia,serif }
 #numbers .player { color:#ff8066 }
-#numbers .spirit { font:700 18px var(--serif); color:var(--teal) }
+#numbers .spirit,#numbers .heal,#numbers .absorb { font:700 18px var(--serif); color:var(--teal); white-space:nowrap }
+#numbers .heal { color:#a4ff90 }
+#numbers .absorb { color:#a0e6ff }
 @keyframes rise { 0% { transform:translate(-50%,0) scale(.8) } 20% { transform:translate(-50%,-15px) scale(1.18) } 100% { transform:translate(-50%,-63px); opacity:0 } }
 #curtain { display:grid; place-items:center; background:radial-gradient(#041422e6,#020c16bc); backdrop-filter:blur(5px); text-align:center; overflow:auto; padding:18px }
 #curtain section { width:min(450px,87vw); color:#f1e3c5 }
@@ -83,6 +87,10 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #curtain p:first-child { font:700 18px var(--serif); letter-spacing:.28em; color:var(--gold) }
 #curtain .divider { display:flex; margin:20px 0 }
 #curtain #record { margin:13px 0 32px; color:var(--gold); font-size:14px }
+#pause-skills { margin:12px auto; display:grid; gap:8px; font-size:13px; text-align:left }
+#pause-skills div { display:flex; gap:10px; align-items:center }
+#pause-skills b { color:var(--gold); min-width:3.5em }
+#pause-skills kbd { width:24px; text-align:center }
 #curtain button { display:block; width:65%; margin:auto; min-height:47px; letter-spacing:.2em }
 #curtain #return { margin-top:8px; color:#ffebc6 }
 @media (pointer:coarse) {
@@ -101,7 +109,7 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   #actions i { width:clamp(46px,9vmin,65px) }
   #actions [data-action=attack] i { width:clamp(56px,11vmin,77px) }
   #actions button:after { top:17%; font-size:17px }
-  #hint { bottom:4%; left:calc(50% - 63px); font-size:13px; padding:7px 10px }
+  #hint { bottom:4%; left:calc(50% - 63px); font-size:13px; padding:7px 10px; white-space:normal; width:max-content; max-width:calc(100% - 418px); line-height:1.5 }
 }
 @media (min-width:611px) and (max-width:710px) {
   #actions { gap:10px }
@@ -119,6 +127,7 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   #battle-tools button { width:34px; height:34px }
   #battle-tools svg { width:17px }
   .intent { font-size:12px; margin-top:5px }
+  .debuff { font-size:11px }
   .enemy-title { font-size:17px; margin-bottom:7px }
   .enemy-title em, .rage { font-size:10px }
   .location { font-size:13px; top:calc(var(--top) + 42px); letter-spacing:.03em }
@@ -133,7 +142,7 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   #actions { display:grid; grid-template-columns:auto auto auto; gap:12px }
   #actions [data-action=attack] { grid-area:1/3/3/4 }
   #actions [data-action=dodge] { grid-area:2/1/3/3 }
-  #hint { left:50%; bottom:calc(var(--bottom) + 161px) }
+  #hint { left:50%; bottom:calc(var(--bottom) + 161px); max-width:96% }
 }
 
 /* 剧情镜头使用场景时间驱动题字。 */
@@ -173,10 +182,15 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 }
 @media(pointer:coarse){ #skip kbd, #curtain kbd {display:none} }
 @media(prefers-reduced-motion:reduce){ #actions .lead i { animation:none } }
-#ally { position:absolute; left:var(--left); top:calc(var(--top) + 78px); width:min(18vw,246px); color:#ffdc8c }
-#ally div:first-child { display:flex; align-items:center; gap:9px; font-size:14px; letter-spacing:.13em }
+#ally { position:absolute; left:var(--left); top:calc(var(--top) + 78px); width:min(24vw,264px); color:#ffdc8c }
+#ally div:first-child { display:flex; align-items:center; gap:7px; font-size:14px; letter-spacing:.05em; white-space:nowrap }
+#ally-kind { font:12px system-ui; color:#e5ded0 }
 #ally div:first-child i { width:9px; height:9px; background:var(--gold); transform:rotate(45deg); box-shadow:0 0 8px #ffb54491 }
 #ally-hp { margin-left:auto; font:600 13px Georgia,serif; letter-spacing:.04em }
+.who .ward,#ally .ward {
+  font:600 12px system-ui; color:#a0e6ff; letter-spacing:0; padding-bottom:2px;
+  background:linear-gradient(#a0e6ff,#a0e6ff) left bottom/var(--shield-time) 2px no-repeat;
+}
 #ally .track { margin:6px 0; height:8px }
 #ally-bar { background:linear-gradient(90deg,#da8c37,#fde795) }
 #battle-code { color:#efe4c9; font-size:12px; letter-spacing:.12em }
@@ -184,17 +198,19 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #curtain { z-index:4 }
 #retry:disabled { filter:grayscale(.6); opacity:.8; cursor:default }
 @media (max-width:940px), (max-height:560px) {
-  #ally { width:23vw; top:calc(var(--top) + 61px) }
-  #ally div:first-child,#ally-hp { font-size:12px }
+  #ally { width:26vw; top:calc(var(--top) + 61px) }
+  #ally div:first-child { font-size:12px; gap:4px; letter-spacing:0 }
+  #ally div:first-child i { display:none }
+  #ally-kind,#ally-hp,.who .ward,#ally .ward { font-size:11px }
   #battle-code { display:none }
 }
 @media (max-width:610px) {
-  #ally { top:calc(var(--top) + 64px); width:49vw }
+  #ally { top:calc(var(--top) + 61px); width:49vw }
   #ally .track { display:none }
   #sync-status { top:calc(var(--top) + 146px); font-size:13px }
 }
 
-/* 双生小鬼。颜色与脚下光圈对应，倒三角指向本机剑客的目标。 */
+/* 双生小鬼。颜色与脚下光圈对应，倒三角指向本机玩家的目标。 */
 #enemy.multiple { display:flex; width:min(39vw,680px); gap:clamp(24px,2.6vw,42px) }
 .multiple .foe { position:relative; flex:1; min-width:0; --eye:#ffcf77; --base:#c45422 }
 .multiple .foe:nth-child(2) { --eye:#dfadff; --base:#873dcb }

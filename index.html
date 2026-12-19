@@ -46,6 +46,7 @@
           <div class="kicker"><span id="english"></span><span id="role"></span></div>
           <h2 id="name"></h2>
           <p id="description"></p>
+          <div id="camp-skills" role="group" aria-label="职业技能"></div>
         </div>
         <div class="divider"><i></i></div>
         <div id="palettes"></div>
@@ -72,7 +73,9 @@
       <h2 id="party-title">双人协战</h2>
       <div class="divider"><i></i></div>
       <section id="party-entry">
-        <p>两位剑客迎战金瞳、紫瞳两只小鬼</p>
+        <p>合力迎战金瞳、紫瞳两只小鬼</p>
+        <div id="party-jobs" role="group" aria-label="选择出战职业"></div>
+        <div id="party-skills" aria-live="polite"></div>
         <button class="primary" id="create-room" type="button">创建房间</button>
         <form id="join-room">
           <label for="invite-code">已有房间码？</label>
@@ -85,8 +88,8 @@
       <section id="party-hall" hidden>
         <div class="party-code"><span>房间码</span><strong id="room-code"></strong></div>
         <div class="party-players">
-          <div><i></i><span>房主</span><b></b></div>
-          <div><i></i><span>队友</span><b></b></div>
+          <div><i></i><span>房主</span><strong></strong><b></b></div>
+          <div><i></i><span>队友</span><strong></strong><b></b></div>
         </div>
         <div id="invite-info">
           <label for="invite-link">将链接发给同一网络的伙伴</label>

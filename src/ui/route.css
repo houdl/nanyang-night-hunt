@@ -31,7 +31,8 @@
 #map-enemy { font:700 22px var(--serif); margin:0 0 14px; letter-spacing:.1em }
 #map-enemy em { color:var(--gold); font:14px Georgia,serif; text-transform:uppercase; margin-left:4px }
 #map-brief { font-size:clamp(14px,1.1vw,20px); line-height:1.95; color:#d2dfe0; min-height:6em; letter-spacing:.06em }
-#map-status { color:#88e4d6; font-size:14px; margin:24px 0 13px }
+#map-team { color:var(--gold); font:600 clamp(14px,1.14vw,19px) var(--serif); margin-top:12px }
+#map-status { color:#88e4d6; font-size:14px; margin:12px 0 13px }
 #map-invite { margin-top:10px; width:100%; padding:14px; border:1px solid #e9c47860; background:#17384677 }
 #map-start { font-size:clamp(17px,1.42vw,24px) }
 .map-guide { position:absolute; bottom:6%; width:62%; text-align:center; color:#a9bdc0; font-size:13px }
@@ -60,4 +61,22 @@
   #map-status { margin:14px 0 10px }
 }
 @media(pointer:coarse) { .map-guide,#route kbd,#map-open kbd { display:none } }
-@media(max-height:599px) and (min-width:651px) { .map-guide { display:none } .route-top { top:18px } .map-layout { min-height:0; padding:80px 4vw 28px 1vw } }
+@media(max-height:599px) and (min-width:651px) {
+  .map-guide,.map-band,#route kbd,.route-top small { display:none }
+  .route-top { top:6px; padding:0 3vw }
+  .route-top img { width:24px }
+  .route-top h2 { font-size:20px }
+  .map-layout { padding:55px 3vw 16px 1vw; justify-content:center }
+  #islands { max-width:76svh }
+  #islands button { gap:3px; transform:translate(-50%,-15px) }
+  #islands button span { width:30px; height:30px; font-size:15px }
+  #islands button strong { font-size:12px; padding:2px 6px }
+  #stage-info { display:grid; grid-template-columns:1.2fr 1fr; column-gap:10px; width:min(39vw,420px) }
+  #stage-info>*:not(button) { grid-column:1/-1 }
+  #map-name { margin:4px 0; font-size:28px }
+  #map-enemy { font-size:16px; margin-bottom:6px }
+  #map-brief { min-height:0; font-size:14px; line-height:1.55 }
+  #map-team { margin-top:6px; font-size:13px }
+  #map-status { font-size:13px; margin:6px 0 10px }
+  #map-invite,#map-start { font-size:15px; letter-spacing:.04em; padding:2px; margin:0; min-height:44px }
+}

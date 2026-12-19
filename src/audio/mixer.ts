@@ -11,6 +11,7 @@ const levels:Record<Effect,number> = {
   slash:.185, dash:.28, dodge:.185, hit:.36, heavy:.448, hurt:.29, guard:.375, break:.345,
   steal:.207, pickup:.16, summon:.36, cackle:.155, slide:.226, sand:.237, slip:.42,
   warning:.176, rage:.22, splash:.23,
+  kindle:.166, blowpipe:.137, seed:.153, vines:.216, lightning:.355, bloom:.16, ward:.203,
 }
 
 // 短促的双声道混响。左右侧有不同的早期反射，音尾衰减后留出脚步与格挡的空间。
@@ -121,7 +122,7 @@ export function createMixer(ctx:BaseAudioContext) {
     last.set(id,at)
     const speed=pitch*[1,.966,1.037,.985,1.018][variation++ % 5]
     play(id,fx,at,levels[id]*level,pan,speed)
-    if (['break','guard','warning','slip','heavy','rage'].includes(id)) {
+    if (['break','guard','warning','slip','heavy','rage','lightning'].includes(id)) {
       music.gain.cancelScheduledValues(at)
       music.gain.setTargetAtTime(.55,at,.018)
       music.gain.setTargetAtTime(1,at+.145,.14)

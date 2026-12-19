@@ -109,7 +109,7 @@ export function controls(root: HTMLElement, pause: () => void, alley=false) {
     }
   }, opts)
 
-  function read(dashing = false): BattleInput {
+  function read(queueAttack = false): BattleInput {
     const x = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + sx
     const z = Number(keys.has('KeyS')) - Number(keys.has('KeyW')) + sz
     const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -120,8 +120,8 @@ export function controls(root: HTMLElement, pause: () => void, alley=false) {
       ...(alley ? {interact:pending.has('interact')} : {}),
     }
     pending.clear()
-    // 慢动作里玩家看到破阵就会按 J。踏影收势前短按的这一剑留到落脚时执行。
-    if (dashing && input.attack) pending.add('attack')
+    // 技能尚在收势时，保留一次短按的普通攻击。
+    if (queueAttack && input.attack) pending.add('attack')
     return input
   }
   function turn(dt: number) {
@@ -136,7 +136,7 @@ export function controls(root: HTMLElement, pause: () => void, alley=false) {
     if (manualTime || joy !== undefined || orbit || moveKeys.some(key => keys.has(key))) return
     const gap = Math.hypot(dx, dz)
     if (gap >= 2.8 || gap < .01) return
-    // 两人从同侧贴近时，以双剑客的中线选取侧面，避开同伴挡住小鬼的角度。
+    // 两人从同侧贴近时，以两人的中线选取侧面，避开同伴挡住小鬼的角度。
     if (mate && Math.hypot(mate.x,mate.z)<2.8 && dx*mate.x+dz*mate.z>0) {
       const center = Math.atan2(dx+mate.x,dz+mate.z) - yaw
       const offset = Math.atan2(Math.sin(center),Math.cos(center))

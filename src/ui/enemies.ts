@@ -27,7 +27,7 @@ export function enemyBars(root: HTMLElement, enemies: Boss[], alley: boolean) {
       find('em').remove()
     }
     return {item,hp:find('.boss-hp'),value:find('.boss-txt'),stagger:find('.stagger'),
-      rage:find('.rage'),intent:find('.intent')}
+      rage:find('.rage'),intent:find('.intent'),debuff:find('.debuff')}
   })
   root.replaceChildren(...bars.map(bar=>bar.item))
   return (foes:Boss[],target:number,shades:number) => {
@@ -41,6 +41,11 @@ export function enemyBars(root: HTMLElement, enemies: Boss[], alley: boolean) {
       bar.hp.style.transform='scaleX('+b.hp/b.maxHp+')'
       bar.stagger.style.transform='scaleX('+(dead?0:b.stagger/b.maxStagger)+')'
       bar.rage.hidden=!b.enraged || dead
+      const marked=b.mark>0 && !dead
+      const slowed=b.slow>0 && !dead
+      const mark=marked ? '弱点 '+b.mark.toFixed(1)+'s　+25%' : ''
+      bar.debuff.hidden=!marked && !slowed
+      set(bar.debuff, [mark, slowed?'减速':''].filter(Boolean).join(' · '))
       if (alley) continue
       bar.intent.classList.toggle('warning',warning)
       const remaining=timeToImpact(b).toFixed(1)+' 秒'

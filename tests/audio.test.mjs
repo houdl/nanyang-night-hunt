@@ -64,6 +64,33 @@ test('挥空只有风声，按住连斩每刀只响一次，第三刀命中触�
   assert.deepEqual(attack(true, 80), ['slash', 'hit', 'slash', 'hit', 'slash', 'heavy'])
 })
 
+test('三种远程普攻只在弹体离手时播放专属音效，命中时再播打击声', () => {
+  for (const [job, sound] of [['bomoh','kindle'], ['ranger','blowpipe'], ['healer','seed']]) {
+    const state = createBattle({ job })
+    const effects = []
+    const cue = combatCues(id => effects.push(id))
+    for (let i=0; i<36; i++) {
+      stepBattle(state, { ...idle, attack:i===0 }, 1/60)
+      cue(state, 0)
+      if (state.shots.length) assert.deepEqual(effects, [sound])
+    }
+    assert.deepEqual(effects, [sound,'hit'])
+  }
+})
+
+test('咒师落雷与游侠陷阱只在生效时触发一次反馈，药师的治疗与吸收音效可区分', () => {
+  const state=createDuoBattle('bomoh','healer')
+  const effects=[]
+  const cue=combatCues(id=>effects.push(id))
+  for(const type of ['bolt','snare','heal','absorb']) {
+    state.events=[{type,seat:0,x:0,z:0}]
+    cue(state,0)
+    state.events=[]
+    cue(state,0)
+  }
+  assert.deepEqual(effects,['lightning','vines','bloom','ward'])
+})
+
 test('双鬼蓄力预警在连续快照间不重复，受击声跟随目标方位，镜头转身后左右互换', () => {
   for (const yaw of [0, Math.PI]) {
     const state = createDuoBattle()

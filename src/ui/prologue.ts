@@ -1,4 +1,5 @@
 import type { GameAudio } from '../audio/gameAudio'
+import type { Profession } from '../game/character'
 import { INTRO } from '../scene/opening.js'
 
 // 与三维场景共用时间轴，后台挂起时题字、音效与动作不会错位。
@@ -6,7 +7,7 @@ const cards = [
   { start: 0, end: INTRO.sword, sub:'第一关', title:'村口夜市', caption:'PASAR MALAM', side:'left' },
   { start: INTRO.landing-.05, end: INTRO.split+.34, sub:'窃能者', title:'小鬼', caption:'TOYOL', side:'right' },
 ]
-export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, alley=false, twins=false) {
+export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, job:Profession, alley=false, twins=false) {
   const scenes = alley ? [
     {...cards[0],sub:'第二关',title:'雨后巷道',caption:'LORONG HUJAN'},
     {...cards[1],sub:'潜行者',title:'油鬼仔',caption:'ORANG MINYAK'},
@@ -19,9 +20,11 @@ export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, 
   const button=screen.querySelector('button')!
   button.onclick=skip
   let next=0
+  const draw = {pendekar:'guard',bomoh:'summon',ranger:'dodge',healer:'bloom'} as const
+  const strike = {pendekar:'slash',bomoh:'kindle',ranger:'blowpipe',healer:'seed'} as const
   const cues: [number, () => void][] = [
-    [INTRO.sword, ()=>sound.play('guard',-.25,.52,.89)],
-    [INTRO.slash-.05, ()=>sound.play('slash',.1,1.2)],
+    [INTRO.sword, ()=>sound.play(draw[job],-.25,.52,.89)],
+    [INTRO.slash-.05, ()=>sound.play(strike[job],.1,job==='pendekar'?1.2:1)],
     [INTRO.arrival, ()=>sound.play('summon',0,.94)],
     [INTRO.landing, ()=>sound.play(alley?'splash':'heavy',0,.92)],
     [INTRO.landing+.3, ()=>sound.play(alley?'rage':'cackle',twins?-.43:0,.87)],

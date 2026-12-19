@@ -1,10 +1,14 @@
+import type { Profession } from './character'
+import { advanceAbilityTimers, resolveAbilities, cast, KITS, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
+export { KITS, companionFor } from './roles.ts'
+
 // 单人和双人战斗共用判定。每帧只依赖输入和可序列化状态，由调用方固定以 1/60 秒推进。
 export const ARENA_RADIUS = 11
 export const RULES = {
-  speed: 5.8, attackRange: 2.45, attackEnergy: 6,
+  speed: 5.8, attackRange: KITS.pendekar.range, attackEnergy: 6,
   dodgeCd: 1.25, dodgeTime: .36, dodgeDistance: 3.3,
-  counterCd: 3, counterCost: 20, guardTime: .65,
-  dashCd: 3.5, dashCost: 30, dashRange: 6, dashTime: .3,
+  counterCd: KITS.pendekar.qCd, counterCost: KITS.pendekar.qCost, guardTime: .65,
+  dashCd: KITS.pendekar.eCd, dashCost: KITS.pendekar.eCost, dashRange: 6, dashTime: .3,
   pounceWidth: 2.2, pounceTime: .32, windupTime: 1.05, stealAmount: 35,
   rageThreshold: .3, stunTime: 2, weaknessBonus: 1.6,
   shadeWindup: 1.7, shadePounce: .36, shadeWidth: 1.6,
@@ -49,12 +53,15 @@ type Actor = Point & {
   yaw: number, hp: number, maxHp: number, progress: number, duration: number
 }
 export type Player = Actor & {
-  action: 'idle' | 'run' | 'attack' | 'dodge' | 'guard' | 'counter' | 'dash' | 'hurt' | 'dead'
+  job: Profession, shield:number, shieldTime:number
+  followUp?: 'counter' | 'dash'
+  action: 'idle' | 'run' | 'attack' | 'dodge' | 'guard' | 'counter' | 'dash' | 'castQ' | 'castE' | 'hurt' | 'dead'
   energy: number, maxEnergy: number, combo: number, comboUntil: number, struck: boolean
   dodgeCd: number, counterCd: number, dashCd: number
   targetBoss?: BossId
 }
 export type Boss = Actor & {
+  mark:number, slow:number
   action: 'chase' | 'windup' | 'pounce' | 'flee' | 'recover' | 'stunned' | 'dead'
   skill?: BossSkill
   launch?: Point
@@ -73,7 +80,9 @@ export type BattleInput = Point & {
 export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
     | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain'
+    | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt'
   skill?: AreaSkill
+  ability?: Ability
   target: 'player' | 'boss'
   seat?: Seat
   bossId?: BossId
@@ -81,6 +90,7 @@ export type BattleEvent = {
   shadeId?: number, x?: number, z?: number
 }
 export type Battle = {
+  shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost', player: Player, partner?: Player, boss: Boss
   shades: Shade[], shattered: number
   alley?: { sand: number, cooldown: number, ropeX: number, hits: number }
@@ -94,38 +104,38 @@ export function bosses(state: Battle): Boss[] {
   return state.twin ? [state.boss, state.twin] : [state.boss]
 }
 
-export function createBattle({ opening = false } = {}): Battle {
+export function createBattle({ opening = false, job = 'pendekar' }: {opening?:boolean, job?:Profession} = {}): Battle {
   const spawn = { x: 0, z: 4 }
   return {
-    time: 0, status: 'playing', orb: null, events: [],
+    time: 0, status: 'playing', orb: null, events: [], shots:[], fields:[], nextId:1,
     shattered: 0,
     shades: opening ? formation.map(([x, z], id) => ({
       id, x, z, yaw: heading({ x, z }, spawn), progress: 0, action: 'idle',
       targetX: spawn.x, targetZ: spawn.z,
     })) : [],
     player: {
-      ...spawn, yaw: Math.PI, hp: 100, maxHp: 100, energy: 70, maxEnergy: 100,
+      ...spawn, job, shield:0, shieldTime:0, yaw: Math.PI, hp: 100, maxHp: 100, energy: 70, maxEnergy: 100,
       action: 'idle', progress: 0, duration: 1, combo: 0, comboUntil: 0, struck: false,
       dodgeCd: 0, counterCd: 0, dashCd: 0,
     },
     boss: {
-      x: 0, z: -3, yaw: 0, hp: 520, maxHp: 520, stagger: 0, maxStagger: 100,
+      x: 0, z: -3, yaw: 0, hp: 520, maxHp: 520, stagger: 0, maxStagger: 100, mark:0, slow:0,
       action: 'chase', progress: 0, duration: 1, targetX: 0, targetZ: 4,
       enraged: false, stealing: false, stolen: 0, dodged: false, attacks: 0,
     },
   }
 }
 
-function pair(opening: boolean, hp: number) {
-  const state = createBattle({ opening })
+function pair(opening: boolean, hp: number, job:Profession, partner:Profession) {
+  const state = createBattle({ opening, job })
   state.player.x = -RULES.playerSpacing
   state.boss.maxHp = state.boss.hp = hp
   state.boss.targetSeat = 0
-  return { ...state, partner: { ...state.player, x: RULES.playerSpacing } }
+  return { ...state, partner: { ...state.player, job:partner, x: RULES.playerSpacing } }
 }
 
-export function createDuoBattle(): Battle {
-  const state = pair(true, RULES.duoBossHp / 2)
+export function createDuoBattle(job:Profession='pendekar', partnerJob:Profession='pendekar'): Battle {
+  const state = pair(true, RULES.duoBossHp / 2, job, partnerJob)
   const { player, partner, boss } = state
   player.targetBoss = 0
   partner.targetBoss = 1
@@ -144,8 +154,8 @@ export function createDuoBattle(): Battle {
   return state
 }
 
-export function createAlleyBattle(): Battle {
-  const state = pair(false, ALLEY.bossHp)
+export function createAlleyBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
+  const state = pair(false, ALLEY.bossHp, job, partner)
   state.alley = { sand: 0, cooldown: 0, ropeX: 0, hits: 0 }
   pose(state.boss, 'chase', .35)
   return state
@@ -205,7 +215,8 @@ function cooldown(remaining: number, dt: number) {
   return remaining - dt < 1e-9 ? 0 : remaining - dt
 }
 
-function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number) {
+function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, ability?:Ability) {
+  if (b.mark>0) damage *= 1.25
   const weak = b.action === 'stunned'
   // 油层使正面硬拼效率较低。引滑、闪开或格挡后的破绽期可打出完整伤害。
   if (state.alley && !weak && b.action !== 'recover') {
@@ -214,7 +225,9 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   }
   const amount = Math.min(b.hp, Math.round(damage * (weak ? RULES.weaknessBonus : 1)))
   b.hp -= amount
-  emit(state, p, { type: 'hit', target: 'boss', amount }, b)
+  const event:BattleEvent = {type:'hit', target:'boss', amount}
+  if(ability) event.ability=ability
+  emit(state,p,event,b)
   // 先倒下的一只仍会掉落赃物。最后一击直接结算，维持单人规则。
   const othersAlive = !b.hp && bosses(state).some(other => other.hp)
   if (b.stolen && (b.hp || othersAlive)) {
@@ -236,8 +249,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
       emit(state, p, { type: 'defeat', target: 'boss' }, b)
       return
     }
-    state.status = 'won'
-    state.shades.length = 0
+    endBattle(state, 'won')
     emit(state, p, { type: 'won', target: 'boss' }, b)
     return
   }
@@ -257,6 +269,13 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
 }
 
 function chooseAction(state: Battle, p: Player, input: BattleInput) {
+  // 按得很快的 Q → E 仍能连起来。只缓存另一个技能，受击则丢弃。
+  if (p.action==='castQ' || p.action==='castE') {
+    const next=p.action==='castQ' ? 'dash' : 'counter'
+    if (input[next]) p.followUp=next
+    if (p.progress===1 && p.followUp) input={...input,[p.followUp]:true}
+  }
+  if (p.progress===1 || p.action==='hurt') delete p.followUp
   if (p.progress === 1) pose(p, 'idle')
   if (p.action !== 'idle' && p.action !== 'run' && p.action !== 'attack') return
 
@@ -271,17 +290,20 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
   }
   const guard = input.counter && !p.counterCd
   if (guard || (input.dash && !p.dashCd)) {
-    const cost = guard ? RULES.counterCost : RULES.dashCost
+    const kit = KITS[p.job]
+    const cost = guard ? kit.qCost : kit.eCost
     if (p.energy >= cost) {
       p.energy -= cost
       p.yaw = facing
       p.struck = false
       if (guard) {
-        p.counterCd = RULES.counterCd
-        pose(p, 'guard', RULES.guardTime)
+        p.counterCd = kit.qCd
+        if(p.job==='pendekar') pose(p, 'guard', RULES.guardTime)
+        else pose(p,'castQ',.46)
       } else {
-        p.dashCd = RULES.dashCd
-        pose(p, 'dash', RULES.dashTime)
+        p.dashCd = kit.eCd
+        if(p.job==='pendekar') pose(p, 'dash', RULES.dashTime)
+        else pose(p,'castE',.54)
       }
       return
     }
@@ -290,7 +312,7 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
   if (p.action === 'attack') return
   if (input.attack) {
     p.combo = state.time <= p.comboUntil ? p.combo % 3 + 1 : 1
-    const duration = combo[p.combo - 1].duration
+    const duration = p.job==='pendekar' ? combo[p.combo - 1].duration : rangedDuration(p.job)
     p.comboUntil = state.time + duration + .4
     p.struck = false
     pose(p, 'attack', duration)
@@ -323,7 +345,12 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
   }
   p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p, b)
 
-  if (p.action === 'dash') {
+  if (p.job!=='pendekar' && (p.action==='attack' || p.action==='castQ' || p.action==='castE')) {
+    if(!p.struck && p.progress>=.4-1e-9) {
+      p.struck=true
+      cast(state,p,b,abilityEffects)
+    }
+  } else if (p.action === 'dash') {
     move(p, p.yaw, Math.min(RULES.dashRange * (p.progress - previous), Math.max(0, distance(p, b) - 1.25)))
     const range = state.shades.length ? RULES.attackRange : 1.5
     if (!p.struck && p.progress >= .4 && distance(p, b) <= range) {
@@ -366,15 +393,27 @@ function startFlight(state: Battle, p: Player, b: Boss) {
   pose(b, 'flee', 2.6)
 }
 
+function endBattle(state: Battle, result: 'won' | 'lost') {
+  state.status = result
+  state.shades.length = state.shots.length = state.fields.length = 0
+}
+
 function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss) {
+  if (p.shield>0) {
+    const absorbed = Math.min(p.shield, damage)
+    p.shield -= absorbed
+    if (!p.shield) p.shieldTime=0
+    damage -= absorbed
+    emit(state,p,{type:'absorb',target:'player',amount:absorbed,x:p.x,z:p.z},source)
+    if (!damage) return
+  }
   const amount = Math.min(p.hp, damage)
   p.hp -= amount
   emit(state, p, { type: 'hit', target: 'player', amount }, source)
   if (p.hp === 0) {
     pose(p, 'dead')
     if (state.player.hp || state.partner?.hp) return
-    state.status = 'lost'
-    state.shades.length = 0
+    endBattle(state, 'lost')
     emit(state, p, { type: 'lost', target: 'player' }, source)
   } else pose(p, 'hurt', .28)
 }
@@ -420,11 +459,13 @@ function collide(state: Battle, p: Player, b: Boss) {
   }
 }
 
+const abilityEffects = {emit, hurt:hurtBoss, shatter:shatterNearby}
+
 // 只有主动击散的幻影计入破阵。击中玩家或冲到终点时也会消散，但不奖励。
-function shatterNearby(state: Battle, p: Player, radius: number) {
+function shatterNearby(state: Battle, p: Player, radius: number, origin: Point=p) {
   const before = state.shattered
   for (const shade of state.shades) {
-    if (shade.action === 'dead' || distance(p, shade) > radius) continue
+    if (shade.action === 'dead' || distance(origin, shade) > radius) continue
     shade.action = 'dead'
     state.shattered++
     emit(state, p, { type: 'shatter', target: 'boss', shadeId: shade.id, x: shade.x, z: shade.z })
@@ -608,6 +649,28 @@ function crossing(from: Point, toX: number, toZ: number, point: Point, radius: n
   return fraction <= 1 ? fraction : Infinity
 }
 
+// 只检查本步实际走过的路段。藤网触发一次后消耗，不拦截范围技。
+function firstNet(state:Battle,b:Boss,toX:number,toZ:number) {
+  let at=Infinity, net:Field|undefined
+  for(const f of state.fields) {
+    if(f.kind!=='net') continue
+    const hit=crossing(b,toX,toZ,f,f.radius)
+    if(hit<at) {at=hit; net=f}
+  }
+  return {at,net}
+}
+
+function snare(state:Battle,b:Boss,net:Field) {
+  state.fields.splice(state.fields.indexOf(net),1)
+  const p=net.seat===1 ? state.partner! : state.player
+  b.stealing=false
+  delete b.skill
+  delete b.launch
+  b.stagger=b.maxStagger
+  pose(b,'stunned',1.65)
+  emit(state,p,{type:'snare',target:'boss',x:b.x,z:b.z},b)
+}
+
 // 当前路线上的沙地是否能先于接触玩家截住滑行，计入沙地消退时间。
 export function sandProtects(state: Battle, player: Player): boolean {
   const { boss:b, alley } = state
@@ -635,7 +698,9 @@ function slide(state: Battle, target: Player, fraction: number) {
   if (!alley) return
   const dx = (b.targetX-b.x)*fraction, dz = (b.targetZ-b.z)*fraction
   const entry = (p: Point, radius: number) => crossing(b, b.x+dx, b.z+dz, p, radius)
-  const stop = alley.sand ? entry(center, ALLEY.sandRadius) : Infinity
+  const sand = alley.sand ? entry(center, ALLEY.sandRadius) : Infinity
+  const trap = firstNet(state,b,b.x+dx,b.z+dz)
+  const stop = Math.min(sand,trap.at)
   // 油鬼仔能穿过两人。按先后判定拦截与沙地，每名剑客每轮最多受击一次。
   const hits = []
   for (const p of [player, partner]) {
@@ -662,7 +727,9 @@ function slide(state: Battle, target: Player, fraction: number) {
   }
   b.x += dx*Math.min(stop, 1)
   b.z += dz*Math.min(stop, 1)
-  if (stop <= 1) {
+  if (trap.net && trap.at < sand) {
+    snare(state,b,trap.net)
+  } else if (stop <= 1) {
     alley.sand = 0
     delete b.launch
     delete b.skill
@@ -693,6 +760,7 @@ function updateOilGhost(state: Battle, dt: number) {
   if (b.action === 'chase' && (!player.hp || !partner?.hp)) b.targetSeat = player.hp ? 0 : 1
   const target = b.targetSeat === 1 && partner ? partner : player
   const previous = b.progress
+  if (b.slow && (b.action==='chase' || (b.action==='pounce' && !isAreaSkill(b.skill)))) dt *= .55
   advance(b, dt)
   if (updateArea(state, b, target, previous)) return
   switch (b.action) {
@@ -760,6 +828,7 @@ function updateBoss(state: Battle, b: Boss, dt: number) {
   }
   const p = b.targetSeat === 1 && partner ? partner : player
   const previous = b.progress
+  if (b.slow && (b.action==='chase' || b.action==='flee' || (b.action==='pounce' && !b.skill))) dt *= .55
   advance(b, dt)
   if (updateArea(state, b, p, previous)) return
   if (p.action === 'dodge') b.dodged = true
@@ -800,8 +869,14 @@ function updateBoss(state: Battle, b: Boss, dt: number) {
       break
     case 'pounce': {
       const fraction = (b.progress - previous) / (1 - previous)
-      b.x += (b.targetX - b.x) * fraction
-      b.z += (b.targetZ - b.z) * fraction
+      const dx=(b.targetX-b.x)*fraction, dz=(b.targetZ-b.z)*fraction
+      const trap=firstNet(state,b,b.x+dx,b.z+dz)
+      b.x += dx*Math.min(1,trap.at)
+      b.z += dz*Math.min(1,trap.at)
+      if(trap.net) {
+        snare(state,b,trap.net)
+        break
+      }
       const victim = contact(state, b, RULES.pounceWidth / 2)
       if (victim) {
         collide(state, victim, b)
@@ -892,6 +967,8 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (state.status !== 'playing') return
   state.time += dt
   const { player, partner } = state
+  const enemies = bosses(state)
+  advanceAbilityTimers(state,dt,enemies)
   if (state.alley) updateSand(state, first, second, dt)
   // 先读取双方操作并扣费，再依次结算命中，避免同帧破阵奖励改变另一人的施法条件。
   if (player.hp) preparePlayer(state, player, first, dt)
@@ -899,7 +976,8 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (player.hp) updatePlayer(state, player, first, dt)
   if (partner?.hp && second && state.status === 'playing') updatePlayer(state, partner, second, dt)
   if (state.status !== 'playing') return
-  const enemies = bosses(state)
+  resolveAbilities(state,enemies,abilityEffects)
+  if (state.status!=='playing') return
   if (state.shades.length) updateShades(state)
   else if (state.alley) updateOilGhost(state, dt)
   else for (const b of enemies) {
@@ -935,8 +1013,35 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
     keys.z = (z-p.z)/scale
     return keys
   }
+  const mate = seat === 0 ? state.partner : state.player
+  const ropeX = (p.x < 0 ? -1 : 1) * ALLEY.ropeX
+  // 远程伙伴先守绳，等搭档打出第一招后一起进攻，避免只拉一次绳就由 AI 包办战斗。
+  if (p.job!=='pendekar' && b.hp===b.maxHp && mate?.hp && !mate.combo && !mate.dashCd && !mate.counterCd) {
+    if (b.action==='windup' && !isAreaSkill(b.skill) && b.progress>=.4 && canPullSand(state,p) &&
+        crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)<=1) keys.interact=true
+    return walk(ropeX,ALLEY.ropeZ)
+  }
+  const kit = KITS[p.job]
+  const qReady = !p.counterCd && p.energy >= kit.qCost
+  const eReady = !p.dashCd && p.energy >= kit.eCost
   const closeIn = () => {
     const gap = distance(p,b)
+    if (p.job !== 'pendekar') {
+      const opening = b.action==='stunned' || b.action==='recover'
+      const partnerGap = mate?.hp ? distance(p,mate) : Infinity
+      if (p.job==='healer') {
+        if (qReady && (p.hp<=78 || (mate?.hp && mate.hp<=82 && partnerGap<=4.6))) keys.counter=true
+        else if (eReady && !opening && !p.shield && (partnerGap<=7.5 || !mate?.hp)) keys.dash=true
+        else if (mate?.hp && partnerGap>4 && (mate.hp<=82 || gap>kit.range)) return walk(mate.x,mate.z)
+      } else if (p.job==='bomoh') {
+        if (eReady && (opening || b.slow>0 || (b.action==='windup' && timeToImpact(b)>1))) keys.dash=true
+        else if (qReady && !opening && !b.slow) keys.counter=true
+      } else if(eReady && !b.mark) keys.dash=true
+      if (gap>kit.range-.8) walk(b.x,b.z)
+      if (gap<=kit.range && (opening || b.mark || b.slow || mate?.action==='attack') &&
+          !keys.dash && !keys.counter) keys.attack=true
+      return keys
+    }
     if (gap > 1.6) walk(b.x,b.z)
     if (gap <= RULES.attackRange) keys.attack = true
     else if (b.action === 'stunned' && gap <= 7 && !p.dashCd && p.energy >= RULES.dashCost) keys.dash = true
@@ -947,7 +1052,8 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
   // 油浪与旋刃不会撞沙。优先走出危险区，靠墙或被队友挡住时才消耗技能。
   if (b.skill === 'spin' || b.skill === 'jets') {
     if (b.action === 'pounce') return closeIn()
-    if (!inSkillArea(b, p)) return keys
+    if (p.job!=='pendekar' && b.progress < .62) return keys
+    if (!inSkillArea(b, p)) return p.job==='pendekar' ? keys : closeIn()
     const outward = heading(b, p)
     const sideways = Math.cos(b.yaw)*(p.x-b.x) - Math.sin(b.yaw)*(p.z-b.z)
     const side = sideways < 0 ? -1 : 1
@@ -963,7 +1069,10 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
         }
       }
     }
-    if (b.duration * (1-b.progress) < .32) keys.counter = true
+    if (b.duration * (1-b.progress) < .32) {
+      if(p.job==='pendekar') keys.counter = true
+      else keys.dodge = true
+    }
     return keys
   }
 
@@ -978,14 +1087,22 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
     keys.interact = true
     return keys
   }
+  if (p.job==='ranger' && qReady && b.action==='windup' && contactAt<=1 && !sandProtects(state,p)) {
+    keys.counter=true
+    return keys
+  }
+  if (p.job==='healer' && eReady && !p.shield && b.action==='windup' && !sandProtects(state,p)) {
+    keys.dash=true
+    return keys
+  }
   if (locked && contactAt <= 1 && !(alley.sand && sandAt <= contactAt)) {
     if (b.skill === 'return' && b.action === 'windup') {
       const right = Math.cos(b.yaw)*(p.x-b.x) - Math.sin(b.yaw)*(p.z-b.z) >= 0 ? 1 : -1
       return walk(p.x + right*Math.cos(b.yaw)*2, p.z - right*Math.sin(b.yaw)*2)
     }
-    // 伙伴看到起滑后约 100 毫秒才反应。贴身抢攻时无法保证赶在受击前回锋。
-    if (b.action !== 'pounce' || b.progress*b.duration < .1) return keys
-    if (!p.counterCd && p.energy >= RULES.counterCost) keys.counter = true
+    // 剑客在起滑后 100 毫秒试图格挡。远程伙伴需要更多时间看清方向后闪避。
+    if (b.action !== 'pounce' || b.progress*b.duration < (p.job==='pendekar' ? .1 : .24)) return keys
+    if (p.job==='pendekar' && qReady) keys.counter = true
     else if (!p.dodgeCd) {
       keys.dodge = true
       keys.x = Math.cos(b.yaw)
@@ -993,7 +1110,6 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
     }
     return keys
   }
-  const ropeX = (p.x < 0 ? -1 : 1) * ALLEY.ropeX
   const canWaitAtRope = !targeted || (nearRope(p) && (!warning || sandAt <= 1))
   if (!alley.sand && alley.cooldown <= 1.5 && canWaitAtRope) {
     return walk(ropeX,ALLEY.ropeZ)

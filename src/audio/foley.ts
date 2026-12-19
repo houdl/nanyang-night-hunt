@@ -3,6 +3,7 @@ const seconds = {
   slash: .23, dash: .36, dodge: .31, hit: .2, heavy: .42, hurt: .34,
   guard: .56, break: .65, steal: .47, pickup: .44, summon: .96,
   cackle: .74, slide: .76, sand: .64, slip: .52, warning: .45, rage: .88, splash: .58,
+  kindle:.33, blowpipe:.21, seed:.29, vines:.48, lightning:.84, bloom:.69, ward:.65,
 } as const
 export type Effect = keyof typeof seconds
 
@@ -97,6 +98,53 @@ export function foley(id: Effect, rate: number): Float32Array {
   }
 
   switch (id) {
+    case 'kindle':
+      noise(0,.3,1,430,1610,.17,1.5)
+      noise(.04,.28,.43,2300,450,.1)
+      for(let i=0;i<10;i++) noise(.047+i*.019,.024,.24,2100+random()*2100,630)
+      ring(.01,.28,.34,303,310)
+      break
+    case 'blowpipe':
+      noise(0,.14,.92,530,1880,.16,1.7)
+      noise(.03,.178,.69,3120,1040,.13,4)
+      ring(.012,.135,.52,635,230)
+      ring(.02,.18,.29,1210,186)
+      break
+    case 'seed':
+      ring(0,.205,.78,352,330)
+      noise(.014,.21,.49,1140,370)
+      spray(.015,.26,.83,16)
+      break
+    case 'vines':
+      noise(0,.4,.64,295,2140,.23)
+      for(const t of [0,.048,.127,.196]){
+        noise(t,.083,.57,2630,680)
+        ring(t,.24,.54,253+random()*128,64)
+      }
+      noise(.134,.31,.4,1520,315)
+      break
+    case 'lightning':
+      noise(0,.19,.75,4200,570,.07)
+      noise(.029,.54,.82,1640,130,.05)
+      thump(.018,.47,1,84)
+      thump(.115,.7,.89,59)
+      noise(.21,.6,.58,330,98,.12)
+      break
+    case 'bloom':
+      for (const [i,hz] of [293.66,440,587.33].entries()) {
+        ring(i*.097,.48,.55,hz,-34)
+        ring(i*.097,.29,.19,hz*2.011,12)
+      }
+      spray(.012,.54,.42,25)
+      noise(0,.62,.26,360,1800,.3)
+      break
+    case 'ward':
+      noise(0,.48,.67,270,1560,.22)
+      thump(.039,.39,.42,105)
+      ring(.058,.59,.48,392,46)
+      ring(.064,.57,.38,587,16)
+      ring(.13,.46,.29,787,88)
+      break
     case 'slash':
       noise(0, .21, 1, 1210, 145, .32, 2.5)
       noise(.027, .15, .52, 4250, 920, .28)

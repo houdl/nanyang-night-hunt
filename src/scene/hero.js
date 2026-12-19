@@ -409,7 +409,8 @@ export function heroParts({ job, cloth, skin, weapon }, battle = false) {
       rod(brass,[x,2.279,-.421],tip,.02)
       rod(i===1?cloth:ivory,[tip[0]-.078,tip[1]-.134,-.441],tip,.041,.022)
     }
-    joint = 'handR'
+    // 举筒时右手滑到吹嘴，整支箭筒连同缠线、铜箍一起移动。
+    joint = battle ? 'blowpipe' : 'handR'
     rod('#60352a',[-.497,.738,.333],[-1.166,2.995,.476],.051,.068)
     for(let i=0;i<6;i++) {
       const y=1.71+i*.224, x=-.497-(y-.738)*.297,z=.333+(y-.738)*.063

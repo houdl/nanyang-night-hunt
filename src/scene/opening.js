@@ -246,11 +246,14 @@ export function enchantments(scene,team,partner,reduced,styles,alley) {
     scene.add(sigil,flash,motes.mesh)
     return { key,sigil,flash,motes }
   })
-  const trail=swordTrail(team,reduced)
-  trail.mesh.name='swordTrail'
+  const trail=team && swordTrail(team,reduced)
   const partnerTrail=partner && swordTrail(partner,reduced)
   const light=new T.PointLight(0x7affcb,0,6,2)
-  scene.add(trail.mesh,light)
+  scene.add(light)
+  if (trail) {
+    trail.mesh.name='swordTrail'
+    scene.add(trail.mesh)
+  }
   if (partnerTrail) {
     partnerTrail.mesh.name='partnerTrail'
     scene.add(partnerTrail.mesh)
@@ -264,8 +267,8 @@ export function enchantments(scene,team,partner,reduced,styles,alley) {
     },
     reset() {
       breakTime=-Infinity
-      trail.reset()
-      partnerTrail?.reset()
+      if(trail)trail.reset()
+      if(partnerTrail)partnerTrail.reset()
       light.intensity=0
       for(const {sigil,flash,motes} of auras) sigil.visible=flash.visible=motes.mesh.visible=false
     },
@@ -275,14 +278,14 @@ export function enchantments(scene,team,partner,reduced,styles,alley) {
       const landing=pose ? time-INTRO.landing : -1
       const impact=landing>=0 && landing<.83 ? landing : hit
       const pulse=(1-smoothstep(impact,0,.83))*(reduced ? .5 : 1)
-      const slash=pose && pose.draw>.285 && pose.draw<.65
+      const slash=(trail || partnerTrail) && pose && pose.draw>.285 && pose.draw<.65
       function sweep(ribbon,actor) {
         const slashAction = actor.action==='attack' || actor.action==='counter'
         const movingBlade = actor.action==='dash' || (slashAction && actor.progress>.16 && actor.progress<.69)
         const strong = !intro && (actor.action==='counter' || actor.action==='dash' || actor.combo===3)
         ribbon.update(time,slash || (!intro && movingBlade),strong)
       }
-      sweep(trail,p)
+      if (trail) sweep(trail,p)
       if (partnerTrail) {
         if (!ally) partnerTrail.reset()
         else sweep(partnerTrail,ally)
@@ -300,7 +303,7 @@ export function enchantments(scene,team,partner,reduced,styles,alley) {
         sigil.rotation.z=-time*.24
         sigil.material.uniforms.strength.value=magic*(.94+.11*sin(time*6))
         sigil.scale.setScalar(.72+.27*magic)
-        // 每个落地点各自闪光；三影破阵只在最后击破的剑客身边触发一次。
+        // 每个落地点各自闪光，三影破阵只在最后击破的玩家身边触发一次。
         const strength=intro || key==='boss' ? pulse : 0
         flash.visible=strength>0
         if(flash.visible) {
@@ -317,7 +320,7 @@ export function enchantments(scene,team,partner,reduced,styles,alley) {
       }
       const bright=slash||hit<.65
       light.color.setHex(bright ? 0xffbb55 : alley ? 0xbd66ff : 0x4affa7)
-      if (slash) light.position.set(ally ? (p.x+ally.x)*.5 : p.x,1.7,p.z-1)
+      if (slash) light.position.set(partnerTrail && ally ? trail ? (p.x+ally.x)*.5 : ally.x : p.x,1.7,p.z-1)
       else if (bright) light.position.set(x,1.7,z-1)
       else if(power>0)light.position.set(sourceX/power,1.7,sourceZ/power+1.2)
       light.intensity=Math.min(1,power)*2.9+(reduced ? 0 : pulse*5.2)+(slash?1.65:0)

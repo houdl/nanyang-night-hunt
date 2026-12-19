@@ -1,17 +1,20 @@
 import { chart } from '../scene/chart.js'
+import { KITS, companionFor } from '../game/combat'
+import { getProfession, type Character } from '../game/character'
+import { guide } from './skills'
 import { cleared, readBest, type Stage } from '../game/progress'
 import './route.css'
 
 const route = [
-  ['壹','村口夜市','小鬼','Toyol','独行 · 可双人协战','单人迎战一只小鬼，双人迎战金瞳与紫瞳。按 E 击破三影，拦住窃能逃跑的小鬼。'],
-  ['贰','雨后巷道','油鬼仔','Orang Minyak','双人 · 可带 AI 伙伴','靠近金色绳索按 F 铺沙。引油鬼仔滑过巷心，趁它跌倒时按 E 突进，按住 J 连斩。'],
+  ['壹','村口夜市','小鬼','Toyol','独行 · 可双人协战','单人迎战一只小鬼，双人迎战金瞳与紫瞳。'],
+  ['贰','雨后巷道','油鬼仔','Orang Minyak','双人 · 可带 AI 伙伴',''],
   ['叁','高脚屋','飞头降','Penanggal','四人讨伐','循着水面的月印点亮灯架，截断飞头降的追击。'],
   ['肆','芭蕉林','芭蕉女鬼','Pontianak','四人讨伐','循花瓣与蕉叶的摇动找到真身，打断她的吟唱。'],
   ['伍','月下山径','虎人','Harimau Jadian','六人讨伐','避开连续扑击，引虎人撞向山路旁的石柱。'],
   ['陆','珍尼湖','珍尼湖巨龙','Naga Tasik Chini','八人团本','登上发光石台避开湖浪，合力击碎巨龙的护体鳞片。'],
 ]
 
-export function setupRoute(launch:(id:Stage)=>void, invite:(id:Stage)=>void) {
+export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:(id:Stage)=>void) {
   const camp=document.querySelector('main')!
   const trigger=document.querySelector<HTMLButtonElement>('#map-open')!
   const dialog=document.createElement('dialog')
@@ -27,7 +30,7 @@ export function setupRoute(launch:(id:Stage)=>void, invite:(id:Stage)=>void) {
       <p id="map-meta"></p><h2 id="map-name"></h2>
       <div class="map-band"><i></i></div>
       <h3 id="map-enemy"></h3><p id="map-brief"></p>
-      <p id="map-status"></p>
+      <p id="map-team"></p><p id="map-status"></p>
       <button class="primary" id="map-start"></button>
       <button id="map-invite">双人协战　<kbd>T</kbd></button>
     </section>
@@ -58,7 +61,12 @@ export function setupRoute(launch:(id:Stage)=>void, invite:(id:Stage)=>void) {
     get('map-meta').textContent='第'+'一二三四五六'[i]+'关　 /　'+slots
     get('map-name').textContent=name
     get('map-enemy').innerHTML=boss+' <em>'+english+'</em>'
-    get('map-brief').textContent=brief
+    const job=character.profession
+    const tips=guide(job,KITS[job],matchMedia('(pointer:coarse)').matches)
+    get('map-brief').textContent=i===0 ? brief+tips.opening+'，追击逃跑的小鬼，夺回能量。' :
+      i===1 ? '靠近金色绳索，'+tips.sand+'。引油鬼仔滑过巷心，等它跌倒后，'+tips.pressure+'。' : brief
+    get('map-team').hidden=i>=2
+    get('map-team').textContent=getProfession(job).name+(i===1?'　＋　AI '+getProfession(companionFor(job)).name:'　·　独行')
     const best=readBest(stage)
     get('map-status').textContent=i>=2?'尚未开放':practice?'首关通关后解锁战绩，现可演练':
       best?'已通关　·　个人最佳 '+best.toFixed(1)+' 秒':cleared(stage)?'已通关':'已开放'

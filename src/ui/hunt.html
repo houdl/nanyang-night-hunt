@@ -1,4 +1,4 @@
-<canvas id="arena" tabindex="0" aria-label="村口夜市，WASD 移动，左右方向键转镜头，J 连斩，空格闪避，Q 回锋，E 踏影"></canvas>
+<canvas id="arena" tabindex="0"></canvas>
 <div id="impact"></div>
 <div id="numbers" aria-hidden="true"></div>
 <div id="prologue" hidden>
@@ -12,15 +12,15 @@
 <div id="burst-label" hidden>一击破阵</div>
 <div id="hud">
   <div class="vitals">
-    <div class="sigil"><svg viewBox="0 0 32 32"><path d="M9 23 23 9l4-4-1 7-13 13m-6-7 8 8m-6-5-4 5 2 2 5-5M5 5l6 2 4 6-3 3-5-6zm13 18 7 6m-6-3 7-7"/></svg></div>
+    <div class="sigil"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></div>
     <div class="bars">
-      <div class="who"><strong>马来剑客</strong><span id="health-txt"></span></div>
+      <div class="who"><strong id="hero-name"></strong><span id="health-txt"></span><span class="ward" id="shield" hidden></span></div>
       <div class="track"><i id="health"></i></div>
       <div class="energy-row"><div class="track"><i id="energy"></i></div><span id="energy-txt"></span></div>
     </div>
   </div>
   <div id="ally" hidden>
-    <div><i></i><strong id="ally-name">队友</strong><span id="ally-hp"></span></div>
+    <div><i></i><span id="ally-kind"></span><strong id="ally-name"></strong><span id="ally-hp"></span><span class="ward" id="ally-shield" hidden></span></div>
     <div class="track"><i id="ally-bar"></i></div>
     <small id="battle-code"></small>
   </div>
@@ -30,6 +30,7 @@
       <div class="track"><i class="boss-hp"></i></div>
       <div class="track poise"><i class="stagger"></i></div>
       <p class="intent"></p>
+      <p class="debuff" hidden></p>
     </section>
   </div>
   <div id="battle-tools">
@@ -44,14 +45,14 @@
     <button data-action="dodge" aria-label="闪避" aria-keyshortcuts="Space" title="闪避 · 可指定方向，消耗独立冷却">
       <i><svg viewBox="0 0 32 32"><path d="M4 21h9L27 7l-2 10-10 9H8m-5-10h10l7-8H10m-5 4h7"/></svg></i><kbd>空格</kbd><span>闪避</span>
     </button>
-    <button data-action="counter" aria-label="回锋" aria-keyshortcuts="Q" title="回锋 · 在扑击命中前格挡反击">
-      <i><svg viewBox="0 0 32 32"><path d="m16 3 11 5-1 10q-2 6-10 11-8-5-10-11L5 8zM16 9v13m-4-8 4-5 4 5"/></svg></i><kbd>Q</kbd><span>回锋</span>
+    <button data-action="counter" aria-keyshortcuts="Q">
+      <i><svg viewBox="0 0 32 32" aria-hidden="true"><path/></svg></i><kbd>Q</kbd><span></span>
     </button>
-    <button data-action="dash" aria-label="踏影" aria-keyshortcuts="E" title="踏影 · 向小鬼突进并累积失衡">
-      <i><svg viewBox="0 0 32 32"><path d="M3 25 19 8h-7l17-4-5 17v-8L9 28m0-12-4 4m11 4-5 5"/></svg></i><kbd>E</kbd><span>踏影</span>
+    <button data-action="dash" aria-keyshortcuts="E">
+      <i><svg viewBox="0 0 32 32" aria-hidden="true"><path/></svg></i><kbd>E</kbd><span></span>
     </button>
-    <button data-action="attack" aria-label="连斩" aria-keyshortcuts="J" title="连斩 · 按住 J 或鼠标左键连续攻击，命中回能">
-      <i><svg viewBox="0 0 32 32"><path d="m9 20 5 5m-9-3 8 7m-4-3-4 3-2-2 3-4m3-2L23 5l6-2-1 6-15 15m-1-2 12-13M6 7h6m-3-3v6"/></svg></i><kbd>J</kbd><span>连斩</span>
+    <button data-action="attack" aria-keyshortcuts="J">
+      <i><svg viewBox="0 0 32 32" aria-hidden="true"><path/></svg></i><kbd>J</kbd><span></span>
     </button>
   </div>
 </div>
@@ -62,6 +63,7 @@
     <h2 id="result"></h2>
     <div class="divider"><i></i></div>
     <p id="result-note"></p>
+    <div id="pause-skills" hidden></div>
     <p id="record"></p>
     <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>
     <button hidden class="primary" id="next-stage">前往第二关</button>

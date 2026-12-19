@@ -1,15 +1,16 @@
 import type { GameAudio } from '../audio/gameAudio'
-import { ALLEY, allyInput, bosses, canPullSand, createAlleyBattle, createBattle, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
-import type { Battle, BattleEvent } from '../game/combat'
+import { ALLEY, KITS, allyInput, bosses, canPullSand, companionFor, createAlleyBattle, createBattle, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
+import type { Battle, BattleEvent, Player } from '../game/combat'
 import { tweenBattle } from '../game/duo'
 import type { Party } from '../game/duo'
 import { cleared, markCleared, recordWin, type Stage } from '../game/progress'
-import type { appearance } from '../game/character'
+import { appearance, defaultCharacter, getProfession, palettes } from '../game/character'
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
 import { prologue } from './prologue'
 import { enemyBars, skillNames, twinNames } from './enemies'
 import { controls } from './controls'
+import { actionList, guide, symbols } from './skills'
 import layout from './hunt.html?raw'
 
 const clock = (seconds: number) => [Math.floor(seconds/60),Math.floor(seconds%60)]
@@ -22,8 +23,15 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const party = duo?.party
   const alley=stage===2
   const practice=alley && !cleared(1)
-  const fresh=()=>alley ? createAlleyBattle() : createBattle({opening:true})
-  const allyOutfit=duo?.ally ?? (alley ? {...outfit,cloth:outfit.cloth==='#315b99'?'#187871':'#315b99',weapon:'#d2e3eb'} : undefined)
+  const job=outfit.job, kit=KITS[job]
+  const touch = matchMedia('(pointer:coarse)').matches
+  const tips=guide(job,kit,touch)
+  const companion=getProfession(companionFor(job))
+  const fresh=()=>alley ? createAlleyBattle(job,companion.id) : createBattle({opening:true,job})
+  const allyOutfit=duo?.ally ?? (alley ? appearance({
+    ...defaultCharacter, profession:companion.id, weapon:1,
+    cloth:palettes.cloth[companion.cloth][1]===outfit.cloth ? getProfession(job).cloth : companion.cloth,
+  }) : undefined)
   const campTitle = document.title
   const camp = document.querySelector('main')!
   const tools = document.querySelector<HTMLElement>('.tools')!
@@ -49,43 +57,58 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   camp.hidden = true
   const pull=byId('pull-rope') as HTMLButtonElement
   const nextStage=byId('next-stage') as HTMLButtonElement
+  byId('hero-name').textContent=getProfession(job).name
+  root.querySelector('.sigil path')!.setAttribute('d',symbols[job])
+  if (allyOutfit) {
+    byId('ally').hidden=false
+    byId('ally-kind').textContent=party?'队友':'AI'
+    byId('ally-name').textContent=getProfession(allyOutfit.job).name
+  }
   if (alley) {
     root.classList.add('alley')
-    field.setAttribute('aria-label','雨后巷道，F 拉绳铺沙，E 踏影，J 连斩，Q 回锋，空格闪避')
     byId('stage-no').textContent='贰'
     byId('stage-name').textContent='雨后巷道'
     byId('result-place').textContent='第二关　·　雨后巷道'+(practice?'　·　演练':'')
-    byId('ally').hidden=false
     byId('battle-code').textContent=practice ? '演练 · 不记战绩' : '双人讨伐'
-    byId('ally-name').textContent=party?'队友':'AI 伙伴'
     pull.hidden=false
   }
   document.title = '南洋夜狩 · '+byId('stage-name').textContent
   document.body.classList.add('playing')
   field.focus({preventScroll:true})
   const controller = controls(root, togglePause,alley)
-  const skills = [
-    ['dodge', RULES.dodgeCd, 0], ['counter', RULES.counterCd, RULES.counterCost],
-    ['dash', RULES.dashCd, RULES.dashCost],
+  const actionButton=(action:string)=>root.querySelector<HTMLButtonElement>('[data-action='+action+']')!
+  const skills=actionList(job,kit)
+  const pauseSkills=byId('pause-skills')
+  for (const {action,key,name,tip,icon,cost,cd} of skills) {
+    const button=actionButton(action)
+    button.querySelector('span')!.textContent=name
+    button.querySelector('path')!.setAttribute('d',icon)
+    button.setAttribute('aria-label',name)
+    const extra=cost ? cost+' 能量 · 冷却 '+cd+' 秒' : '攻击距离 '+kit.range+' 米 · 按住 J 或鼠标左键，命中回能'
+    button.title=name+' · '+tip+' · '+extra
+    const row=document.createElement('div')
+    row.innerHTML='<kbd>'+key+'</kbd><b>'+name+'</b><span>'+tip+'</span>'
+    pauseSkills.append(row)
+  }
+  field.setAttribute('aria-label',[byId('stage-name').textContent, getProfession(job).name,
+    'WASD 移动','左右方向键转镜头','空格闪避', ...skills.map(s=>s.key+' '+s.name),
+    ...(alley?['F 拉绳铺沙']:[])].join('，'))
+  const buttons = [
+    {button:actionButton('dodge'),duration:RULES.dodgeCd,cost:0,cd:'dodgeCd'},
+    {button:actionButton('counter'),duration:kit.qCd,cost:kit.qCost,cd:'counterCd'},
+    {button:actionButton('dash'),duration:kit.eCd,cost:kit.eCost,cd:'dashCd'},
   ] as const
-  const buttons = skills.map(([skill, duration, cost]) => {
-    const button = root.querySelector<HTMLButtonElement>('[data-action='+skill+']')!
-    if (cost) button.title += ' · 消耗 '+cost+' 点能量'
-    return { button, duration, cost, cd: (skill+'Cd') as 'counterCd'|'dashCd'|'dodgeCd' }
-  })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   let state = duo?.first ?? fresh()
-  const sequence = prologue(root, sound, skip,alley,!!state.twin)
+  const sequence = prologue(root, sound, skip,job,alley,!!state.twin)
   const burst = byId('burst-label')
-  const dash = root.querySelector<HTMLElement>('[data-action=dash]')!
-  const touch = matchMedia('(pointer:coarse)').matches
+  const lead = actionButton(tips.melee?'dash':'attack')
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
   let round = party?.room.round, previous=state, received=0, closed=''
   const sync=byId('sync-status')
   const retry=byId('retry') as HTMLButtonElement
   const online=()=>!!party?.online && (alley || party.room.connected.every(Boolean))
   if (party) {
-    byId('ally').hidden=false
     byId('battle-code').textContent='房间　'+party.code+(practice?' · 演练':'')
     byId('pause-label').textContent='菜单'
     byId('pause').title='协战菜单 · P / Esc'
@@ -110,6 +133,38 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   function notice(text: string, duration=1.25) {
     message=text
     until=state.time+duration
+  }
+  function life(p:Player, hp:HTMLElement, ward:HTMLElement) {
+    set(hp,!p.hp?'已倒地':p.shield ? String(p.hp) : p.hp+' / '+p.maxHp)
+    ward.hidden=!p.shield
+    if (p.shield) {
+      set(ward,'盾 '+p.shield)
+      ward.style.setProperty('--shield-time',p.shieldTime/5*100+'%')
+    }
+  }
+  const shield=byId('shield'), allyShield=byId('ally-shield'), allyHp=byId('ally-hp')
+  function available(p:Player) {
+    return {q:!p.counterCd && p.energy>=kit.qCost, e:!p.dashCd && p.energy>=kit.eCost}
+  }
+  function defend(p:Player) {
+    const ready=available(p)
+    return (job==='healer'?ready.e:ready.q) ? tips.defend : tips.dodge
+  }
+  function attackHint(p:Player,b:Battle['boss']) {
+    const ready=available(p)
+    if (Math.hypot(p.x-b.x,p.z-b.z)>kit.range) {
+      if (tips.melee && ready.e) return tips.pressure
+      return '靠近目标，'+tips.hold
+    }
+    if (job==='healer') {
+      const mate=state.partner
+      if (ready.q && p.hp<p.maxHp-8) return tips.q+'治疗，留在雾中'
+      if (ready.q && mate?.hp && mate.hp<mate.maxHp-8) return '靠近队友，再用 '+tips.q
+      if (ready.e && !p.shield) return tips.e+'护身，'+tips.hold
+    }
+    if (job==='bomoh' && ready.e) return ready.q && p.energy>=kit.qCost+kit.eCost ? tips.pressure : tips.e+'，'+tips.hold
+    if (job==='ranger' && ready.e && !b.mark) return tips.pressure
+    return tips.hold+'，命中回能'
   }
   const pullLabel=pull.querySelector('span')!
   function alleyHud(ready:boolean) {
@@ -142,23 +197,22 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     } else set(pullLabel,a.sand ? '沙地 '+a.sand.toFixed(1)+'s' : a.cooldown ? '补沙 '+Math.ceil(a.cooldown)+'s' : '拉绳铺沙')
     let text=''
     if(!p.hp) text='你已倒地 · 正在观战'
-    else if(ready) text=touch?'点拉绳铺沙，等油鬼仔打滑':'按 F 铺沙，等油鬼仔滑倒'
-    else if(weak) text=p.dashCd>0 || Math.hypot(p.x-b.x,p.z-b.z)<=RULES.attackRange ?
-      (touch?'按住连斩':'按住 J 连斩') : (touch?'踏影靠近，按住连斩':'E 突进，按住 J 连斩')
-    else if(wind && b.skill==='spin') text=inSkillArea(b,p) ? (touch?'向圈外闪避':'向圈外撤，或按 Q 格挡') : '等旋刃扫过再靠近'
+    else if(ready) text=tips.sand+'，等油鬼仔滑倒'
+    else if(weak) text=attackHint(p,b)
+    else if(wind && b.skill==='spin') text=inSkillArea(b,p) ? (tips.melee && available(p).q?'向圈外撤，或用'+tips.q:'向圈外闪避') : '避开旋刃，准备反击'
     else if(wind && b.skill==='jets') text=inSkillArea(b,p) ? '横移到油浪之间的空隙' : '避开三条油浪，准备反击'
     else if(wind && sandProtects(state,p)) text='沙地已就位，等它滑倒'
-    else if(wind && b.skill==='return') text=touch?'原路折返，侧闪或回锋':'原路折返，空格侧闪或 Q 回锋'
-    else if(b.skill==='rush' && (wind || b.action==='pounce')) text=touch?'连滑两次，用回锋截停':'连滑两次，按 Q 截停'
-    else if(isAreaSkill(b.skill) && b.action==='pounce') text='趁收招靠近，准备连斩'
-    else if(wind && locked && aimed) text=touch?'锁定后闪避或回锋':'红线锁定，空格侧闪或 Q 回锋'
+    else if(wind && b.skill==='return') text='原路折返，'+defend(p)
+    else if(b.skill==='rush' && (wind || b.action==='pounce')) text='连滑两次，'+defend(p)
+    else if(isAreaSkill(b.skill) && b.action==='pounce') text='趁收招，'+tips.hold
+    else if(wind && locked && aimed) text='红线锁定，'+defend(p)
     else if(wind && canPull) text=touch?'拉绳铺沙，截断滑行':'按 F 拉绳，让它滑进沙地'
     else if(a.sand) text=aimed?'引它穿过中央沙地':'队友引敌，等它滑倒再进攻'
     else if(wind) text=aimed?'引它穿过场地中央':'队友被锁定，避开滑行路线'
     else if(until>state.time) text=message
     else if(canPull) text=touch?'点击拉绳铺沙':'按 F 拉绳铺沙'
     else if(!a.cooldown) text='靠近金色绳索铺沙'
-    else text=touch?'闪避滑行，回锋反击':'空格闪避　·　Q 回锋反击'
+    else text=attackHint(p,b)
     set(hint,phase==='ending'?'':text)
   }
   function updateHud() {
@@ -169,11 +223,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     showEnemies(foes,target,state.shades.length)
     if (state.partner) {
       const mate=state.partner
-      set(byId('ally-hp'),mate.hp ? mate.hp+' / '+mate.maxHp : '已倒地')
+      life(mate,allyHp,allyShield)
       byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
     }
     set(timer,clock(state.time))
-    set(healthText,p.hp+' / '+p.maxHp)
+    life(p,healthText,shield)
     set(energyText,String(p.energy))
     health.style.transform='scaleX('+p.hp/p.maxHp+')'
     energy.style.transform='scaleX('+p.energy/p.maxEnergy+')'
@@ -189,37 +243,35 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const weak = b.action==='stunned'
     const ready = phase==='ready'
     const formation = state.shades.length>0
-    dash.classList.toggle('lead',ready && formation)
+    lead.classList.toggle('lead',formation && (ready || !tips.melee))
     const incoming=state.twin && foes.find(enemy=>enemy.targetSeat===0 && enemy.action==='windup' && !enemy.skill)
     const areas=foes.filter(enemy=>isAreaSkill(enemy.skill) && (enemy.action==='windup' ||
       (enemy.skill==='slam' && enemy.action==='pounce')))
     const danger=areas.filter(enemy=>inSkillArea(enemy,p)).sort((a,b)=>timeToImpact(a)-timeToImpact(b))[0]
     let text=''
     if (party && !p.hp) text='你已倒地　·　正在观战'
-    else if (ready) text=touch ? '点击踏影，突进破阵' : '按 E 踏影破阵，按住 J 连斩'
-    else if (formation) text=touch ? '踏影破阵，或闪避扑击' : 'E 踏影破阵　·　空格闪避'
+    else if (ready) text=tips.melee ? tips.opening+'，'+tips.hold : tips.opening
+    else if (formation) text=tips.melee ? tips.opening+'　·　'+tips.dodge : tips.opening
     else if (danger?.skill==='slam') text=touch?'闪出落点，躲开重砸':'按空格闪出落点，躲开重砸'
-    else if (danger?.skill==='claws') text=touch?'绕到背后，或回锋挡爪':'绕到背后，或按 Q 挡爪'
+    else if (danger?.skill==='claws') text=tips.melee && available(p).q ? '绕到背后，或用'+tips.q+'挡爪' : '绕到背后，避开挥爪'
     else if (danger?.skill==='curse') text='外环吸能，贴近小鬼或退到圈外'
     else if (incoming) {
       const name=twinNames[foes.indexOf(incoming)]
-      text=name+(incoming.stealing?'要窃能':'扑向你')+(touch?'，闪避或回锋':'，空格闪避或 Q 回锋')
+      text=name+(incoming.stealing?'要窃能':'扑向你')+'，'+defend(p)
     }
     else if (areas.length) text=areas[0].skill==='curse'?'避开外环，内圈可以进攻':'避开预警区，等它出手再反击'
     else if (party && loading && b.targetSeat===1) text='小鬼瞄准队友，趁机攻击'
     else if (loading && b.attacks===1) {
-      if (state.shattered===3 && b.progress<.42) text=touch ? '按住连斩，命中回能' : '按住 J 连斩，命中回能'
-      else text=touch ? '向侧面闪避，躲开红线' : '按空格侧闪，躲开红线'
+      if (state.shattered===3 && b.progress<.42) text=tips.hold+'，命中回能'
+      else text=defend(p)
     }
-    else if (loading && b.attacks===2) text=touch ? '小心窃能，扑击前按回锋' : '小心窃能，扑击前按 Q 格挡'
-    else if (flee) text=!p.dashCd && p.energy>=RULES.dashCost
-      ? touch ? '踏影追击，夺回能量' : '按 E 追击，夺回能量'
-      : '追上小鬼，攻击夺回能量'
+    else if (loading) text=(b.stealing?'小心窃能，':'扑击将至，')+defend(p)
+    else if (flee) text=tips.melee && available(p).e ? tips.e+'追击，夺回能量' : '追上小鬼，'+tips.hold+'夺回能量'
     else if (state.orb || state.twinOrb) text=state.twin?'靠近能量球，帮失主回能':'靠近青色能量球，拾回能量'
     else if (until>state.time) text=message
-    else if (weak) text='趁小鬼失衡，连续攻击'
+    else if (weak) text=attackHint(p,b)
     else if (state.twin && foes.some(enemy=>!enemy.hp)) text='合力击败'+twinNames[target]+'小鬼'
-    else if (b.attacks<2 && b.action==='recover') text='靠近后按住连斩'
+    else if (b.action==='recover' || (!tips.melee && b.action==='chase')) text=attackHint(p,b)
     set(hint,phase==='ending'?'':text)
   }
 
@@ -249,11 +301,15 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       if (!reduced) burst.animate([{opacity:0,transform:'scale(1.4)'},{opacity:1,transform:'scale(1)',offset:.22},{opacity:1,offset:.68},{opacity:0}],{duration:950,fill:'forwards'})
       notice('幻影已破，能量回复',1.2)
     }
-    if (ally && type!=='rage' && target!=='boss') return
+    const aid=type==='heal' || type==='absorb'
+    if (ally && type!=='rage' && target!=='boss' && !aid) return
     if (type==='hit' && target==='player') {
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
     }
-    if (type==='guard') notice('回锋成功　·　反击')
+    if (type==='guard') notice(kit.q+'成功　·　反击')
+    if (type==='snare') notice('藤网截停，趁机进攻')
+    if (type==='ability' && event.ability==='mist') notice('留在雾中，持续回复生命')
+    if (type==='ability' && event.ability==='shield') notice('叶盾生效，抵挡伤害')
     if (type==='drain') notice('噬灵环吸走 '+amount+' 点能量')
     if (type==='evade') notice('闪避成功')
     if (type==='miss') notice(alley?'油鬼仔滑空了':'小鬼扑空了')
@@ -262,16 +318,18 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       const who=state.twin?twinNames[event.bossId ?? 0]:'小鬼'
       notice((alley?'油鬼仔':who)+'狂暴，出招加快')
     }
-    if (type==='energy' && !ally) notice('能量不足，连斩命中可回复')
-    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard') {
+    if (type==='energy' && !ally) notice('能量不足，'+tips.hold+'回能')
+    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||aid) {
       const node=document.createElement('b')
-      const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : state.player
-      const [x,y]=arena.project(actor,target==='player'?2.35:2.05)
+      const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : ally || state.player
+      const source=event.x!=null && event.z!=null ? {x:event.x,z:event.z} : actor
+      const [x,y]=arena.project(source,target==='player'?2.35:2.05)
       const energyEvent=type==='steal'||type==='drain'||type==='pickup'
       node.style.left=(x+(party && target==='boss' ? ally ? 21 : -21 : 0))+'px'
-      node.style.top=(y+(energyEvent?30:0))+'px'
-      node.className=type==='guard'||energyEvent||ally?'spirit':target
-      node.textContent=type==='guard'?'格挡':energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
+      node.style.top=(y+(energyEvent?30:aid?-26:0))+'px'
+      node.className=aid?type:type==='guard'||energyEvent||ally?'spirit':target
+      node.textContent=type==='heal'?'+'+amount+' 生命':type==='absorb'?'吸收 '+amount:
+        type==='guard'?'格挡':energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
       numbers.append(node)
       node.onanimationend=()=>node.remove()
     }
@@ -322,7 +380,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     retry.classList.toggle('primary',nextStage.hidden)
     if(!isPause && win && !practice) markCleared(stage)
     byId('result').textContent=isPause?(party?'协战菜单':'暂歇片刻'):win?'讨伐成功':'讨伐失败'
-    byId('result-note').textContent=isPause?'按住连斩回复能量，回锋格挡扑击，踏影突进追击。':
+    pauseSkills.hidden=!isPause
+    byId('result-note').textContent=isPause ? tips.hold+'，命中回复能量。':
       win ? '已解锁第二关 · 雨后巷道。':
       '避开红色预警，等小鬼扑空后再反击。'
     byId('record').textContent='战斗用时 '+clock(state.time)+(win && best ? '　·　最佳 '+clock(best) : '')
@@ -332,8 +391,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       updateParty()
     }
     if(alley && !closed) {
-      byId('result-note').textContent=isPause ? (party?'协战仍在继续，离开将结束房间。':'靠近绳索按 F 铺沙，等它失衡再突进连斩。') :
-        win ? (practice?'演练完成。通关村口夜市后可记录第二关战绩。':'油鬼仔已伏诛，雨声渐歇。') : '开场按 F 铺沙，等它滑倒，再按 E 突进。'
+      byId('result-note').textContent=isPause ? (party?'协战仍在继续，离开将结束房间。':'靠近绳索，'+tips.sand+'，等它失衡再进攻。') :
+        win ? (practice?'演练完成。通关村口夜市后可记录第二关战绩。':'油鬼仔已伏诛，雨声渐歇。') : '开场'+tips.sand+'，等它滑倒，'+tips.hold+'。'
     }
     byId(isPause?'resume':!nextStage.hidden?'next-stage':'retry').focus()
   }
@@ -414,7 +473,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   function updateParty() {
     if (!party) return
     const {room,seat}=party
-    if(alley) set(byId('ally-name'),room.connected[1-seat]?'队友':'AI 托管')
+    if(alley) set(byId('ally-kind'),room.connected[1-seat]?'队友':'AI 托管')
     const waiting = !party.online ? '网络中断，正在重连…' :
       !online() ? '队友掉线，战斗暂停 · 保留席位 30 秒' :
       room.phase==='intro' && phase==='ready' ? '等待队友看完开场…' : ''
@@ -495,7 +554,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const step=elapsed<slowUntil ? dt*.28 : dt
     controller.turn(dt)
     if (party) {
-      // 服务端统一推进世界。客户端只提交意图，帧率不影响移动速度或连斩频率。
+      // 服务端统一推进世界。客户端只提交意图，帧率不影响移动或攻击频率。
       lag+=dt
       if (lag>=1/30 && online() && state.player.hp &&
           (party.room.phase==='ready'||party.room.phase==='active')) {
@@ -505,7 +564,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     } else lag+=step
     while(!party && lag>=pace && phase!=='ending'){
       const {action, progress}=state.player
-      const input=controller.read(action==='dash' && progress<1)
+      const input=controller.read((action==='dash' || action==='castQ' || action==='castE') && progress<1)
       lag-=pace
       if (phase==='ready') {
         if (!Object.values(input).some(Boolean)) continue

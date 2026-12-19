@@ -36,6 +36,7 @@ export function fromMySeat(state: Battle, seat: Seat) {
       b.stolenSeat = swap(b.stolenSeat)
     }
     for (const orb of [state.orb, state.twinOrb]) if (orb) orb.seat = swap(orb.seat)
+    for (const effect of [...state.shots,...state.fields]) effect.seat = effect.seat===0 ? 1 : 0
     for (const event of state.events) event.seat = swap(event.seat)
   }
   return state
@@ -61,6 +62,12 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
     partner:previous.partner && next.partner ? blend(previous.partner,next.partner) : next.partner,
     boss:blend(previous.boss,next.boss),
     twin:previous.twin && next.twin ? blend(previous.twin,next.twin) : next.twin,
+    shots:next.shots.map(shot=>{
+      const old=previous.shots.find(item=>item.id===shot.id)
+      if(!old) return shot
+      return {...shot, x:old.x+(shot.x-old.x)*k, z:old.z+(shot.z-old.z)*k,
+        progress:old.progress+(shot.progress-old.progress)*k}
+    }),
     shades:next.shades.map(shade => {
       const old = previous.shades.find(s=>s.id===shade.id)
       return old ? blend(old,shade) : shade

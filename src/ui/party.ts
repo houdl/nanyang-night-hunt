@@ -1,5 +1,7 @@
-import { appearance } from '../game/character'
-import type { Character } from '../game/character'
+import { appearance, getProfession, professions } from '../game/character'
+import type { Character, Profession } from '../game/character'
+import { KITS } from '../game/combat'
+import { symbols } from './skills'
 import type { Stage } from '../game/progress'
 import type { Battle } from '../game/combat'
 import { fromMySeat } from '../game/duo'
@@ -29,7 +31,7 @@ function readTicket(): Ticket | undefined {
   } catch { /* 从营地重新加入。 */ }
 }
 
-export function setupParty(character: Character, enter: (party:Party,first:Battle) => void) {
+export function setupParty(character: Character, selectJob: (id:Profession) => void, enter: (party:Party,first:Battle) => void) {
   const byId = (id:string) => document.getElementById(id)!
   const dialog = byId('party') as HTMLDialogElement
   const entry = byId('party-entry'), hall = byId('party-hall')
@@ -44,13 +46,30 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   let socket: WebSocket | undefined, ticket:Ticket|undefined, party:Party|undefined
   let host:string|null = null, seq = 0, retryUntil = 0, timer = 0
   let inBattle = false, stage: Stage=1
+  const jobs=professions.map(job=>{
+    const button=document.createElement('button')
+    button.type='button'
+    button.dataset.partyJob=job.id
+    button.setAttribute('aria-label',job.name)
+    button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+symbols[job.id]+'"/></svg>'+job.name.slice(-2)
+    button.onclick=()=>{ selectJob(job.id); showJob(); focusAction() }
+    byId('party-jobs').append(button)
+    return button
+  })
+  function showJob() {
+    const job=getProfession(character.profession)
+    const kit=KITS[job.id]
+    for (const button of jobs) button.setAttribute('aria-pressed', String(button.dataset.partyJob===job.id))
+    byId('party-skills').textContent=job.name+'　·　'+[kit.attack,kit.q,kit.e].join(' / ')
+  }
   function showStage(id:Stage) {
     stage=id
     dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
-    entry.querySelector('p')!.textContent=id===2?'两位剑客拉绳铺沙，合力讨伐油鬼仔':'两位剑客迎战金瞳、紫瞳两只小鬼'
+    entry.querySelector('p')!.textContent=id===2?'拉绳铺沙，合力讨伐油鬼仔':'合力迎战金瞳、紫瞳两只小鬼'
   }
 
   function busy(pending:boolean) {
+    for (const button of jobs) button.disabled=pending
     create.disabled = pending
     code.disabled = pending
     join.querySelector('button')!.disabled = pending
@@ -70,15 +89,20 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
     dialog.close()
     open.focus({preventScroll:true})
   }
+  function focusAction() {
+    if (code.value.length===6) join.querySelector('button')!.focus()
+    else if (code.value) code.focus()
+    else create.focus()
+  }
   function menu(message='') {
     entry.hidden = false
     hall.hidden = true
+    showJob()
     busy(!web)
     status.textContent = web ? message : '离线文件仅支持单人。请用 npm run coop 启动房间服务。'
     byId('exit-room').textContent = '返回营地'
     if (!dialog.open) dialog.showModal()
-    if (code.value) { code.focus(); code.select() }
-    else create.focus()
+    focusAction()
   }
   function finish(reason:string) {
     const ended = party?.ended
@@ -99,6 +123,7 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
       const member = room.characters[i]
       node.querySelector('i')!.style.backgroundColor = member ? appearance(member).cloth : 'transparent'
       node.querySelector('span')!.textContent = (i===0?'房主':'队友')+(i===seat?' · 我':'')
+      node.querySelector('strong')!.textContent = member ? getProfession(member.profession).name : ''
       node.querySelector('b')!.textContent = !member ? '等待加入' : room.connected[i] ? '已入席' : '重连中'
     })
     const invite = byId('invite-info')
@@ -200,6 +225,10 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   create.onclick = () => { code.value=''; requestRoom() }
   join.onsubmit = e => { e.preventDefault(); requestRoom() }
   code.oninput = () => { code.value = code.value.replace(/\D/g,'').slice(0,6) }
+  dialog.onkeydown = e => {
+    if (entry.hidden || e.target===code || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return
+    if (/^[1-4]$/.test(e.key)) jobs[Number(e.key)-1].click()
+  }
   byId('copy-link').onclick = async () => {
     link.select()
     try {

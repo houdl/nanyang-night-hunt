@@ -4,6 +4,7 @@ import { createShade, createSwordsman, createToyol } from './fighters.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
 import { contactShadow, disposeModel, groundRing, guardShield } from './surfaces.js'
 import { createImpacts } from './impacts.js'
+import { createProfessionEffects, spellColor } from './professionEffects.js'
 import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
 import { createMinyak, createOilTrail } from './minyak.js'
@@ -118,7 +119,7 @@ function actorMark(scene, color) {
   return {mark,halo,shadow}
 }
 
-function swordEffects(scene, partner=false) {
+function playerEffects(scene, partner=false) {
   const color = partner ? gold : jade
   const {mark,halo,shadow} = actorMark(scene,color)
   const ward = guardShield(color)
@@ -240,11 +241,14 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     return { ...model, style, fx:bossEffects(scene,style,reduced,alley), defeatedAt:null }
   })
   const showTarget = enemies.length>1 && targetMarker(scene,reduced)
-  const selfFx = swordEffects(scene)
-  const allyFx = other && swordEffects(scene,true)
+  const selfFx = playerEffects(scene)
+  const allyFx = other && playerEffects(scene,true)
   const fx = createImpacts(scene,reduced)
   const renderShades = !alley && shadeActors(scene,reduced)
-  const magic = enchantments(scene,team,other,reduced,styles,alley)
+  const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
+  const allySword = (partnerOutfit?.job ?? 'pendekar')==='pendekar' ? other : null
+  const magic = enchantments(scene,sword,allySword,reduced,styles,alley)
+  const spells = (!sword || (other && !allySword)) && createProfessionEffects(scene,team,other,reduced,jumpHeight)
   let previousTime=0
   const clip = new T.Plane()
   market.props.material.clippingPlanes=[clip]
@@ -357,8 +361,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
         }
       }
       if(time>=INTRO.slash && previousTime<INTRO.slash) {
-        fx.burst(p,'draw')
-        if (ally) fx.burst(ally,'draw')
+        if (sword) fx.burst(p,'draw')
+        if (ally && allySword) fx.burst(ally,'draw')
       }
     }
     previousTime=time
@@ -370,14 +374,20 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     }
     selfFx(p,pose,time,camera)
     if(allyFx)allyFx(ally,pose,time,camera)
+    if(spells)spells.update(state,time,pose)
     fx.update(dt)
     magic.update(state,time,intro,pose)
     market.update(time,camera,pose?.omen ?? (state.shades.length ? .26 : 0),state.alley)
   }
-  function event({type,target,seat=0,bossId=0,x=0,z=0},state,time){
+  function event(e,state,time){
+    const {type,target,seat=0,bossId=0,x=0,z=0,ability}=e
     const actor=seat===1 ? state.partner : state.player
     const enemy=enemies[bossId]
     const boss=enemy && state[enemy.style.key]
+    if(spells)spells.event(e,time)
+    if(type==='bolt')fx.burst({x,z},'bolt',spellColor.thunder)
+    if(type==='snare')fx.burst({x,z},'pickup',spellColor.net)
+    if(type==='absorb')fx.burst({x,z},'guard',spellColor.shield)
     if(type==='cast' && boss)fx.burst({x,z},alley?'oil':'land',alley ? 0xe478ff :
       enemy.style.variant==='violet' ? 0xd570ff : 0xffae48)
     if(type==='sand')fx.burst({x,z},'sand')
@@ -393,7 +403,11 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       const {x,z}=boss
       const dx=(actor?.x ?? x)-x, dz=(actor?.z ?? z)-z
       const offset=.48/max(.48,Math.hypot(dx,dz))
-      fx.burst({x:x+dx*offset,z:z+dz*offset},heavy ? 'strong' : 'cut')
+      const point={x:x+dx*offset,z:z+dz*offset}
+      if(ability) {
+        const height=.98+(alley ? 0 : jumpHeight(boss))
+        fx.burst({...point,y:height},ability==='seeker' || ability==='thunder' ? 'strong' : 'spell',spellColor[ability])
+      }else fx.burst(point,heavy ? 'strong' : 'cut')
     }
     if(!actor)return
     if(type==='break')magic.breakAt(actor,time)
@@ -405,6 +419,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     distance=previousTime=0
     fx.reset()
     magic.reset()
+    if(spells)spells.reset()
     if(trail)trail.reset()
     if(showTarget)showTarget(null)
     for(const enemy of enemies){
