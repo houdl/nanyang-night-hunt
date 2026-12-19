@@ -21,7 +21,7 @@ export function openingPose(time) {
   }
 }
 
-export function openingCamera(camera, target, t, pose, reduced=false, duo=false) {
+export function openingCamera(camera, target, t, pose, reduced=false, duo=false, twin) {
   const narrow = camera.aspect < .9
   const space = narrow ? 1.36 : 1
   const eye = new T.Vector3(), look = new T.Vector3()
@@ -49,6 +49,16 @@ export function openingCamera(camera, target, t, pose, reduced=false, duo=false)
     const reach = (3.46-.36*sin(PI*pose.draw))*space
     eye.set(sin(angle)*reach,1.23-.45*pose.draw,4-cos(angle)*reach)
     look.set(0,1.16,4)
+  } else if(twin) {
+    // 双鬼共用一次落地。窄屏需退到剑客背后，先抬高机位以免被前景遮住。
+    const pull=smoothstep(t,5,INTRO.end)
+    const reach=Math.max(3.74,(Math.abs(twin.x)+1.22)/(.42*camera.aspect))
+    const lift=Math.max(0,reach-5)*.67
+    const jolt=reduced ? 0 : Math.max(0,1-Math.abs(t-INTRO.landing-.1)*6)
+    eye.set(.42*(1-pose.descent),1.18+lift+.74*pose.altitude+jolt*.056*sin(t*67),twin.z+reach)
+    eye.lerp(camera.position,pull)
+    eye.y+=sin(PI*pull)*1.71
+    look.set(0,1.03+pose.altitude,twin.z).lerp(target,pull)
   } else {
     const pull = smoothstep(t,5,INTRO.end)
     const x = 1.37 - 1.28*smoothstep(t,INTRO.arrival,5.25)
@@ -225,16 +235,22 @@ function embers() {
   return { mesh,update }
 }
 
-export function enchantments(scene,team,partner,reduced=false) {
-  const alley=!team.toyol
-  const sigil=seal(6.8,alley ? 0xc054ef : 0x50ffcd)
-  const flash=seal(7.8,0xffbd4f)
-  const motes=embers()
+export function enchantments(scene,team,partner,reduced,styles,alley) {
+  const multi=styles.length>1
+  const auras=styles.map(({key,tint})=>{
+    const sigil=seal(multi ? 4.86 : 6.8,multi ? tint : alley ? 0xc054ef : 0x50ffcd)
+    const flash=seal(multi ? 5.1 : 7.8,multi ? tint : 0xffbd4f)
+    const motes=embers()
+    sigil.name=key+'Sigil'
+    flash.name=key+'Flash'
+    scene.add(sigil,flash,motes.mesh)
+    return { key,sigil,flash,motes }
+  })
   const trail=swordTrail(team,reduced)
   trail.mesh.name='swordTrail'
   const partnerTrail=partner && swordTrail(partner,reduced)
   const light=new T.PointLight(0x7affcb,0,6,2)
-  scene.add(sigil,flash,motes.mesh,trail.mesh,light)
+  scene.add(trail.mesh,light)
   if (partnerTrail) {
     partnerTrail.mesh.name='partnerTrail'
     scene.add(partnerTrail.mesh)
@@ -246,10 +262,15 @@ export function enchantments(scene,team,partner,reduced=false) {
       x=p.x
       z=p.z
     },
-    reset() { breakTime=-Infinity;trail.reset();partnerTrail?.reset() },
+    reset() {
+      breakTime=-Infinity
+      trail.reset()
+      partnerTrail?.reset()
+      light.intensity=0
+      for(const {sigil,flash,motes} of auras) sigil.visible=flash.visible=motes.mesh.visible=false
+    },
     update(state,time,intro,pose) {
-      const {player:p,boss:b,shades,partner:ally}=state
-      const magic=pose ? pose.omen*(alley ? .58 : 1) : (shades.length ? .46 : b.action==='stunned' ? .39 : 0)
+      const {player:p,shades,partner:ally}=state
       const hit=time-breakTime
       const landing=pose ? time-INTRO.landing : -1
       const impact=landing>=0 && landing<.83 ? landing : hit
@@ -266,26 +287,40 @@ export function enchantments(scene,team,partner,reduced=false) {
         if (!ally) partnerTrail.reset()
         else sweep(partnerTrail,ally)
       }
-      sigil.visible=magic>0
-      sigil.position.set(b.x,.021,b.z)
-      sigil.rotation.z=-time*.24
-      sigil.material.uniforms.strength.value=magic*(.94+.11*sin(time*6))
-      sigil.scale.setScalar(.72+.27*magic)
-      flash.visible=pulse>0
-      if(flash.visible) {
-        flash.position.set(intro ? b.x : x,.048,intro ? b.z : z)
-        flash.rotation.z=reduced ? 0 : impact*1.4
-        flash.material.uniforms.strength.value=pulse*1.5
-        flash.scale.setScalar(reduced ? .77 : .15+1.35*(1-pulse**4))
+      let power=0, sourceX=0, sourceZ=0
+      for(const {key,sigil,flash,motes} of auras){
+        const b=state[key]
+        if(!b){
+          sigil.visible=flash.visible=motes.mesh.visible=false
+          continue
+        }
+        const magic=pose ? pose.omen*(alley ? .58 : 1) : shades.length ? .46 : b.action==='stunned' ? .39 : 0
+        sigil.visible=magic>0
+        sigil.position.set(b.x,.021,b.z)
+        sigil.rotation.z=-time*.24
+        sigil.material.uniforms.strength.value=magic*(.94+.11*sin(time*6))
+        sigil.scale.setScalar(.72+.27*magic)
+        // 每个落地点各自闪光；三影破阵只在最后击破的剑客身边触发一次。
+        const strength=intro || key==='boss' ? pulse : 0
+        flash.visible=strength>0
+        if(flash.visible) {
+          flash.position.set(intro ? b.x : x,.048,intro ? b.z : z)
+          flash.rotation.z=reduced ? 0 : impact*1.4
+          flash.material.uniforms.strength.value=strength*1.5
+          flash.scale.setScalar(reduced ? .77 : .15+1.35*(1-strength**4))
+        }
+        motes.mesh.position.set(b.x,0,b.z)
+        motes.update(time,reduced ? 0 : magic+strength*.67)
+        sourceX+=magic*b.x
+        sourceZ+=magic*b.z
+        power+=magic
       }
-      motes.mesh.position.set(b.x,0,b.z)
-      motes.update(time,reduced ? 0 : magic+pulse*.67)
       const bright=slash||hit<.65
       light.color.setHex(bright ? 0xffbb55 : alley ? 0xbd66ff : 0x4affa7)
       if (slash) light.position.set(ally ? (p.x+ally.x)*.5 : p.x,1.7,p.z-1)
       else if (bright) light.position.set(x,1.7,z-1)
-      else light.position.set(b.x,1.7,b.z+1.2)
-      light.intensity=magic*2.9+(reduced ? 0 : pulse*5.2)+(slash?1.65:0)
+      else if(power>0)light.position.set(sourceX/power,1.7,sourceZ/power+1.2)
+      light.intensity=Math.min(1,power)*2.9+(reduced ? 0 : pulse*5.2)+(slash?1.65:0)
     },
   }
 }

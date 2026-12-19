@@ -1,0 +1,242 @@
+// 以秒为单位，所有声部在本地叠成一段干声，播放端负责空间感与混音。
+const seconds = {
+  slash: .23, dash: .36, dodge: .31, hit: .2, heavy: .42, hurt: .34,
+  guard: .56, break: .65, steal: .47, pickup: .44, summon: .96,
+  cackle: .74, slide: .76, sand: .64, slip: .52, warning: .45, rage: .88, splash: .58,
+} as const
+export type Effect = keyof typeof seconds
+
+const tau = Math.PI * 2
+const { sin, exp } = Math
+
+// 状态变量滤波器的带通输出。扫频时保持两个积分器连续，补偿不同带宽的音量差。
+function band(rate: number, q: number) {
+  const k = 1 / q
+  let a = 0, b = 0
+  return (x: number, hz: number) => {
+    const g = Math.tan(Math.PI * Math.min(.4, hz / rate))
+    const d = 1 + g * (g + k)
+    const v = (a + g * (x - b)) / d
+    a = 2 * v - a
+    b += 2 * g * v
+    return v * Math.sqrt(k * d / g)
+  }
+}
+
+export function foley(id: Effect, rate: number): Float32Array {
+  const pcm = new Float32Array(Math.round(rate * seconds[id]))
+  let seed = 137
+  for (const ch of id) seed = Math.imul(seed, 31) + ch.charCodeAt(0)
+  function random() {
+    seed ^= seed << 13
+    seed ^= seed >>> 17
+    seed ^= seed << 5
+    return (seed >>> 0) / 4294967296
+  }
+
+  // t 是本声部秒数，u 是进度。每层单独淡入、淡出，避免叠加瞬间的跳变。
+  function add(at: number, length: number, sample: (t: number, u: number) => number) {
+    const start = Math.round(at * rate)
+    const n = Math.min(pcm.length - start, Math.round(length * rate))
+    for (let i = 1; i < n - 1; i++) {
+      const fade = Math.min(1, i / (.001 * rate), (n - 1 - i) / (.012 * rate))
+      pcm[start + i] += fade * sample(i / rate, i / n)
+    }
+  }
+
+  // 空气、布料、碎屑。通过扫频方向和峰值出现的时刻区分抽刀与收势。
+  function noise(at: number, len: number, gain: number, from: number, to: number, peak = .04, q = .85) {
+    const filter = band(rate, q)
+    add(at, len, (_, u) => {
+      const env = u < peak ? sin(u / peak * Math.PI / 2) : ((1 - u) / (1 - peak)) ** 2
+      return gain * env * filter(2 * random() - 1, from + (to - from) * u)
+    })
+  }
+
+  // 材质敲击的单个共振模态。起音较硬时，音高在十几毫秒内迅速回落。
+  function ring(at: number, len: number, gain: number, hz: number, bend = 0) {
+    add(at, len, (t, u) => gain * exp(-5 * u) * sin(tau * (hz * t + .016 * bend * (1 - exp(-t / .016)))))
+  }
+
+  function thump(at: number, len: number, gain: number, hz: number) {
+    ring(at, len, gain, hz, hz * 1.8)
+    ring(at + .004, len * .6, gain * .4, hz * 2.34, hz * 2)
+    noise(at, len * .75, gain, hz * 4, hz)
+    noise(at, .039, gain * .58, 1900, 680)
+  }
+
+  // 气流激励声带与口腔共振。怪笑分成数次短呼气，怒吼增加低频颤动。
+  function voice(at: number, len: number, gain: number, pitch: number, mouth: number) {
+    const throat = band(rate, 3), vowel = band(rate, 5), air = band(rate, 4)
+    let phase = 0
+    add(at, len, (t, u) => {
+      const open = sin(Math.PI * u ** .54)
+      const growl = id === 'rage' ? sin(tau * 34 * t + 2.3 * sin(71 * t) + .9 * sin(137 * t)) : 0
+      const hz = pitch * (.99 - .28 * u + .29 * open + .07 * sin(106 * t) + .13 * growl)
+      phase = (phase + hz / rate) % 1
+      const pulse = (phase < .16 ? sin(Math.PI * phase / .16) : 0) - .102
+      const breath = (random() - .5) * (1.05 - .8 * open + .25 * growl)
+      const x = (id === 'hurt' ? .49 : .88) * pulse * open + breath
+      const formants = throat(x, mouth * (.65 + .43 * open)) +
+        .56 * vowel(x, 1.85 * mouth + 180 * open) + .23 * air(x, 2.8 * mouth + 280)
+      return gain * open * (.65 + .25 * growl) * (formants + .26 * pulse)
+    })
+  }
+
+  function spray(at: number, len: number, gain: number, count: number) {
+    noise(at, len, gain * .64, 1470, 480, .12)
+    noise(at + .02, len * .95, gain * .42, 4050, 1800, .22)
+    // 水珠夹带的小气泡半径缩小时音高上扬。
+    for (let i = 0; i < count; i++) {
+      const u = random() ** 1.5
+      const hz = 280 + 2300 * random() ** 2
+      const amp = gain * (.36 + .51 * random()) * (1 - .6 * u)
+      add(at + u * len, .031 + .051 * random(), (t, v) =>
+        amp * exp(-4 * v) * sin(tau * t * hz * (1 + .29 * v)))
+    }
+  }
+
+  switch (id) {
+    case 'slash':
+      noise(0, .21, 1, 1210, 145, .32, 2.5)
+      noise(.027, .15, .52, 4250, 920, .28)
+      ring(.059, .171, .38, 1730, 295)
+      ring(.066, .121, .25, 2543, 340)
+      break
+    case 'dash':
+      noise(0, .35, 1, 620, 85, .21, 1.4)
+      noise(.033, .16, .63, 710, 3210, .69, 2.3)
+      thump(.078, .277, 1.06, 72)
+      ring(.123, .23, .39, 1175, 310)
+      break
+    case 'dodge':
+      noise(0, .207, .76, 427, 158, .28)
+      noise(.017, .13, .27, 1500, 450, .36)
+      noise(.12, .17, .42, 620, 180, .53)
+      thump(.181, .125, .63, 132)
+      break
+    case 'hit':
+      thump(0, .19, .86, 126)
+      noise(.005, .071, .77, 3420, 1200)
+      ring(.008, .18, .36, 980, 140)
+      ring(.013, .126, .26, 1860)
+      break
+    case 'heavy':
+      thump(0, .41, 1.15, 69)
+      noise(.002, .118, .97, 2660, 640)
+      thump(.034, .22, .66, 139)
+      noise(.044, .37, .67, 390, 75, .08, 1.4)
+      ring(.015, .34, .44, 735, 75)
+      ring(.023, .23, .31, 1390, 280)
+      break
+    case 'hurt':
+      thump(0, .25, 1, 98)
+      voice(.016, .27, .9, 119, 569)
+      noise(.061, .277, .23, 720, 320, .42)
+      break
+    case 'guard':
+      thump(0, .16, .67, 167)
+      noise(0, .095, .98, 4550, 1500)
+      ring(.002, .56, .61, 880)
+      ring(.004, .36, .4, 2018)
+      ring(.007, .26, .22, 3440)
+      ring(.016, .45, .32, 1175)
+      ring(.018, .18, .17, 2770)
+      break
+    case 'break':
+      thump(0, .46, 1, 73)
+      noise(.02, .58, .57, 2160, 240, .16)
+      for (const [i, hz] of [1175, 1568, 1760].entries()) {
+        const at = i * .057
+        noise(at, .091, .69, 4100, 870)
+        ring(at, .53, .56, hz)
+        ring(at + .006, .37, .34, hz * 1.71)
+      }
+      for (let i = 0; i < 26; i++) ring(.08 + random() * .43, .12, .21, 1100 + 3100 * random())
+      break
+    case 'steal':
+      noise(0, .42, .83, 245, 1540, .87, 3)
+      noise(.055, .36, .37, 950, 3800, .81)
+      for (const [i, hz] of [880, 587, 440, 294].entries()) {
+        ring(.035 + .089 * i, .16, .36, hz, 72)
+      }
+      thump(.367, .1, .52, 135)
+      break
+    case 'pickup':
+      for (const [i, hz] of [587.33, 880, 1174.66].entries()) {
+        const at = i * .065
+        ring(at, .3, .55, hz)
+        ring(at, .18, .16, hz * 2.73)
+        noise(at, .048, .21, 3350, 1750)
+      }
+      break
+    case 'summon':
+      noise(0, .95, .9, 120, 58, .17, 1.4)
+      thump(.074, .86, 1.1, 54)
+      ring(.088, .85, .7, 147, 22)
+      ring(.143, .81, .41, 220, 10)
+      noise(.1, .72, .49, 520, 140, .09)
+      for (let i = 0; i < 17; i++) noise(.09 + random() * .51, .09, .28, 730 + random() * 1750, 300)
+      break
+    case 'cackle':
+      voice(0, .143, .83, 271, 907)
+      voice(.12, .154, 1.08, 375, 1110)
+      voice(.267, .14, .79, 340, 940)
+      voice(.431, .28, .68, 234, 742)
+      noise(.378, .36, .13, 2370, 1070, .26)
+      break
+    case 'slide':
+      noise(0, .75, .72, 630, 125, .25, 3)
+      noise(.11, .43, .47, 1410, 330, .58, 12)
+      spray(0, .44, .57, 36)
+      spray(.21, .54, .56, 45)
+      break
+    case 'sand':
+      noise(0, .08, .76, 1190, 410, .13, 7)
+      thump(.063, .19, .89, 128)
+      noise(.057, .58, .5, 3800, 1240, .21)
+      for (let i = 0; i < 72; i++) {
+        const u = random()
+        noise(.081 + u * .5, .008 + random() * .04, .71 * (1 - u), 900 + 4400 * random(), 580)
+      }
+      break
+    case 'slip':
+      noise(0, .181, .83, 1840, 250, .18, 6)
+      thump(.142, .36, 1.06, 86)
+      spray(.146, .37, .71, 34)
+      break
+    case 'warning':
+      for (const at of [0, .144]) {
+        thump(at, .23, .54, 153)
+        ring(at, .3, .57, 392, 75)
+        ring(at, .25, .33, 932)
+      }
+      noise(.06, .36, .36, 440, 1750, .78)
+      break
+    case 'rage':
+      voice(0, .88, 1.38, 109, 537)
+      voice(.06, .75, .56, 175, 720)
+      noise(.025, .85, .34, 255, 96, .3, 1.6)
+      thump(.084, .72, .54, 62)
+      break
+    case 'splash':
+      noise(0, .34, .76, 430, 140, .12)
+      spray(.009, .57, 1, 78)
+      break
+  }
+
+  // 滤掉直流，软限幅收住极短尖峰。末端独立淡出，避免滤波尾音在截断时跳变。
+  const pole = exp(-tau * 30 / rate)
+  let dc = 0, peak = 0
+  for (let i = 0; i < pcm.length; i++) {
+    dc += (1 - pole) * (pcm[i] - dc)
+    pcm[i] = (pcm[i] - dc) * Math.min(1, (pcm.length - i - 1) / (.008 * rate))
+    peak = Math.max(peak, Math.abs(pcm[i]))
+  }
+  const drive = id === 'guard' || id === 'heavy' ? 1.72 : .87
+  const gain = drive / peak
+  const norm = .8 / Math.tanh(drive)
+  for (let i = 0; i < pcm.length; i++) pcm[i] = norm * Math.tanh(gain * pcm[i])
+  pcm[pcm.length - 1] = 0
+  return pcm
+}

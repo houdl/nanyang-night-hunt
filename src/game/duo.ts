@@ -29,9 +29,13 @@ export function fromMySeat(state: Battle, seat: Seat) {
     state.player = state.partner
     state.partner = host
     const swap = (id?: Seat) => id === undefined ? undefined : id === 0 ? 1 : 0
-    state.boss.targetSeat = swap(state.boss.targetSeat)
-    state.boss.stolenSeat = swap(state.boss.stolenSeat)
-    if (state.orb) state.orb.seat = swap(state.orb.seat)
+    // 小鬼的编号是世界坐标中的固定身份，只有玩家席位需要换算。
+    for (const b of [state.boss, state.twin]) {
+      if (!b) continue
+      b.targetSeat = swap(b.targetSeat)
+      b.stolenSeat = swap(b.stolenSeat)
+    }
+    for (const orb of [state.orb, state.twinOrb]) if (orb) orb.seat = swap(orb.seat)
     for (const event of state.events) event.seat = swap(event.seat)
   }
   return state
@@ -56,6 +60,7 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
     player:blend(previous.player,next.player),
     partner:previous.partner && next.partner ? blend(previous.partner,next.partner) : next.partner,
     boss:blend(previous.boss,next.boss),
+    twin:previous.twin && next.twin ? blend(previous.twin,next.twin) : next.twin,
     shades:next.shades.map(shade => {
       const old = previous.shades.find(s=>s.id===shade.id)
       return old ? blend(old,shade) : shade

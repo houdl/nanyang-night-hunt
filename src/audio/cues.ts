@@ -1,0 +1,106 @@
+import type { Battle, Boss, BossSkill, Player } from '../game/combat'
+import type { Effect } from './foley'
+
+export type PlayEffect = (id:Effect,pan?:number,level?:number,pitch?:number)=>void
+
+type Layer = [sound:Effect, level:number, pitch:number]
+
+// 起手保留统一的预警鼓点，用较轻的材质声提示招式。释放声按落点定位。
+const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
+  slam:   {pitch:.8,   cue:['summon',.18,1.23], release:[['heavy',.48,.74], ['dodge',.23,1.33]]},
+  curse:  {pitch:1.21, cue:['steal',.30,.74],  release:[['break',.39,.71]]},
+  claws:  {pitch:1.09, cue:['cackle',.25,1.23], release:[['slash',.82,.69], ['dash',.21,1.31]]},
+  spin:   {pitch:.94,  cue:['slash',.34,.75],  release:[['dash',.51,.72], ['slash',.41,1.42]]},
+  jets:   {pitch:.84,  cue:['splash',.28,.74], release:[['splash',.82,1.13]]},
+  rush:   {pitch:1.08, cue:['slide',.26,1.4],  release:[['slide',.78,.98], ['dash',.23,1.12]]},
+  return: {pitch:1.36, cue:['dodge',.31,1.46], release:[['slide',.73,1.34], ['slash',.37,.94]]},
+}
+
+// 本地模拟会原地改状态，联机则每次都换快照。只记上一步的动作，避免按帧重放。
+export function combatCues(play:PlayEffect) {
+  const swings = ['', '']
+  const threats = ['', '']
+  return (state:Battle, yaw:number) => {
+    const {player,partner,boss,twin}=state
+    const listener=player.hp ? player : partner ?? player
+    const pan = (p:{x:number,z:number}) => Math.max(-.8,Math.min(.8,
+      ((p.x-listener.x)*Math.cos(yaw)-(p.z-listener.z)*Math.sin(yaw))*.24))
+    function layer([effect,level,pitch]:Layer, side:number, gain:number) {
+      play(effect,side,level*gain,pitch)
+    }
+    function release(skill:BossSkill, side:number, gain:number) {
+      if (state.events.some(e=>e.type==='guard')) gain*=.52
+      for (const sound of skills[skill].release) layer(sound,side,gain)
+    }
+
+    function motion(p:Player,seat:number) {
+      const id=p.action==='attack' ? 'slash'+p.combo : p.action
+      if (id===swings[seat]) return
+      swings[seat]=id
+      if (p.progress>.38) return
+      const gain=seat ? .45 : 1
+      const side=pan(p)
+      if (p.action==='attack') play('slash',side,gain, [1,1.08,1.19,.8][p.combo])
+      if (p.action==='dash' || p.action==='dodge') play(p.action,side,gain)
+      if (p.action==='counter') play('slash',side,gain,.87)
+    }
+    function enemy(b:Boss,id:number) {
+      const key=b.action+(b.skill ?? '')
+      if (key===threats[id]) return
+      threats[id]=key
+      const gain=b.targetSeat===1 ? .54 : 1
+      if (b.action==='windup') {
+        const sound=b.skill && skills[b.skill]
+        play('warning',pan(b),gain,sound?.pitch ?? (b.stealing?1.15:1))
+        if (sound) layer(sound.cue,pan(b),gain)
+      }
+      // 滑行在起滑时出声。范围招只听 cast，重砸的跳起与落地相隔约 440 毫秒。
+      if (b.action==='pounce') {
+        if (!b.skill) play(state.alley?'slide':'dash',pan(b),state.alley?1:.64,.81)
+        else if (b.skill==='rush' || b.skill==='return') release(b.skill,pan(b),gain)
+      }
+    }
+
+    motion(player,0)
+    if (partner) motion(partner,1)
+    // 同帧相同音效只留第一个，优先保留本机玩家的威胁与打击声。
+    if (twin?.targetSeat===0 && boss.targetSeat===1) {
+      enemy(twin,1)
+      enemy(boss,0)
+    } else {
+      enemy(boss,0)
+      if (twin) enemy(twin,1)
+    }
+
+    const events=partner && state.events.length>1
+      ? [...state.events].sort((a,b)=>(a.seat ?? 0)-(b.seat ?? 0)) : state.events
+    for (const e of events) {
+      const victim=e.bossId===1 && twin ? twin : boss
+      const actor=e.seat===1 && partner ? partner : player
+      const gain=e.seat===1 ? .53 : 1
+      const side=pan(victim)
+      switch (e.type) {
+        case 'cast':
+          if (e.skill) release(e.skill, e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : side, gain)
+          break
+        case 'hit':
+          if (e.target==='player') play('hurt',pan(actor),gain)
+          else {
+            const heavy=actor.action==='counter' || actor.action==='dash' || actor.combo===3 || !victim.hp
+            play(heavy?'heavy':'hit',side,gain)
+          }
+          break
+        case 'guard': play('guard',pan(actor),gain); break
+        case 'break': play('break',pan(actor)); break
+        case 'steal': play('steal',side,gain); break
+        case 'drain': play('steal',pan(actor),gain*.43,1.24); break
+        case 'pickup': play('pickup',pan(actor),gain); break
+        case 'stun': play('guard',side,.64,.68); break
+        case 'defeat': play('summon',side,.62,1.25); break
+        case 'rage': play('rage',side); break
+        case 'sand': play('sand',pan(actor)); break
+        case 'slip': play('slip',side); break
+      }
+    }
+  }
+}

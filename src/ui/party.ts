@@ -47,7 +47,7 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
   function showStage(id:Stage) {
     stage=id
     dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
-    entry.querySelector('p')!.textContent=id===2?'两位剑客拉绳铺沙，合力讨伐油鬼仔':'两位马来剑客，共同讨伐小鬼'
+    entry.querySelector('p')!.textContent=id===2?'两位剑客拉绳铺沙，合力讨伐油鬼仔':'两位剑客迎战金瞳、紫瞳两只小鬼'
   }
 
   function busy(pending:boolean) {

@@ -24,11 +24,13 @@
     <div class="track"><i id="ally-bar"></i></div>
     <small id="battle-code"></small>
   </div>
-  <div id="enemy">
-    <div class="enemy-title"><span id="rage" hidden>狂暴</span><strong id="boss-name">小鬼</strong> <em id="boss-title">TOYOL</em><span id="boss-txt"></span></div>
-    <div class="track"><i id="boss-hp"></i></div>
-    <div class="track poise"><i id="stagger"></i></div>
-    <p id="intent"></p>
+  <div id="enemy" aria-label="敌方状态">
+    <section class="foe">
+      <div class="enemy-title"><span class="rage" hidden>狂暴</span><strong>小鬼</strong> <em>TOYOL</em><span class="boss-txt"></span></div>
+      <div class="track"><i class="boss-hp"></i></div>
+      <div class="track poise"><i class="stagger"></i></div>
+      <p class="intent"></p>
+    </section>
   </div>
   <div id="battle-tools">
     <button id="pause" aria-label="暂停" title="暂停 / P / Esc"><svg viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="3"/></svg></button>

@@ -9,7 +9,7 @@ export const RULES = {
   rageThreshold: .3, stunTime: 2, weaknessBonus: 1.6,
   shadeWindup: 1.7, shadePounce: .36, shadeWidth: 1.6,
   shadeDamage: 5, shadeBurst: 3.3, shadeReward: 30,
-  duoBossHp: 880, playerSpacing: 1.15,
+  duoBossHp: 880, duoShadeBurst: 4.1, twinDelay: .55, playerSpacing: 1.15,
 } as const
 
 // 雨后巷道的两根绳索共用一袋沙。预警宽度为直径，lockAt 是蓄力动作的进度。
@@ -20,6 +20,22 @@ export const ALLEY = {
   oilDamage: .55, oilStagger: .45,
 } as const
 
+// 预警、命中判定和伙伴走位共用同一套尺寸。扇形角度为中线到边缘的弧度。
+export const SKILLS = {
+  slamRadius: 2.55, curseInner: 2.35, curseOuter: 6.4, clawRange: 4.35, clawHalf: Math.PI/3,
+  spinRadius: 3.75, jetLength: 13, jetOffset: 3.35, jetWidth: 1.6,
+} as const
+type AreaSkill = 'slam' | 'curse' | 'claws' | 'spin' | 'jets'
+export type BossSkill = AreaSkill | 'rush' | 'return'
+
+const areaMoves = {
+  slam:  { windup: 1.05, release: .44, damage: 21, recover: 1.18 },
+  claws: { windup: 1.12, release: .38, damage: 17, recover: .9 },
+  curse: { windup: 1.55, release: .46, damage: 12, recover: .88 },
+  spin:  { windup: 1.24, release: .50, damage: 22, recover: 1.08 },
+  jets:  { windup: 1.48, release: .44, damage: 20, recover: .94 },
+} as const
+
 const formation = [[0, .1], [-2.2, -1.35], [2.2, -1.35]]
 const combo = [
   { duration: .4, damage: 10, stagger: 4 },
@@ -28,6 +44,7 @@ const combo = [
 ]
 type Point = { x: number, z: number }
 type Seat = 0 | 1
+type BossId = 0 | 1
 type Actor = Point & {
   yaw: number, hp: number, maxHp: number, progress: number, duration: number
 }
@@ -35,9 +52,12 @@ export type Player = Actor & {
   action: 'idle' | 'run' | 'attack' | 'dodge' | 'guard' | 'counter' | 'dash' | 'hurt' | 'dead'
   energy: number, maxEnergy: number, combo: number, comboUntil: number, struck: boolean
   dodgeCd: number, counterCd: number, dashCd: number
+  targetBoss?: BossId
 }
-type Boss = Actor & {
+export type Boss = Actor & {
   action: 'chase' | 'windup' | 'pounce' | 'flee' | 'recover' | 'stunned' | 'dead'
+  skill?: BossSkill
+  launch?: Point
   enraged: boolean, stagger: number, maxStagger: number, attacks: number
   targetX: number, targetZ: number, stealing: boolean, stolen: number, dodged: boolean
   targetSeat?: Seat, stolenSeat?: Seat
@@ -52,9 +72,11 @@ export type BattleInput = Point & {
 }
 export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
-    | 'shatter' | 'break' | 'sand' | 'slip'
+    | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain'
+  skill?: AreaSkill
   target: 'player' | 'boss'
   seat?: Seat
+  bossId?: BossId
   amount?: number
   shadeId?: number, x?: number, z?: number
 }
@@ -63,7 +85,13 @@ export type Battle = {
   shades: Shade[], shattered: number
   alley?: { sand: number, cooldown: number, ropeX: number, hits: number }
   orb: (Point & { amount: number, readyAt: number, seat?: Seat }) | null
+  twin?: Boss, twinOrb?: Battle['orb']
   events: BattleEvent[]
+}
+
+// 已倒地的敌人也保留自己的序号，便于同步事件、掉落和演出。
+export function bosses(state: Battle): Boss[] {
+  return state.twin ? [state.boss, state.twin] : [state.boss]
 }
 
 export function createBattle({ opening = false } = {}): Battle {
@@ -97,7 +125,15 @@ function pair(opening: boolean, hp: number) {
 }
 
 export function createDuoBattle(): Battle {
-  const state = pair(true, RULES.duoBossHp)
+  const state = pair(true, RULES.duoBossHp / 2)
+  const { player, partner, boss } = state
+  player.targetBoss = 0
+  partner.targetBoss = 1
+  boss.x = -1.6
+  boss.targetX = player.x
+  boss.yaw = heading(boss, player)
+  state.twin = { ...boss, x: -boss.x, yaw: -boss.yaw, targetX: partner.x, targetSeat: 1 }
+  state.twinOrb = null
   // 中、左两只扑向左侧出生点，右边一只扑向右侧。出招后路径不随玩家改变。
   for (const shade of state.shades) {
     const target = shade.x > 0 ? state.partner : state.player
@@ -124,13 +160,27 @@ export function canPullSand(state: Battle, p: Player) {
     && (p.action === 'idle' || p.action === 'run' || p.action === 'attack' || p.progress === 1)
 }
 
-function emit(state: Battle, p: Player, event: BattleEvent) {
+function emit(state: Battle, p: Player, event: BattleEvent, source?: Boss) {
   if (state.partner) event.seat = p === state.partner ? 1 : 0
+  if (state.twin) event.bossId = source ? (source === state.twin ? 1 : 0) : p.targetBoss
   state.events.push(event)
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.z - a.z)
 const heading = (a: Point, b: Point) => Math.atan2(b.x - a.x, b.z - a.z)
+const orbKey = (state: Battle, b: Boss) => b === state.twin ? 'twinOrb' : 'orb'
+
+// 反击锁定真正扑来的小鬼，其余时候自动选择最近的存活目标。等距时不切换。
+function aim(state: Battle, p: Player): Boss {
+  const { boss, twin } = state
+  if (!twin) return boss
+  const current = p.targetBoss === 1 ? twin : boss
+  if (current.hp && p.action === 'counter' && p.progress < 1) return current
+  const left = boss.hp ? distance(p, boss) : Infinity
+  const right = twin.hp ? distance(p, twin) : Infinity
+  if (left !== right) p.targetBoss = left < right ? 0 : 1
+  return p.targetBoss === 1 ? twin : boss
+}
 
 function move(a: Point, yaw: number, length: number) {
   a.x += Math.sin(yaw) * length
@@ -155,8 +205,7 @@ function cooldown(remaining: number, dt: number) {
   return remaining - dt < 1e-9 ? 0 : remaining - dt
 }
 
-function hurtBoss(state: Battle, p: Player, damage: number, stagger: number) {
-  const { boss: b } = state
+function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number) {
   const weak = b.action === 'stunned'
   // 油层使正面硬拼效率较低。引滑、闪开或格挡后的破绽期可打出完整伤害。
   if (state.alley && !weak && b.action !== 'recover') {
@@ -165,44 +214,55 @@ function hurtBoss(state: Battle, p: Player, damage: number, stagger: number) {
   }
   const amount = Math.min(b.hp, Math.round(damage * (weak ? RULES.weaknessBonus : 1)))
   b.hp -= amount
-  emit(state, p, { type: 'hit', target: 'boss', amount })
-  if (!b.hp) {
-    pose(b, 'dead')
-    state.status = 'won'
-    state.shades.length = 0
-    emit(state, p, { type: 'won', target: 'boss' })
-    return
-  }
-  if (b.stolen) {
-    state.orb = { x: b.x, z: b.z, amount: b.stolen, readyAt: state.time + .25 }
-    if (state.partner) state.orb.seat = b.stolenSeat
-    emit(state, p, { type: 'drop', target: 'boss', amount: b.stolen })
+  emit(state, p, { type: 'hit', target: 'boss', amount }, b)
+  // 先倒下的一只仍会掉落赃物。最后一击直接结算，维持单人规则。
+  const othersAlive = !b.hp && bosses(state).some(other => other.hp)
+  if (b.stolen && (b.hp || othersAlive)) {
+    const key = orbKey(state, b)
+    state[key] = { x: b.x, z: b.z, amount: b.stolen, readyAt: state.time + .25 }
+    if (state.partner) state[key].seat = b.stolenSeat
+    emit(state, p, { type: 'drop', target: 'boss', amount: b.stolen }, b)
     delete b.stolenSeat
     b.stolen = 0
     b.stealing = false
     pose(b, 'recover', 1)
   }
+  if (!b.hp) {
+    delete b.skill
+    delete b.launch
+    pose(b, 'dead')
+    if (othersAlive) {
+      b.stealing = false
+      emit(state, p, { type: 'defeat', target: 'boss' }, b)
+      return
+    }
+    state.status = 'won'
+    state.shades.length = 0
+    emit(state, p, { type: 'won', target: 'boss' }, b)
+    return
+  }
   if (!b.enraged && b.hp <= b.maxHp * RULES.rageThreshold) {
     b.enraged = true
-    emit(state, p, { type: 'rage', target: 'boss' })
+    emit(state, p, { type: 'rage', target: 'boss' }, b)
   }
   if (weak) return
   b.stagger = Math.min(b.maxStagger, b.stagger + stagger)
   if (b.stagger === b.maxStagger) {
     b.stealing = false
+    delete b.skill
+    delete b.launch
     pose(b, 'stunned', RULES.stunTime)
-    emit(state, p, { type: 'stun', target: 'boss' })
+    emit(state, p, { type: 'stun', target: 'boss' }, b)
   }
 }
 
 function chooseAction(state: Battle, p: Player, input: BattleInput) {
-  const { boss: b } = state
   if (p.progress === 1) pose(p, 'idle')
   if (p.action !== 'idle' && p.action !== 'run' && p.action !== 'attack') return
 
   // 闪避和技能可取消普攻。定身格挡、受击和翻滚中不接受新的动作。
   const moving = !!(input.x || input.z)
-  const facing = heading(p, b)
+  const facing = heading(p, aim(state, p))
   if (input.dodge && !p.dodgeCd) {
     p.yaw = moving ? Math.atan2(input.x, input.z) : facing + Math.PI / 2
     p.dodgeCd = RULES.dodgeCd
@@ -248,7 +308,7 @@ function preparePlayer(state: Battle, p: Player, input: BattleInput, dt: number)
 }
 
 function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) {
-  const { boss: b } = state
+  const b = aim(state, p)
   const previous = p.progress
   advance(p, dt)
   if (p.action === 'dodge') {
@@ -268,8 +328,8 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
     const range = state.shades.length ? RULES.attackRange : 1.5
     if (!p.struck && p.progress >= .4 && distance(p, b) <= range) {
       p.struck = true
-      shatterNearby(state, p, RULES.shadeBurst)
-      hurtBoss(state, p, 24, 38)
+      shatterNearby(state, p, state.twin ? RULES.duoShadeBurst : RULES.shadeBurst)
+      hurtBoss(state, p, b, 24, 38)
     }
   } else if ((p.action === 'attack' || p.action === 'counter') && !p.struck && p.progress >= .4) {
     p.struck = true
@@ -279,17 +339,16 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
       p.energy = Math.min(p.maxEnergy, p.energy + RULES.attackEnergy)
     }
     if (!inRange) return
-    if (p.action === 'counter') hurtBoss(state, p, 33, 40)
+    if (p.action === 'counter') hurtBoss(state, p, b, 33, 40)
     else {
       const slash = combo[p.combo - 1]
-      hurtBoss(state, p, slash.damage, slash.stagger)
+      hurtBoss(state, p, b, slash.damage, slash.stagger)
     }
   }
 }
 
 // 从小鬼身边挑选最远的可达落点，避免它偷到能量后直冲场地边界卡住。
-function startFlight(state: Battle, p: Player) {
-  const { boss: b } = state
+function startFlight(state: Battle, p: Player, b: Boss) {
   const ally = p === state.player ? state.partner : state.player
   let best = 0
   for (let i = 0; i < 12; i++) {
@@ -307,22 +366,26 @@ function startFlight(state: Battle, p: Player) {
   pose(b, 'flee', 2.6)
 }
 
-function hurtPlayer(state: Battle, p: Player, damage: number) {
+function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss) {
   const amount = Math.min(p.hp, damage)
   p.hp -= amount
-  emit(state, p, { type: 'hit', target: 'player', amount })
+  emit(state, p, { type: 'hit', target: 'player', amount }, source)
   if (p.hp === 0) {
     pose(p, 'dead')
     if (state.player.hp || state.partner?.hp) return
     state.status = 'lost'
     state.shades.length = 0
-    emit(state, p, { type: 'lost', target: 'player' })
+    emit(state, p, { type: 'lost', target: 'player' }, source)
   } else pose(p, 'hurt', .28)
 }
 
-function parry(state: Battle, p: Player) {
+function parry(state: Battle, p: Player, source?: Boss) {
+  if (source && state.twin) {
+    p.targetBoss = source === state.twin ? 1 : 0
+    p.yaw = heading(p, source)
+  }
   pose(p, 'counter', .45)
-  emit(state, p, { type: 'guard', target: 'player' })
+  emit(state, p, { type: 'guard', target: 'player' }, source)
 }
 
 // 一次扑击只结算一人。按实际距离判定，队友可以抢在被锁定者身前拦截。
@@ -336,22 +399,21 @@ function contact(state: Battle, point: Point, radius: number) {
   return gap <= radius ? p : null
 }
 
-function collide(state: Battle, p: Player) {
-  const { boss: b } = state
+function collide(state: Battle, p: Player, b: Boss) {
   if (p.action === 'guard') {
     b.stealing = false
-    parry(state, p)
+    parry(state, p, b)
     pose(b, 'recover', .95)
     return
   }
-  hurtPlayer(state, p, b.enraged ? 20 : b.attacks === 1 ? 8 : 15)
+  hurtPlayer(state, p, b.enraged ? 20 : b.attacks === 1 ? 8 : 15, b)
   if (state.status === 'lost') return
   if (p.hp && b.stealing && p.energy) {
     b.stolen = Math.min(p.energy, RULES.stealAmount)
     if (state.partner) b.stolenSeat = p === state.partner ? 1 : 0
     p.energy -= b.stolen
-    emit(state, p, { type: 'steal', target: 'player', amount: b.stolen })
-    startFlight(state, p)
+    emit(state, p, { type: 'steal', target: 'player', amount: b.stolen }, b)
+    startFlight(state, p, b)
   } else {
     b.stealing = false
     pose(b, 'recover', .85)
@@ -418,11 +480,102 @@ function updateShades(state: Battle) {
   state.shades = shades.filter(shade => shade.action !== 'dead')
 }
 
-// 首扑找最近的存活目标。此后每次重新追击换人，避免只追同一名近战玩家。
-function resumeChase(state: Battle) {
-  const { boss: b, player, partner } = state
-  if (partner) b.targetSeat = partner.hp && (!player.hp || b.targetSeat === 0) ? 1 : 0
+// 双鬼分头追击，剩下最后一只或对战油鬼仔时轮流追击两人。
+function resumeChase(state: Battle, b = state.boss) {
+  delete b.skill
+  delete b.launch
+  const { player, partner } = state
+  if (partner && !(state.boss.hp && state.twin?.hp)) {
+    b.targetSeat = partner.hp && (!player.hp || b.targetSeat === 0) ? 1 : 0
+  }
   pose(b, 'chase', state.alley ? .65 : 1)
+}
+
+export function isAreaSkill(skill?: BossSkill): skill is AreaSkill {
+  return !!skill && skill in areaMoves
+}
+
+export function timeToImpact(b: Boss): number {
+  const remaining = b.duration * (1 - b.progress)
+  if (b.action === 'windup') return remaining + (b.skill === 'slam' ? areaMoves.slam.release : 0)
+  return b.skill === 'slam' && b.action === 'pounce' ? remaining : 0
+}
+
+// 用角色脚下的点匹配地面预警。跃砸只打落点，其他招式以施招者为原点。
+export function inSkillArea(b: Boss, p: Point): boolean {
+  const dx = p.x - b.x, dz = p.z - b.z
+  const r = Math.hypot(dx, dz)
+  switch (b.skill) {
+    case 'slam': return Math.hypot(p.x - b.targetX, p.z - b.targetZ) <= SKILLS.slamRadius
+    case 'curse': return r >= SKILLS.curseInner && r <= SKILLS.curseOuter
+    case 'spin': return r <= SKILLS.spinRadius
+    case 'claws':
+      return r <= SKILLS.clawRange && dx*Math.sin(b.yaw) + dz*Math.cos(b.yaw) >= r*Math.cos(SKILLS.clawHalf)
+    case 'jets': {
+      const along = dx*Math.sin(b.yaw) + dz*Math.cos(b.yaw)
+      const side = Math.abs(dx*Math.cos(b.yaw) - dz*Math.sin(b.yaw))
+      return along >= 0 && along <= SKILLS.jetLength &&
+        Math.min(side, Math.abs(side - SKILLS.jetOffset)) <= SKILLS.jetWidth/2
+    }
+    default: return false
+  }
+}
+
+function windArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
+  b.skill = skill
+  b.stealing = false
+  b.yaw = heading(b, target)
+  b.targetX = target.x
+  b.targetZ = target.z
+  let duration = areaMoves[skill].windup * (b.enraged ? .82 : 1)
+  // 两只小鬼合围时错开爆发，留出一次格挡或翻滚后的走位时间。
+  const other = b === state.twin ? state.boss : state.twin
+  if (other?.action === 'windup') {
+    duration = Math.max(duration, timeToImpact(other) + .72 - (skill === 'slam' ? areaMoves.slam.release : 0))
+  }
+  pose(b, 'windup', duration)
+}
+
+function castArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
+  emit(state, target, { type:'cast', target:'boss', skill, x:b.x, z:b.z }, b)
+  for (const p of [state.player, state.partner]) {
+    if (!p?.hp || !inSkillArea(b, p)) continue
+    if (p.action === 'dodge') {
+      emit(state, p, {type:'evade', target:'player'}, b)
+    } else if (p.action === 'guard') {
+      parry(state, p, b)
+    } else {
+      if (skill === 'curse' && p.energy) {
+        const amount = Math.min(p.energy, b.enraged ? 24 : 16)
+        p.energy -= amount
+        emit(state, p, {type:'drain', target:'player', amount}, b)
+      }
+      hurtPlayer(state, p, areaMoves[skill].damage + (b.enraged ? 5 : 0), b)
+    }
+  }
+}
+
+// 伤害只在生效的那一步结算。普通范围技在出手时爆发，跃砸在落地时爆发。
+function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
+  const skill = b.skill
+  if (!isAreaSkill(skill)) return false
+  const move = areaMoves[skill]
+  if (b.action === 'windup') {
+    if (b.progress === 1) {
+      pose(b, 'pounce', move.release)
+      if (skill !== 'slam') castArea(state, b, target, skill)
+    }
+    return true
+  }
+  if (b.action !== 'pounce') return false
+  if (skill === 'slam') {
+    const fraction = (b.progress - previous) / (1 - previous)
+    b.x += (b.targetX - b.x) * fraction
+    b.z += (b.targetZ - b.z) * fraction
+    if (b.progress === 1) castArea(state, b, target, skill)
+  }
+  if (b.progress === 1) pose(b, 'recover', move.recover)
+  return true
 }
 
 // 拉绳按席位顺序结算。先扣上一帧的计时，同帧双拉也只会铺一次沙。
@@ -458,7 +611,7 @@ function crossing(from: Point, toX: number, toZ: number, point: Point, radius: n
 // 当前路线上的沙地是否能先于接触玩家截住滑行，计入沙地消退时间。
 export function sandProtects(state: Battle, player: Player): boolean {
   const { boss:b, alley } = state
-  if (!alley?.sand || b.action!=='windup') return false
+  if (!alley?.sand || b.action!=='windup' || isAreaSkill(b.skill)) return false
   const at = crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)
   const contactAt = crossing(b,b.targetX,b.targetZ,player,ALLEY.slideWidth/2)
   const length = Math.hypot(b.targetX-b.x,b.targetZ-b.z)
@@ -511,10 +664,24 @@ function slide(state: Battle, target: Player, fraction: number) {
   b.z += dz*Math.min(stop, 1)
   if (stop <= 1) {
     alley.sand = 0
+    delete b.launch
+    delete b.skill
     b.stagger = b.maxStagger
     pose(b, 'stunned', ALLEY.slipTime)
     emit(state, target, { type: 'slip', target: 'boss', x: b.x, z: b.z })
   } else if (b.progress === 1) {
+    // 去程滑至终点才会折返。格挡或沙地截停时不再补第二段。
+    if (b.skill === 'rush' && b.launch) {
+      b.skill = 'return'
+      b.targetX = b.launch.x
+      b.targetZ = b.launch.z
+      b.yaw = heading(b, b.launch)
+      delete b.launch
+      b.dodged = false
+      alley.hits = 0
+      pose(b, 'windup', b.enraged ? .86 : 1.06)
+      return
+    }
     if (!alley.hits) emit(state, target, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' })
     pose(b, 'recover', alley.hits ? .55 : .95)
   }
@@ -523,18 +690,34 @@ function slide(state: Battle, target: Player, fraction: number) {
 function updateOilGhost(state: Battle, dt: number) {
   const { boss: b, player, partner, alley } = state
   if (!alley) return
+  if (b.action === 'chase' && (!player.hp || !partner?.hp)) b.targetSeat = player.hp ? 0 : 1
   const target = b.targetSeat === 1 && partner ? partner : player
   const previous = b.progress
   advance(b, dt)
+  if (updateArea(state, b, target, previous)) return
   switch (b.action) {
     case 'chase': {
-      // 滑行前先拉开一段助跑距离。距离过远时则追近，给下一轮引诱留出时间。
+      // 铺沙截停首滑后，补沙期间要靠走位或格挡应对双滑。然后交替远、近两招。
+      const pattern = b.attacks % 4
       const gap = distance(b, target)
       b.yaw = heading(b, target)
+      if (pattern === 3) {
+        if (gap > 2.7) move(b, b.yaw, 6.8*dt)
+        if (b.progress === 1 && gap <= 3.1) {
+          b.attacks++
+          windArea(state, b, target, 'spin')
+        }
+        break
+      }
       if (gap > 8) move(b, b.yaw, 5.8*dt)
       else if (gap < 6) move(b, b.yaw + Math.PI, 5.8*dt)
       if (b.progress === 1 && gap <= 8) {
         b.attacks++
+        if (pattern === 2) {
+          windArea(state, b, target, 'jets')
+          break
+        }
+        if (pattern === 1) b.skill = 'rush'
         b.dodged = false
         alley.hits = 0
         aimSlide(b, target)
@@ -543,9 +726,10 @@ function updateOilGhost(state: Battle, dt: number) {
       break
     }
     case 'windup':
-      if (previous < ALLEY.lockAt) aimSlide(b, target)
+      if (b.skill !== 'return' && previous < ALLEY.lockAt) aimSlide(b, target)
       else if (target.action === 'dodge') b.dodged = true
       if (b.progress === 1) {
+        if (b.skill === 'rush') b.launch = {x:b.x, z:b.z}
         const length = Math.hypot(b.targetX-b.x, b.targetZ-b.z)
         pose(b, 'pounce', Math.max(.14, length / ALLEY.slideSpeed))
       }
@@ -564,32 +748,51 @@ function updateOilGhost(state: Battle, dt: number) {
   }
 }
 
-function updateBoss(state: Battle, dt: number) {
-  const { boss: b, player, partner } = state
-  if (partner && b.action === 'chase' && !b.attacks) {
-    b.targetSeat = partner.hp && (!player.hp || distance(b, partner) < distance(b, player)) ? 1 : 0
+// 两次基础扑击教会玩家侧闪和追回能量。之后金瞳偏近战，紫瞳用外环封路。
+const soloMoves = ['slam', 'claws', 'curse', null] as const
+const goldMoves = ['slam', 'claws', null] as const
+const violetMoves = ['curse', null, 'slam'] as const
+
+function updateBoss(state: Battle, b: Boss, dt: number) {
+  const { player, partner } = state
+  if (partner && b.action === 'chase' && (!partner.hp || !player.hp)) {
+    b.targetSeat = player.hp ? 0 : 1
   }
   const p = b.targetSeat === 1 && partner ? partner : player
   const previous = b.progress
   advance(b, dt)
+  if (updateArea(state, b, p, previous)) return
   if (p.action === 'dodge') b.dodged = true
   switch (b.action) {
     case 'chase': {
       b.yaw = heading(b, p)
-      if (distance(b, p) > 4.4) {
+      const moves = !state.twin ? soloMoves : b === state.twin ? violetMoves : goldMoves
+      const skill = b.attacks < 2 ? null : moves[(b.attacks - 2) % moves.length]
+      const reach = skill === 'slam' ? 8 : skill === 'claws' ? 3.55 : skill === 'curse' ? 5.7 : 4.4
+      // 先后撤再起阵，剑客可追进内圈或往外退。贴墙时不反复尝试后撤。
+      if (skill === 'curse' && b.progress < .34 && distance(b, p) < 3.6) {
+        move(b, b.yaw + Math.PI, 7.8 * dt)
+        break
+      }
+      if (distance(b, p) > reach) {
         move(b, b.yaw, (b.enraged ? 4.9 : 3.25) * dt)
         if (b.progress === 1) b.progress = 0
         break
       }
-      // 蓄力起点即锁定整条扑击路线，玩家侧移后绝不重定向。
       b.attacks++
+      if (skill) {
+        windArea(state, b, p, skill)
+        break
+      }
+      // 蓄力起点即锁定整条扑击路线，玩家侧移后绝不重定向。
       b.dodged = p.action === 'dodge'
-      b.stealing = b.attacks > 1 && !state.orb
+      b.stealing = b.attacks > 1 && !state[orbKey(state, b)]
       const target = { x: p.x, z: p.z }
       move(target, b.yaw, 1.25)
       b.targetX = target.x
       b.targetZ = target.z
-      pose(b, 'windup', b.enraged ? .72 : b.attacks <= 2 ? 1.45 : RULES.windupTime)
+      const delay = b === state.twin && b.attacks === 1 ? RULES.twinDelay : 0
+      pose(b, 'windup', (b.enraged ? .72 : b.attacks <= 2 ? 1.45 : RULES.windupTime) + delay)
       break
     }
     case 'windup':
@@ -601,9 +804,9 @@ function updateBoss(state: Battle, dt: number) {
       b.z += (b.targetZ - b.z) * fraction
       const victim = contact(state, b, RULES.pounceWidth / 2)
       if (victim) {
-        collide(state, victim)
+        collide(state, victim, b)
       } else if (b.progress === 1) {
-        emit(state, p, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' })
+        emit(state, p, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' }, b)
         b.stealing = false
         pose(b, 'recover', 1.4)
       }
@@ -616,7 +819,7 @@ function updateBoss(state: Battle, dt: number) {
         b.stolen = 0
         delete b.stolenSeat
         b.stealing = false
-        resumeChase(state)
+        resumeChase(state, b)
       }
       break
     }
@@ -624,7 +827,7 @@ function updateBoss(state: Battle, dt: number) {
     case 'stunned':
       if (b.progress === 1) {
         if (b.action === 'stunned') b.stagger = 0
-        resumeChase(state)
+        resumeChase(state, b)
       }
       break
   }
@@ -633,7 +836,7 @@ function updateBoss(state: Battle, dt: number) {
 // 双人相撞时均分位移。后方是场地边线时，由另一方承担推不开的剩余距离。
 function separate(a: Point, b: Point, split = false) {
   const overlap = RULES.playerSpacing - distance(a, b)
-  if (overlap <= 0) return
+  if (overlap <= 0) return false
   const away = heading(b, a)
   move(a, away, split ? overlap / 2 : overlap)
   const remaining = RULES.playerSpacing - distance(a, b)
@@ -647,19 +850,30 @@ function separate(a: Point, b: Point, split = false) {
       else move(a, heading(b, a), residual)
     }
   }
+  return overlap > 1e-6
 }
 
-function resolvePositions(state: Battle) {
-  const { player, partner, boss } = state
-  if (boss.action !== 'pounce') {
-    if (player.hp && player.action !== 'dodge') separate(player, boss)
-    if (partner?.hp && partner.action !== 'dodge') separate(partner, boss)
+function resolvePositions(state: Battle, enemies: Boss[]) {
+  const { player, partner } = state
+  // 四人挤在一起时，推开一对可能又撞上另一对；只在有重叠时继续修正。
+  const solid = enemies.filter(b => b.hp && (b.action !== 'pounce' || (isAreaSkill(b.skill) && b.skill !== 'slam')))
+  for (let pass = 0; pass < (state.twin ? 6 : 1); pass++) {
+    let moved = false
+    for (let i = 0; i < solid.length; i++) {
+      const b = solid[i]
+      for (let j = 0; j < i; j++) if (separate(b, solid[j], true)) moved = true
+      if (player.hp && player.action !== 'dodge' && separate(player, b)) moved = true
+      if (partner?.hp && partner.action !== 'dodge' && separate(partner, b)) moved = true
+    }
+    if (player.hp && partner?.hp && separate(player, partner, true)) moved = true
+    if (!moved) break
   }
-  if (player.hp && partner?.hp) separate(player, partner, true)
 }
 
-function pickup(state: Battle) {
-  const { player, partner, orb } = state
+function pickup(state: Battle, b: Boss) {
+  const { player, partner } = state
+  const key = orbKey(state, b)
+  const orb = state[key]
   if (!orb || state.time < orb.readyAt) return
   // 队友可代捡，能量仍归失主。失主已倒下时则交给生还者。
   const collector = player.hp && distance(player, orb) < 1.5 ? player :
@@ -669,8 +883,8 @@ function pickup(state: Battle) {
   const p = owner?.hp ? owner : collector
   const amount = Math.min(orb.amount, p.maxEnergy - p.energy)
   p.energy += amount
-  state.orb = null
-  emit(state, p, { type: 'pickup', target: 'player', amount })
+  state[key] = null
+  emit(state, p, { type: 'pickup', target: 'player', amount }, b)
 }
 
 function step(state: Battle, first: BattleInput, second: BattleInput | undefined, dt: number) {
@@ -685,13 +899,20 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (player.hp) updatePlayer(state, player, first, dt)
   if (partner?.hp && second && state.status === 'playing') updatePlayer(state, partner, second, dt)
   if (state.status !== 'playing') return
+  const enemies = bosses(state)
   if (state.shades.length) updateShades(state)
   else if (state.alley) updateOilGhost(state, dt)
-  else updateBoss(state, dt)
+  else for (const b of enemies) {
+    if (b.hp && state.status === 'playing') updateBoss(state, b, dt)
+  }
   if (state.status !== 'playing') return
 
-  resolvePositions(state)
-  pickup(state)
+  resolvePositions(state, enemies)
+  for (const b of enemies) pickup(state, b)
+  if (state.twin) {
+    if (player.hp) aim(state, player)
+    if (partner?.hp) aim(state, partner)
+  }
 }
 
 export function stepBattle(state: Battle, input: BattleInput, dt: number): void {
@@ -723,9 +944,32 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
   }
   if (b.action === 'stunned' || b.action === 'recover') return closeIn()
 
+  // 油浪与旋刃不会撞沙。优先走出危险区，靠墙或被队友挡住时才消耗技能。
+  if (b.skill === 'spin' || b.skill === 'jets') {
+    if (b.action === 'pounce') return closeIn()
+    if (!inSkillArea(b, p)) return keys
+    const outward = heading(b, p)
+    const sideways = Math.cos(b.yaw)*(p.x-b.x) - Math.sin(b.yaw)*(p.z-b.z)
+    const side = sideways < 0 ? -1 : 1
+    const direction = b.skill === 'spin' ? outward : b.yaw + side*Math.PI/2
+    // 从当前点向外找最近的安全位置。两条油浪之间和场边都可以落脚。
+    for (const reach of [.6, 1.15, 2, 3.2, 4.5]) {
+      for (const turn of [0, Math.PI, Math.PI/3, -Math.PI/3, 2*Math.PI/3, -2*Math.PI/3]) {
+        const dest = {x:p.x, z:p.z}
+        move(dest, direction+turn, reach)
+        if (!inSkillArea(b, dest)) {
+          if (b.duration * (1-b.progress) < .19 && !p.dodgeCd) keys.dodge = true
+          return walk(dest.x, dest.z)
+        }
+      }
+    }
+    if (b.duration * (1-b.progress) < .32) keys.counter = true
+    return keys
+  }
+
   const targeted = b.targetSeat === seat
   const warning = b.action === 'windup' || b.action === 'pounce'
-  const locked = b.action === 'pounce' || (b.action === 'windup' && b.progress >= ALLEY.lockAt)
+  const locked = b.action === 'pounce' || (b.action === 'windup' && (b.skill === 'return' || b.progress >= ALLEY.lockAt))
   const sandAt = crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)
   const contactAt = crossing(b,b.targetX,b.targetZ,p,ALLEY.slideWidth/2)
 
@@ -735,6 +979,10 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
     return keys
   }
   if (locked && contactAt <= 1 && !(alley.sand && sandAt <= contactAt)) {
+    if (b.skill === 'return' && b.action === 'windup') {
+      const right = Math.cos(b.yaw)*(p.x-b.x) - Math.sin(b.yaw)*(p.z-b.z) >= 0 ? 1 : -1
+      return walk(p.x + right*Math.cos(b.yaw)*2, p.z - right*Math.sin(b.yaw)*2)
+    }
     // 伙伴看到起滑后约 100 毫秒才反应。贴身抢攻时无法保证赶在受击前回锋。
     if (b.action !== 'pounce' || b.progress*b.duration < .1) return keys
     if (!p.counterCd && p.energy >= RULES.counterCost) keys.counter = true

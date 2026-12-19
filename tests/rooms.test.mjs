@@ -44,6 +44,22 @@ function session() {
   }
 }
 
+const framesOf = peer => peer.packets.filter(m => m.type === 'frame')
+const eventsOf = peer => framesOf(peer).flatMap(m => m.state.events)
+
+// 仅根据最近一份房间快照走位。同向靠拢制造两只小鬼先后阵亡的情况。
+function focusFire(a, b, tick, seq, id) {
+  const { player, partner, boss, twin } = a.state
+  const enemies = [boss,twin]
+  const target = enemies[id].hp ? enemies[id] : enemies[1-id]
+  const counter = enemies.some(enemy=>enemy.action==='windup' && enemy.progress>.8)
+  for (const [client, p] of [[a,player],[b,partner]]) {
+    const dx = target.x-p.x, dz = target.z-p.z, d = Math.hypot(dx,dz)
+    client.input(seq, { x: d>1.4 ? dx/d : 0, z: d>1.4 ? dz/d : 0, attack: true, dash: seq===0, counter })
+  }
+  tick(3)
+}
+
 test('六位房间码、席位隔离与角色校验，只有房主能在满员后开战', () => {
   const { a, b, peer } = session()
   a.command('create', { character: { profession: 'bomoh', cloth: 2, skin: -1, weapon: '1', hp: 300 } })
@@ -74,6 +90,8 @@ test('六位房间码、席位隔离与角色校验，只有房主能在满员�
   assert.equal(a.room.round, 1)
   assert.deepEqual(a.state, b.state)
   assert.equal(a.state.player.hp, 100)
+  assert.deepEqual([a.state.boss.maxHp,a.state.twin.maxHp], [440,440])
+  assert.notEqual(a.state.boss.x,a.state.twin.x)
   c.command('join', { code })
   assert.match(c.last('error').message, /已开战/)
   a.command('leave')
@@ -126,6 +144,29 @@ test('双端准备后等待首个有效操作，丢弃伪造、异常、过期�
   assert.equal(a.packets.length-count, 17)
 })
 
+test('任一席位单独踏影都可击散三影，客户端不能指定另一只小鬼代受伤害', () => {
+  for (const seat of [0,1]) {
+    const { a, b, ready, tick } = session()
+    ready()
+    const client = [a,b][seat]
+    client.input(0, { dash:true, targetBoss:1-seat, bossId:1-seat })
+    tick(36)
+    const events = eventsOf(client)
+    assert.deepEqual(framesOf(a),framesOf(b))
+    assert.equal(events.filter(e=>e.type==='shatter').length,3)
+    assert.equal(events.filter(e=>e.type==='break').length,1)
+    assert.equal(a.state.shades.length,0)
+    const hits=events.filter(e=>e.type==='hit' && e.target==='boss')
+    assert.deepEqual(hits.map(e=>[e.seat,e.bossId,e.amount]),[[seat,seat,24]])
+    const { player,partner,boss,twin } = a.state
+    assert.equal([player,partner][seat].targetBoss,seat)
+    for (const [id,enemy] of [boss,twin].entries()) {
+      assert.equal(enemy.maxHp-enemy.hp, id===seat ? 24 : 0)
+      assert.equal(enemy.stagger, id===seat ? 38 : 0)
+    }
+  }
+})
+
 test('技能短按不丢失，服务端统一破阵慢动作、踏影收势后连斩及事件', () => {
   const { a, b, ready, tick } = session()
   ready()
@@ -141,15 +182,45 @@ test('技能短按不丢失，服务端统一破阵慢动作、踏影收势后�
     a.input(i, {})
     b.input(i, {})
   }
-  const frames = a.packets.filter(m => m.type === 'frame')
-  const events = frames.flatMap(m => m.state.events)
-  assert.deepEqual(frames, b.packets.filter(m => m.type === 'frame'))
+  const events = eventsOf(a)
+  assert.deepEqual(framesOf(a),framesOf(b))
   assert.equal(events.filter(e => e.type === 'break').length, 1)
   assert.equal(events.filter(e => e.type === 'shatter').length, 3)
   assert.ok(a.state.time > .55 && a.state.time < .7)
   assert.equal(a.state.player.action, 'attack')
   assert.notEqual(a.state.partner.action, 'attack')
-  assert.ok(events.some(e => e.type === 'hit' && e.target === 'boss'))
+  const hits = events.filter(e => e.type === 'hit' && e.target === 'boss')
+  assert.deepEqual(hits.filter(e=>e.amount===24).map(e=>[e.seat,e.bossId]),[[0,0],[1,1]])
+  assert.ok(hits.some(e=>e.seat===0 && e.amount===10))
+})
+
+test('两只小鬼先后扑击，各自的伤害、窃能与掉落都同步到正确席位', () => {
+  const { a, b, ready, tick } = session()
+  ready()
+  const initial = [a.state.player.hp,a.state.partner.hp]
+  // 首次踏影后留在原地，待小鬼带着能量逃走再各自追击。
+  for (let seq=0; seq<180 && !a.state.twinOrb; seq++) {
+    a.input(seq, { dash:seq===0 || a.state.boss.stolen>0 })
+    b.input(seq, { dash:seq===0 || b.state.twin.stolen>0 })
+    tick(3)
+  }
+  assert.equal(a.state.twinOrb?.seat,1)
+  tick(18)
+  const frames = framesOf(a)
+  assert.deepEqual(frames,framesOf(b))
+  const events = eventsOf(a)
+  const hits = events.filter(e=>e.type==='hit' && e.target==='player')
+  assert.deepEqual(hits.slice(0,2).map(e=>[e.bossId,e.seat,e.amount]),[[0,0,8],[1,1,8]])
+  for (const [seat,actor] of [a.state.player,a.state.partner].entries()) {
+    const damage = hits.filter(e=>e.seat===seat).reduce((sum,e)=>sum+e.amount,0)
+    assert.equal(initial[seat]-actor.hp,damage)
+    const key = seat===0 ? 'orb' : 'twinOrb'
+    assert.ok(frames.some(m=>m.state[key]?.seat===seat))
+    const theft = events.filter(e=>e.bossId===seat && ['steal','drop','pickup'].includes(e.type))
+    assert.deepEqual(theft.map(e=>e.type),['steal','drop','pickup'])
+    assert.ok(theft.every(e=>e.seat===seat && e.amount===RULES.stealAmount))
+    assert.equal(a.state[key],null)
+  }
 })
 
 test('掉线时冻结所有人，以私有令牌恢复，拒绝在线抢位、重复令牌和离线期间的指令', () => {
@@ -193,6 +264,50 @@ test('掉线时冻结所有人，以私有令牌恢复，拒绝在线抢位、�
   assert.equal(a.packets.at(-1).type, 'closed')
 })
 
+test('第一只小鬼阵亡后不能结算或转关，重连保留阵亡状态并继续追击另一只', () => {
+  const { a, b, ready, peer, tick } = session()
+  ready()
+  let seq = 0
+  while (a.state.twin.hp && seq<900 && a.state.status==='playing') {
+    focusFire(a,b,tick,seq++,1)
+  }
+  const { boss, twin, events } = a.state
+  assert.equal(twin.action,'dead')
+  assert.equal(twin.hp,0)
+  assert.ok(boss.hp>0)
+  assert.deepEqual(events.filter(e=>e.type==='defeat').map(e=>e.bossId),[1])
+  assert.equal(a.state.status,'playing')
+  assert.equal(a.room.phase,'active')
+  assert.deepEqual(a.state,b.state)
+  assert.ok(!eventsOf(a).some(e=>e.type==='won'))
+  for (const command of ['retry','next']) {
+    a.command(command)
+    b.command(command)
+    assert.equal(a.room.round,1)
+    assert.equal(a.room.stage,1)
+    assert.equal(a.room.phase,'active')
+  }
+
+  const {code,token} = b.seat
+  b.disconnect()
+  const paused = a.state
+  tick(120)
+  const resumed = peer()
+  resumed.command('resume',{code,token})
+  assert.deepEqual(resumed.state,paused)
+  assert.deepEqual(resumed.state.events,[])
+  assert.equal(resumed.room.phase,'active')
+  while (seq<900 && a.state.status==='playing') focusFire(a,resumed,tick,seq++,0)
+  assert.equal(a.state.status,'won')
+  assert.equal(a.state.boss.hp,0)
+  assert.equal(a.state.twin.hp,0)
+  assert.deepEqual(a.state,resumed.state)
+  assert.equal(a.room.phase,'settled')
+  assert.deepEqual(eventsOf(a).filter(e=>['defeat','won'].includes(e.type)).map(e=>e.type),['defeat','won'])
+  const hits=eventsOf(resumed).filter(e=>e.type==='hit' && e.target==='boss')
+  assert.ok(hits.length>0 && hits.every(e=>e.bossId===0))
+})
+
 test('战败及时结算，只在双方同意后开启独立新一轮并跳过开场', () => {
   const { a, b, ready, tick } = session()
   ready()
@@ -217,6 +332,8 @@ test('战败及时结算，只在双方同意后开启独立新一轮并跳过�
   assert.deepEqual(a.room.retry,[false,false])
   assert.equal(a.state.time, 0)
   assert.equal(a.state.boss.hp, a.state.boss.maxHp)
+  assert.equal(a.state.twin.hp, a.state.twin.maxHp)
+  assert.deepEqual(a.state,b.state)
   assert.deepEqual(a.state.events, [])
   b.input(0, { dodge: true })
   tick(3)
@@ -248,8 +365,33 @@ function alleySession() {
   return room
 }
 
-const framesOf = peer => peer.packets.filter(m => m.type === 'frame')
-const eventsOf = peer => framesOf(peer).flatMap(m => m.state.events)
+test('双端收到相同的范围招、折返锁定与释放事件，跨快照不会重复施放', () => {
+  const first=session()
+  first.ready()
+  first.a.input(0,{attack:true})
+  first.tick(60*14)
+  const casts = p => eventsOf(p).filter(e=>e.type==='cast')
+  assert.deepEqual(casts(first.a),casts(first.b))
+  for (const [bossId,skill] of [[0,'slam'],[1,'curse']]) {
+    const events=casts(first.a).filter(e=>e.bossId===bossId && e.skill===skill)
+    assert.equal(events.length,1)
+    assert.ok(Number.isFinite(events[0].x+events[0].z))
+  }
+
+  const {a,b,tick}=alleySession()
+  a.command('ready')
+  b.command('ready')
+  a.input(0,{interact:true})
+  tick(60*16)
+  const skills=p=>framesOf(p).map(frame=>frame.state.boss)
+    .filter(b=>b.action==='windup').map(b=>[b.skill,b.targetX,b.targetZ])
+  assert.deepEqual(skills(a),skills(b))
+  const back=skills(a).filter(([id])=>id==='return')
+  assert.ok(back.length>10)
+  assert.ok(back.every(([,x,z])=>x===back[0][1] && z===back[0][2]))
+  assert.deepEqual(casts(a),casts(b))
+  assert.deepEqual(casts(a).map(e=>e.skill),['jets','spin'])
+})
 
 test('房主可直接开第二关，F 仅在双方就绪后开战，短按铺沙与滑倒只同步一次', () => {
   const { a, b, tick } = alleySession()
@@ -392,16 +534,9 @@ test('第一关获胜后双方可改票，只有一致选择 next 才保留原�
   a.command('next')
   b.command('next')
   assert.equal(a.room.stage, 1)
-  // 只根据服务器快照移动、踏影和连斩，走完一次真实的首关结算。
-  for (let seq=0; seq<900 && a.room.phase !== 'settled'; seq++) {
-    const { player, partner, boss } = a.state
-    for (const [client, p] of [[a,player],[b,partner]]) {
-      const dx = boss.x-p.x, dz = boss.z-p.z, d = Math.hypot(dx,dz)
-      client.input(seq, { x: d>1.4 ? dx/d : 0, z: d>1.4 ? dz/d : 0, attack: true, dash: seq===0 })
-    }
-    tick(3)
-  }
+  for (let seq=0; seq<900 && a.room.phase!=='settled'; seq++) focusFire(a,b,tick,seq,0)
   assert.equal(a.state.status, 'won')
+  assert.deepEqual(eventsOf(a).filter(e=>e.type==='defeat').map(e=>e.bossId),[0])
   assert.equal(a.room.phase, 'settled')
   a.command('next')
   a.command('next')
@@ -419,6 +554,9 @@ test('第一关获胜后双方可改票，只有一致选择 next 才保留原�
   assert.deepEqual(a.room.next, [false,false])
   assert.deepEqual(a.room.retry, [false,false])
   assert.equal(a.state.boss.hp, ALLEY.bossHp)
+  assert.equal(a.state.twin,undefined)
+  assert.equal(a.state.twinOrb,undefined)
+  assert.deepEqual(a.state,b.state)
   assert.equal(a.state.time, 0)
   assert.deepEqual(a.state.events, [])
   a.command('ready')

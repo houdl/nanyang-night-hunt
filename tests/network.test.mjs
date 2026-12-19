@@ -87,7 +87,7 @@ test('HTTP Upgrade 只接受同源连接，非法消息关闭当前连接', asyn
   await good.drop()
 })
 
-test('双端通过 WebSocket 入场、破阵、断线重连并收到相同胜利结算', async t => {
+test('WebSocket 双端同步两只小鬼的伤害、战中重连、最终结算与再战', async t => {
   // 驱动真实服务端的 60Hz 时钟，避免依赖机器帧率和几十秒的墙钟等待。
   t.mock.timers.enable({ apis: ['Date','setInterval'], now: 1000 })
   t.mock.method(performance, 'now', () => Date.now())
@@ -108,14 +108,18 @@ test('双端通过 WebSocket 入场、破阵、断线重连并收到相同胜利
   assert.equal(host.last('room').phase, 'ready')
 
   const state = () => host.last('frame').state
+  const initial = state()
+  assert.deepEqual([initial.boss.hp,initial.twin.hp], [440,440])
+  assert.deepEqual(initial, guest.last('frame').state)
   for (let seq=0; seq<900 && state().status==='playing'; seq++) {
-    const { player, partner, boss } = state()
-    // 模拟两名玩家各自瞄准并追击。只提交方向与按键，不直接改血量和坐标。
-    for (const [peer, actor] of [[host,player], [guest,partner]]) {
-      const dx=boss.x-actor.x, dz=boss.z-actor.z, distance=Math.hypot(dx,dz)
+    const { player, partner, boss, twin } = state()
+    // 依照上一份快照分头追击。一只倒下后合力追另一只，只向服务端发送按键和方向。
+    for (const [peer, actor, enemy] of [[host,player,boss.hp ? boss : twin], [guest,partner,twin.hp ? twin : boss]]) {
+      const dx=enemy.x-actor.x, dz=enemy.z-actor.z, distance=Math.hypot(dx,dz)
       peer.send('input', { seq, input: {
         x: distance>1.4 ? dx/distance : 0, z: distance>1.4 ? dz/distance : 0,
-        attack:true, dash:seq===0, dodge:false, counter:false,
+        attack:true, dash:seq===0, dodge:false,
+        counter:enemy.action==='windup' && enemy.progress>.8 && !actor.counterCd,
       } })
     }
     await flush()
@@ -126,24 +130,39 @@ test('双端通过 WebSocket 入场、破阵、断线重连并收到相同胜利
       const { token } = guest.last('seat')
       await guest.drop()
       assert.deepEqual(host.last('room').connected, [true,false])
-      const paused = state().time
+      const paused = state()
+      for (const enemy of [paused.boss,paused.twin]) assert.ok(enemy.hp>0 && enemy.hp<enemy.maxHp)
       t.mock.timers.tick(1200)
       await flush()
       guest = await connect()
       guest.send('resume', { code, token })
       await flush()
       assert.equal(guest.last('seat').seat, 1)
-      assert.equal(guest.last('frame').state.time, paused)
+      assert.deepEqual(guest.last('frame').state, paused)
+      assert.deepEqual(host.last('frame'), guest.last('frame'))
       assert.deepEqual(host.last('room').connected, [true,true])
     }
   }
 
   assert.equal(state().status, 'won')
-  assert.equal(state().boss.hp, 0)
+  assert.deepEqual([state().boss.hp,state().twin.hp], [0,0])
   assert.equal(host.last('room').phase, 'settled')
   assert.deepEqual(host.last('room'), guest.last('room'))
   const events = host.messages.flatMap(msg => msg.type==='frame' ? msg.state.events : [])
-  for (const type of ['break','won']) assert.equal(events.filter(e=>e.type===type).length,1)
+  for (const type of ['break','defeat','won']) assert.equal(events.filter(e=>e.type===type).length,1)
+  for (const id of [0,1]) {
+    const hits=events.filter(e=>e.type==='hit' && e.target==='boss' && e.bossId===id)
+    assert.equal(hits.reduce((sum,e)=>sum+e.amount,0),440)
+  }
+  host.send('retry')
+  await flush()
+  assert.deepEqual(guest.last('room').retry,[true,false])
+  guest.send('retry')
+  await flush()
+  assert.equal(host.last('room').phase, 'ready')
+  assert.equal(host.last('frame').round, 2)
+  assert.deepEqual(host.last('frame'), guest.last('frame'))
+  assert.deepEqual(state(),initial)
   guest.send('leave')
   await flush()
   assert.equal(host.messages.at(-1).type, 'closed')

@@ -194,6 +194,73 @@ function plant(thigh, knee, foot, height, z, lift) {
   foot.rotation.x = 1.8*lift - thigh.rotation.x - bend
 }
 
+function oilSkill(j, {skill, action, progress:t}, time, hit) {
+  const windup=action==='windup', active=action==='pounce'
+  const hold=windup ? smooth(t,0,.8) : active ? 1 : 1-smooth(t,.1,.91)
+  const fire=windup ? smooth(t,.8,1)*.68 : active ? .68+.32*smooth(t,0,.23) : hold
+  const recoil=active ? sin(PI*t) : 0
+  const load=hold-fire
+  let height, stride
+  if (skill==='spin') {
+    // 收肘拧腰，在蓄力结束时就打开双臂。收招只卸掉余劲，不把整圈倒放。
+    const turn=windup ? -.84*hold : active ? -.84+(2*PI+1.32)*t : .48*hold
+    height=.89-.21*load-.105*fire
+    stride=.066+.21*load
+    j.hips.rotation.y=turn
+    j.chest.rotation.set(.12+.34*load-.05*fire,-.49*load,.13*fire)
+    j.head.rotation.set(-.12-.26*load,.72*load+.27*fire,0)
+    j.shoulderR.rotation.set(-.75*load, .83*load,-1.24*fire)
+    j.shoulderL.rotation.set(-.47*load,-.91*load, 1.24*fire)
+    j.elbowR.rotation.set(-.76*load,1.21*load-.49*fire,0)
+    j.elbowL.rotation.set(-.98*load,-1.26*load+.49*fire,0)
+    j.wristR.rotation.y=-1.37*fire
+    j.wristL.rotation.y=1.37*fire
+    j.sash.rotation.z=1.12*fire
+    j.sash.rotation.x=.38*fire
+    j.plume.rotation.z=-.69*fire
+  } else if (skill==='jets') {
+    // 蓄力时向后引臂，俯冲推掌，双腕朝两侧翻开送出油浪。
+    height=.89-.083*load-.31*fire
+    stride=.066+.34*hold
+    j.chest.rotation.set(.12-.43*load+.79*fire-.2*recoil,0,0)
+    j.head.rotation.set(-.08+.13*load-.76*fire,0,0)
+    const open=.79*load+.09*fire+.72*recoil
+    j.shoulderR.rotation.set(.94*load-2.03*fire, .48*fire,-open,'YXZ')
+    j.shoulderL.rotation.set(.94*load-2.03*fire,-.48*fire, open,'YXZ')
+    j.elbowR.rotation.x=j.elbowL.rotation.x=-.88*load+.1*fire
+    j.wristR.rotation.set(.47*fire,-.92*recoil,-.73*fire)
+    j.wristL.rotation.set(.47*fire, .92*recoil, .73*fire)
+    j.sash.rotation.x=.89*fire
+    j.plume.rotation.x=.79*load-.55*fire
+    j.sash.rotation.z=.22*sin(time*18)*hold
+  } else {
+    // 去程双手后掠。折返时外层已朝向回程，骨盆从背身转正并换脚侧滑。
+    const returning=skill==='return'
+    const pivot=returning ? windup ? smooth(t,0,.88) : 1 : 0
+    const drive=returning && windup ? 1 : hold
+    const side=1-2*pivot
+    height=.89-(.33+.068*pivot)*drive
+    stride=side*(.066+.408*drive)
+    j.hips.rotation.y=returning ? PI*(1-pivot) : 0
+    j.chest.rotation.set(.12+.64*drive,side*.52*drive,-side*.27*drive)
+    j.head.rotation.set(-.08-.67*drive,-side*.44*drive-.68*sin(PI*pivot),side*.23*drive)
+    j.shoulderR.rotation.set(1.32*drive,0,-(.52*drive+.72*recoil))
+    j.shoulderL.rotation.set((1.06-2.51*pivot)*drive,0,.67*drive+.44*recoil)
+    j.elbowR.rotation.x=-.21-.64*load*(1-pivot)
+    j.elbowL.rotation.x=-.21-.76*drive*pivot-.68*load*(1-pivot)
+    j.wristR.rotation.z=-.5*drive
+    j.wristL.rotation.z=.6*drive
+    j.sash.rotation.set(.97*drive,0,side*.47*drive)
+    j.plume.rotation.x=-.8*drive
+  }
+  // 两脚按招式的重心高度重新定位。受击只后仰上身，不改变外部朝向或位移。
+  j.hips.position.y=height
+  plant(j.thighR,j.kneeR,j.footR,height,-stride,0)
+  plant(j.thighL,j.kneeL,j.footL,height,stride,0)
+  j.chest.rotation.x-=.28*hit
+  j.head.rotation.z+=.25*hit
+}
+
 function animate(j, model, state, time, fall, hit, pace) {
   const { action, progress: t=0, enraged } = state
   const phase = time*(enraged ? 16 : 12), step=sin(phase)
@@ -232,6 +299,11 @@ function animate(j, model, state, time, fall, hit, pace) {
   j.sash.rotation.x = .12*breath+.496*slide+.39*Math.abs(sway)-.67*down
   j.sash.rotation.z = .18*cos(time*6)+.58*burst
 
+  if ((state.skill==='spin' || state.skill==='jets' || state.skill==='rush' || state.skill==='return') &&
+    (action==='windup' || action==='pounce' || action==='recover')) {
+    oilSkill(j,state,time,hit)
+    return
+  }
   if ((slip && t>=.065) || action === 'dead') {
     // 脚先失去抓地力，身体后翻，失衡阶段双腿交替蹬动，最后撑地回身。
     const scramble = slip ? .49*sin(time*12)*down : 0
@@ -300,7 +372,7 @@ export function createMinyak() {
       ember.emissiveIntensity = (1-fall)*(1.21+.24*sin(time*8)+(boss.action==='windup' ? 1.3*boss.progress : 0))
       lacquer.emissive.setHex(hit ? 0xff541d : 0x8c0a31)
       lacquer.emissiveIntensity = .42*hit + (boss.enraged ? .23*(1-fall) : 0)
-      for (const bone of all) bone.rotation.set(0,0,0)
+      for (const bone of all) bone.rotation.set(0,0,0,'XYZ')
       animate(bones,model,boss,time,fall,hit,pace)
       actor.updateMatrixWorld(true)
     },
@@ -412,7 +484,7 @@ export function createOilTrail(scene) {
     clock.value=time
     slick.count=haze.count=0
     const { x,z,yaw=0, action, progress=0 }=boss
-    const sliding=action==='pounce'
+    const sliding=action==='pounce' && boss.skill!=='spin' && boss.skill!=='jets'
     if (sliding || wasSliding) {
       const dx=x-(previous?.x ?? x), dz=z-(previous?.z ?? z)
       const distance=Math.hypot(dx,dz)

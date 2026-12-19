@@ -1,3 +1,4 @@
+import { gameAudio } from './audio/gameAudio'
 import { enterHunt } from './ui/hunt'
 import { setupParty } from './ui/party'
 import { cleared, type Stage } from './game/progress'
@@ -115,35 +116,8 @@ document.onfullscreenchange = () => {
   el('fullscreen').title = label
 }
 
-// 用户开启后用 Web Audio 生成低音与缓慢起伏的泛音。
-let audio: AudioContext | undefined
 const sound = el('sound')
-if (!window.AudioContext) sound.hidden = true
-sound.onclick = async () => {
-  if (!audio) {
-    audio = new AudioContext()
-    for (const hz of [146.83, 220, 293.66, 440.5]) {
-      const tone = audio.createOscillator()
-      const gain = audio.createGain()
-      const depth = audio.createGain()
-      const lfo = audio.createOscillator()
-      tone.frequency.value = hz
-      gain.gain.value = depth.gain.value = 1.5/hz
-      lfo.frequency.value = hz/2400
-      lfo.connect(depth).connect(gain.gain)
-      tone.connect(gain).connect(audio.destination)
-      lfo.start()
-      tone.start()
-    }
-    await audio.resume()
-  } else if (audio.state === 'running') await audio.suspend()
-  else await audio.resume()
-  const on = audio.state === 'running'
-  sound.setAttribute('aria-pressed', String(on))
-  sound.title = on ? '关闭环境音' : '开启环境音'
-  sound.setAttribute('aria-label', sound.title)
-}
-
+const audio = gameAudio(sound)
 
 const depart = el('depart') as HTMLButtonElement
 depart.disabled = !viewer
@@ -158,7 +132,7 @@ depart.onclick = () => {
 function launch(stage:Stage) {
   const outfit=appearance({...character,profession:'pendekar'})
   try {
-    enterHunt(outfit, () => audio, map => {
+    enterHunt(outfit, audio, map => {
       refresh()
       if(map) route.show()
       else depart.focus({preventScroll:true})
@@ -171,7 +145,7 @@ function launch(stage:Stage) {
 
 const coop = setupParty(character,(party,first) => {
   const members = party.room.characters
-  enterHunt(appearance(members[party.seat]!), () => audio, () => {
+  enterHunt(appearance(members[party.seat]!), audio, () => {
     coop.exit()
     refresh()
   }, {party, first, ally:appearance(members[1-party.seat]!)},first.alley ? 2 : 1)

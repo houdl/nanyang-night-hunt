@@ -87,10 +87,10 @@ export function createImpacts(scene, reduced=false) {
   const effects=[]
   const dot=new T.Object3D(), tint=new T.Color(), direction=new T.Vector3(), up=new T.Vector3(0,1,0)
 
-  function burst({x,z},kind) {
+  function burst({x,z},kind,color=styles[kind].color) {
     const style=styles[kind]
     if(effects.length===capacity) effects.shift()
-    effects.push({ x,z,kind,age:0,style,color:new T.Color(style.color) })
+    effects.push({ x,z,kind,age:0,style,color:new T.Color(color) })
   }
   function add(mesh) {
     dot.updateMatrix()

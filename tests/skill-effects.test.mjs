@@ -1,0 +1,155 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three'
+import { appearance, defaultCharacter } from '../src/game/character.ts'
+import { ALLEY, SKILLS as S, createDuoBattle, createAlleyBattle, inSkillArea } from '../src/game/combat.ts'
+import { createBattleView } from '../src/scene/arena.js'
+import { createSkillEffects } from '../src/scene/skillEffects.js'
+import { disposeModel } from '../src/scene/surfaces.js'
+
+function setup(t,alley=false) {
+  const scene=new Scene(), camera=new PerspectiveCamera(52,16/9,.08,140)
+  const outfit=appearance(defaultCharacter)
+  const view=createBattleView(scene,camera,outfit,outfit,false,alley)
+  const state=alley ? createAlleyBattle() : createDuoBattle()
+  state.shades=[]
+  const draw=()=>{
+    view.update(state,0,1,1/60,'active')
+    camera.updateMatrixWorld()
+    scene.updateMatrixWorld()
+  }
+  t.after(()=>disposeModel(scene))
+  return {state,view,draw,camera,get:name=>scene.getObjectByName(name)}
+}
+
+test('预警网格与战斗判定一致，包括空心环、扇形两边、三道油浪之间的安全区',()=>{
+  const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0))
+  const polar=(r,a)=>[r*Math.sin(a),r*Math.cos(a)]
+  const radial=r=>[polar(r-.01,.74),polar(r+.01,.74)]
+  const probes={
+    slam:[[0,0],...radial(S.slamRadius)],
+    curse:[[0,0],...radial(S.curseInner),...radial(S.curseOuter)],
+    claws:[[0,-2],[0,2],...radial(S.clawRange),...[-1,1].flatMap(sign=>
+      [polar(3,sign*(S.clawHalf-.01)),polar(3,sign*(S.clawHalf+.01))])],
+    spin:[[0,0],...radial(S.spinRadius)],
+    jets:[-S.jetOffset,0,S.jetOffset].flatMap(x=>[
+      [x,-.01],[x,.01],[x,S.jetLength-.01],[x,S.jetLength+.01],
+      ...[-1,1].flatMap(sign=>[[x+sign*(S.jetWidth/2-.01),3],[x+sign*(S.jetWidth/2+.01),3]]),
+    ]),
+  }
+  for(const alley of [true,false]) {
+    const scene=new Scene()
+    const update=createSkillEffects(scene,{key:'boss'},false,alley)
+    for (const [skill,samples] of Object.entries(probes)) {
+      if(alley!==['jets','spin'].includes(skill))continue
+      const b={x:-3,z:-4,yaw:.81,targetX:-1,targetZ:2,skill,action:'windup',progress:.59}
+      update(b)
+      scene.updateMatrixWorld()
+      const zone=scene.getObjectByName(skill)
+      assert.ok(zone.visible && zone.parent.visible)
+      for (const [u,v] of samples) {
+        const x=(skill==='slam'?b.targetX:b.x)+Math.cos(b.yaw)*u+Math.sin(b.yaw)*v
+        const z=(skill==='slam'?b.targetZ:b.z)+Math.cos(b.yaw)*v-Math.sin(b.yaw)*u
+        ray.ray.origin.set(x,2,z)
+        const visible=ray.intersectObject(zone,false).length>0
+        assert.equal(visible,inSkillArea(b,{x,z}),[skill,u,v].join(' '))
+      }
+    }
+    disposeModel(scene)
+  }
+})
+
+test('双鬼蓄力各自着色，跃砸落地才爆发，近身起跳不裁掉锁定标记',t=>{
+  const {state,view,draw,get,camera}=setup(t)
+  const {boss,twin,player}=state
+  Object.assign(player,{x:0,z:0,targetBoss:0})
+  Object.assign(boss,{x:0,z:-3,skill:'slam',action:'windup',targetX:0,targetZ:0,progress:.6})
+  Object.assign(twin,{x:3,z:-2,skill:'curse',action:'windup',progress:.22})
+  draw()
+  const landing=get('bossSkill'), ring=get('twinSkill')
+  assert.ok(landing.visible && ring.visible)
+  assert.ok(!get('bossWarning').visible && !get('twinWarning').visible)
+  assert.deepEqual(landing.position.toArray(),[0,0,0])
+  assert.deepEqual(ring.position.toArray(),[3,0,-2])
+  const effects=landing.getObjectByName('slam').material.uniforms
+  assert.ok(!effects.tip.value.equals(ring.getObjectByName('curse').material.uniforms.tip.value))
+  Object.assign(twin,{hp:0,action:'dead'})
+  state.partner.hp=0
+  Object.assign(boss,{action:'pounce',x:0,z:-1.5,progress:.5})
+  view.reset()
+  draw()
+  assert.equal(effects.release.value,-1)
+  assert.ok(!ring.visible && landing.visible)
+  assert.ok(get('bossTarget').position.y>4)
+  assert.ok(get('bossTarget').position.clone().project(camera).y<.9)
+  Object.assign(boss,{action:'recover',x:0,z:0,progress:.1,duration:1.18})
+  view.event({type:'cast',skill:'slam',target:'boss',bossId:0,x:0,z:0},state,1)
+  draw()
+  assert.ok(effects.release.value>0 && get('impactRays').visible)
+  const position=landing.getObjectByName('ribbons').geometry.attributes.position
+  assert.ok(position.array.every(Number.isFinite))
+  const previous=position.array.slice()
+  boss.progress=.23
+  draw()
+  assert.notDeepEqual(position.array,previous)
+  boss.progress=.6
+  draw()
+  assert.ok(!landing.visible)
+  Object.assign(boss,{action:'pounce',skill:'claws',progress:.28})
+  draw()
+  assert.ok(landing.visible && landing.getObjectByName('claws').visible)
+  assert.ok(effects.release.value>0 && !get('bossWarning').visible)
+  view.reset()
+  assert.ok(!landing.visible && !ring.visible && !get('impactRays').visible)
+})
+
+test('油鬼仔范围技停用滑行预警，返冲全程显示双箭头且脚下阴影贴地',t=>{
+  const {state,draw,get}=setup(t,true)
+  const b=state.boss, line=get('bossWarning'), area=get('bossSkill')
+  const arrows=line.getObjectByName('direction')
+  const color=()=>line.children[0].material.color.getHex()
+  for(const skill of ['spin','jets']) {
+    Object.assign(b,{skill,action:'pounce',progress:.45})
+    draw()
+    assert.ok(area.visible && area.getObjectByName(skill).visible && !line.visible)
+    assert.ok(area.getObjectByName('ribbons').geometry.attributes.position.array.every(Number.isFinite))
+  }
+  Object.assign(b,{skill:'rush',action:'windup',progress:.1,targetX:0,targetZ:7})
+  draw()
+  assert.ok(line.visible && !area.visible)
+  assert.equal(arrows.count,3)
+  const early=color()
+  b.progress=ALLEY.lockAt
+  draw()
+  const locked=color()
+  assert.notEqual(early,locked)
+  Object.assign(b,{skill:'return',progress:0})
+  draw()
+  const returning=color()
+  assert.ok(returning!==locked && returning!==early)
+  assert.equal(arrows.count,6)
+  Object.assign(b,{action:'pounce',progress:.5})
+  draw()
+  assert.equal(color(),returning)
+  const shadow=get('bossMark').children[0]
+  assert.equal(shadow.material.uniforms.strength.value,1)
+  assert.equal(shadow.scale.x,1)
+})
+
+test('减少动态效果时保留范围，取消扫动与立体飘带，共用的着色器只释放一次',()=>{
+  const scene=new Scene()
+  const update=createSkillEffects(scene,{key:'boss'},true,false)
+  const group=scene.getObjectByName('bossSkill')
+  const zone=group.getObjectByName('curse')
+  const b={skill:'curse',x:1,z:2,yaw:.7,action:'windup',progress:.1}
+  update(b)
+  assert.equal(group.getObjectByName('ribbons'),undefined)
+  assert.ok(group.visible && zone.visible)
+  const charge=zone.material.uniforms.charge.value
+  update({...b,progress:.91})
+  assert.equal(zone.material.uniforms.charge.value,charge)
+  let disposals=0
+  zone.material.addEventListener('dispose',()=>disposals++)
+  disposeModel(scene)
+  assert.equal(disposals,1)
+})

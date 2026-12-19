@@ -1,4 +1,4 @@
-/* 单人讨伐界面 */
+/* 讨伐界面 */
 body.playing { overflow:hidden }
 html:has(body.playing) { overscroll-behavior-x:none }
 #hunt {
@@ -26,7 +26,7 @@ html:has(body.playing) { overscroll-behavior-x:none }
 .bars { flex:1 }
 .who { justify-content:space-between; margin-bottom:6px }
 .who strong { font:700 clamp(16px,1.3vw,24px) var(--serif); letter-spacing:.12em }
-.who span, .energy-row span, #boss-txt, #timer { font:600 13px Georgia,serif; font-variant-numeric:tabular-nums; letter-spacing:.04em }
+.who span, .energy-row span, .boss-txt, #timer { font:600 13px Georgia,serif; font-variant-numeric:tabular-nums; letter-spacing:.04em }
 .track { width:100%; height:clamp(9px,1.4vh,16px); padding:2px; background:#02121eeb; box-shadow:0 0 0 1px #eac57bad }
 .track i { display:block; height:100%; transform-origin:0; background:linear-gradient(90deg,#b93324,#ff7661) }
 #health { background:linear-gradient(90deg,#ae392c,#ff8667) }
@@ -37,17 +37,17 @@ html:has(body.playing) { overscroll-behavior-x:none }
 #enemy { position:absolute; top:var(--top); width:min(36vw,620px); left:50%; transform:translateX(-50%) }
 .enemy-title { justify-content:center; gap:.55em; font:700 clamp(21px,1.75vw,30px) var(--serif); letter-spacing:.18em; line-height:1; margin-bottom:10px }
 .enemy-title em { color:var(--gold); font:14px Georgia,serif; letter-spacing:.18em }
-#boss-txt, #rage { position:absolute; right:0; letter-spacing:.06em }
-#rage { left:0; right:auto; font:700 15px var(--serif); color:#ff9479 }
+.boss-txt, .rage { position:absolute; right:0; letter-spacing:.06em }
+.rage { left:0; right:auto; font:700 15px var(--serif); color:#ff9479 }
 #enemy .track { position:relative }
 #enemy .track:first-of-type { height:14px }
 #enemy .track:not(.poise):before,#enemy .track:not(.poise):after { content:''; position:absolute; left:-6px; top:50%; width:9px; height:9px; transform:translateY(-50%) rotate(45deg); background:var(--gold); box-shadow:0 0 0 2px #59351f }
 #enemy .track:not(.poise):after { left:auto; right:-6px }
 #enemy .poise { margin:6px auto; height:4px; width:82%; padding:0; box-shadow:0 0 0 1px #051826b0 }
-#stagger { background:var(--gold) }
-#intent, #hint { text-align:center; font-size:14px; font-weight:600; letter-spacing:.12em; color:#ffe5a6 }
-#intent { margin-top:10px }
-#intent.warning { color:#ffb18a; text-shadow:0 2px 5px #360400,0 1px 11px #7c1000 }
+.stagger { background:var(--gold) }
+.intent, #hint { text-align:center; font-size:14px; font-weight:600; letter-spacing:.12em; color:#ffe5a6 }
+.intent { margin-top:10px }
+.intent.warning { color:#ffb18a; text-shadow:0 2px 5px #360400,0 1px 11px #7c1000 }
 #battle-tools { position:absolute; top:var(--top); right:var(--right); gap:12px }
 #battle-tools .tools { gap:12px }
 #battle-tools button { border-radius:50%; width:40px; height:40px; display:grid; place-items:center; color:var(--gold); background:#0419269c; border:1px solid #ffdc8d85 }
@@ -113,14 +113,14 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   #hunt { --inset:14px }
   .vitals { width:23vw }
   .who strong { font-size:14px }
-  .who span, .energy-row span, #boss-txt, #timer { font-size:11px }
+  .who span, .energy-row span, .boss-txt, #timer { font-size:11px }
   .sigil { display:none }
   #battle-tools, #battle-tools .tools { gap:7px }
   #battle-tools button { width:34px; height:34px }
   #battle-tools svg { width:17px }
-  #intent { font-size:12px; margin-top:5px }
+  .intent { font-size:12px; margin-top:5px }
   .enemy-title { font-size:17px; margin-bottom:7px }
-  .enemy-title em, #rage { font-size:10px }
+  .enemy-title em, .rage { font-size:10px }
   .location { font-size:13px; top:calc(var(--top) + 42px); letter-spacing:.03em }
   .location span { display:none }
   #curtain #record, #curtain .divider { margin:10px auto }
@@ -147,6 +147,9 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #scene-card:before { content:''; position:absolute; z-index:-1; inset:-55% -35%; background:radial-gradient(ellipse,#01121bc2,transparent 71%) }
 #scene-card[data-side=left] { top:42%; left:10% }
 #scene-card[data-side=right] { top:35%; right:13%; color:#aeffe4 }
+#scene-card[data-side=center] { top:33%; left:50%; translate:-50% 0; color:#aeffe4 }
+#scene-card[data-side=center] #scene-name { font-size:min(5.15vw,8.6vh,124px) }
+#scene-card[data-side=center] .scene-sub { font-size:min(1.5vw,2.5vh,32px) }
 .scene-sub { display:flex; align-items:center; justify-content:center; gap:1em; color:var(--gold); font:600 clamp(15px,2.5vmin,34px) var(--serif); letter-spacing:.35em }
 .scene-sub i { width:4em; height:1px; background:linear-gradient(90deg, transparent, currentColor); position:relative }
 .scene-sub i:last-child { transform:rotate(180deg) }
@@ -163,6 +166,9 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #curtain #return kbd { border-color:#ffe1a27d }
 @media(max-aspect-ratio: 9/10) {
   #scene-card:is([data-side=left],[data-side=right]) { top:69%; left:0; width:100% }
+  #scene-card[data-side=center] { top:67% }
+  #scene-card[data-side=center] #scene-name { font-size:min(10vw,56px) }
+  #scene-card[data-side=center] .scene-sub { font-size:clamp(13px,3vw,22px) }
   #scene-name { font-size:clamp(32px,10vw,56px) }
 }
 @media(pointer:coarse){ #skip kbd, #curtain kbd {display:none} }
@@ -188,6 +194,39 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   #sync-status { top:calc(var(--top) + 146px); font-size:13px }
 }
 
+/* 双生小鬼。颜色与脚下光圈对应，倒三角指向本机剑客的目标。 */
+#enemy.multiple { display:flex; width:min(39vw,680px); gap:clamp(24px,2.6vw,42px) }
+.multiple .foe { position:relative; flex:1; min-width:0; --eye:#ffcf77; --base:#c45422 }
+.multiple .foe:nth-child(2) { --eye:#dfadff; --base:#873dcb }
+.multiple .enemy-title { justify-content:space-between; color:var(--eye); white-space:nowrap; letter-spacing:.07em; font-size:clamp(15px,1.35vw,23px) }
+.multiple .enemy-title strong { display:flex; align-items:center; gap:.42em }
+.multiple .enemy-title strong:before { content:''; width:.6em; height:.5em; clip-path:polygon(0 0,100% 0,50% 100%); background:currentColor; visibility:hidden }
+.multiple .locked strong:before { visibility:visible }
+.multiple .boss-txt, .multiple .rage { position:static; letter-spacing:.02em }
+.multiple .boss-txt { order:2; color:#fff1d3 }
+.multiple .rage { order:1; font-size:.75em }
+#enemy.multiple .track:not(.poise) { height:12px; box-shadow:0 0 0 1px var(--eye) }
+#enemy.multiple .track:not(.poise):before,#enemy.multiple .track:not(.poise):after { background:var(--eye); box-shadow:0 0 0 2px #201725 }
+.multiple .boss-hp { background:linear-gradient(90deg,var(--base),var(--eye)) }
+.multiple .stagger { background:white }
+.multiple .intent { color:var(--eye); font-size:clamp(12px,1vw,16px); letter-spacing:.04em; white-space:nowrap }
+.multiple .intent.warning { color:#ffb8a0 }
+.multiple .defeated { opacity:.7; filter:grayscale(.85) }
+@media (max-width:940px),(max-height:560px) {
+  #enemy.multiple { width:40vw }
+  .multiple .enemy-title { font-size:13px; gap:3px; letter-spacing:0 }
+  .multiple .intent { font-size:11px; letter-spacing:0 }
+  #enemy.multiple .track:not(.poise) { height:8px; padding:1px }
+  #enemy.multiple .poise { height:3px; margin:4px auto }
+}
+@media (max-width:810px) {
+  .multiple .rage { display:none }
+  .multiple .foe:has(.rage:not([hidden])) strong { color:#ff9877 }
+}
+@media (max-width:610px) {
+  #enemy.multiple { width:85vw; top:calc(var(--top) + 90px) }
+}
+
 /* 第二关的机关提示锚定最近的拉绳，和技能按钮共用输入队列。 */
 #pull-rope {
   position:absolute; transform:translate(-50%,-50%); pointer-events:auto;
@@ -204,7 +243,7 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 .alley .enemy-title { letter-spacing:.09em; white-space:nowrap }
 .alley .enemy-title em { font-size:clamp(10px,1vw,14px); letter-spacing:.09em }
 .alley .location b { font-weight:inherit }
-.alley #intent.warning { color:#ffbc87 }
+.alley .intent.warning { color:#ffbc87 }
 #curtain button:disabled { opacity:.62 }
 #curtain #retry:not(.primary) { color:var(--gold); margin-top:8px }
 @media(max-width:860px) {

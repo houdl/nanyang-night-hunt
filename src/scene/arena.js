@@ -1,15 +1,22 @@
 import * as T from 'three'
 import { createMarket } from './market.js'
-import { createFighters, createShade, createSwordsman } from './fighters.js'
+import { createShade, createSwordsman, createToyol } from './fighters.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
 import { contactShadow, disposeModel, groundRing, guardShield } from './surfaces.js'
 import { createImpacts } from './impacts.js'
+import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
 import { createMinyak, createOilTrail } from './minyak.js'
-import { ALLEY, RULES } from '../game/combat.ts'
+import { ALLEY, RULES, isAreaSkill } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
 const gold = 0xffdb81, jade = 0x68ffec, red = 0xff573f
+// 首关双鬼的槽位序号对应战斗状态中的 targetBoss 和事件 bossId。
+const twins = [
+  { key:'boss', orb:'orb', variant:'gold', tint:0xffbd4a, danger:red, edge:0xff9470 },
+  { key:'twin', orb:'twinOrb', variant:'violet', tint:0xcf95ff, danger:0xd02cff, edge:0xff9bfb },
+]
+const single = { key:'boss', orb:'orb', variant:'gold', tint:red, dropTint:jade, danger:red, edge:0xff9470 }
 const flat = (color, opacity=1) => new T.MeshBasicMaterial({
   color, opacity, side:T.DoubleSide, transparent:true, depthWrite:false, fog:false,
 })
@@ -22,25 +29,34 @@ function floor(group, geometry, color, y, opacity) {
 }
 
 // 预警的中心线与两端半圆共同覆盖战斗判定使用的整条路线。
-function warning(scene,w=RULES.pounceWidth,oil=false) {
+function warning(scene,w=RULES.pounceWidth,oil=false,style,reduced=false) {
   const group = new T.Group()
+  if(style)group.name=style.key+'Warning'
+  const { danger, edge }=style ?? single
   scene.add(group)
-  const body = floor(group,new T.PlaneGeometry(w,1),red,.025,.42)
+  const body = floor(group,new T.PlaneGeometry(w,1),danger,.025,.42)
   const edges = [-1,1].map(side => {
-    const rail = floor(group,new T.PlaneGeometry(.063,1),0xff9470,.028)
+    const rail = floor(group,new T.PlaneGeometry(.063,1),edge,.028)
     rail.position.x = side*w/2
     return rail
   })
-  const ends = [0,PI].map(angle => floor(group,new T.CircleGeometry(w/2,24,angle,PI),red,.024,.46))
+  const ends = [0,PI].map(angle => floor(group,new T.CircleGeometry(w/2,24,angle,PI),danger,.024,.46))
   const arrow = new T.Shape([[0,-.39],[.6,.13],[.6,.31],[0,-.08],[-.6,.31],[-.6,.13]].map(([x,y])=>new T.Vector2(x,y)))
-  const marks = [0,1,2].map(()=>floor(group,new T.ShapeGeometry(arrow),0xffe1ab,.032))
+  const marks = new T.InstancedMesh(new T.ShapeGeometry(arrow).rotateX(-PI/2),flat(0xffe1ab),oil ? 6 : 3)
+  const matrix = new T.Matrix4()
+  marks.name='direction'
+  marks.frustumCulled=false
+  marks.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  marks.material.forceSinglePass=true
+  group.add(marks)
   return b => {
-    group.visible = b?.action === 'windup' || b?.action === 'pounce'
+    group.visible = !isAreaSkill(b?.skill) && (b?.action === 'windup' || b?.action === 'pounce')
     if (!group.visible) return
+    const returning=oil && b.skill==='return'
     if(oil){
-      const locked=b.action==='pounce' || b.progress>=ALLEY.lockAt
-      for(const part of [body,...ends]) part.material.color.setHex(locked ? 0xff2736 : 0xb649fa)
-      for(const rail of edges) rail.material.color.setHex(locked ? 0xff967c : 0xe2aaff)
+      const locked=returning || b.action==='pounce' || b.progress>=ALLEY.lockAt
+      for(const part of [body,...ends]) part.material.color.setHex(returning ? 0xff5b18 : locked ? 0xff2736 : 0xb649fa)
+      for(const rail of edges) rail.material.color.setHex(returning ? 0xffdb67 : locked ? 0xff967c : 0xe2aaff)
     }
     const dx=b.targetX-b.x, dz=b.targetZ-b.z, length=Math.hypot(dx,dz)
     group.position.set(b.x,0,b.z)
@@ -51,19 +67,23 @@ function warning(scene,w=RULES.pounceWidth,oil=false) {
     }
     ends[1].position.z=length
     for(const part of [body,...ends]) part.material.opacity = b.action==='pounce' ? .78 : .33+.35*b.progress
-    marks.forEach((mark,i)=>{
-      mark.position.z=(i+b.progress)*length/3
-      mark.visible=length > 1.1*i
-    })
+    // 返冲从蓄力开始锁定，双箭头与普通滑行共用一批实例。
+    marks.count=0
+    for(let i=0;i<3 && length>1.1*i;i++){
+      const z=(i+(reduced ? .5 : b.progress))*length/3
+      marks.setMatrixAt(marks.count++,matrix.makeTranslation(0,.032,z))
+      if(returning)marks.setMatrixAt(marks.count++,matrix.makeTranslation(0,.032,z-.48))
+    }
+    marks.instanceMatrix.needsUpdate=true
   }
 }
 
-function shadeActors(scene) {
+function shadeActors(scene,reduced) {
   const slots = Array.from({length:3},()=>{
     const {actor,update} = createShade()
     const ring = groundRing(.49,jade)
     scene.add(ring)
-    const predict = warning(scene,RULES.shadeWidth)
+    const predict = warning(scene,RULES.shadeWidth,false,undefined,reduced)
     scene.add(actor)
     return {actor,update,ring,predict}
   })
@@ -74,8 +94,11 @@ function shadeActors(scene) {
       actor.visible=ring.visible=!!shade && t>0
       predict(shade)
       if(!actor.visible)return
-      const x=T.MathUtils.lerp(state.boss.x,shade.x,t)
-      const z=T.MathUtils.lerp(state.boss.z,shade.z,t)
+      // 双鬼共召三影，左右各分一只，中间的从两人交汇处跃出。
+      const origin=state.twin ? (id===0 ? .5 : id===1 ? 0 : 1) : 0
+      const start=state.boss, end=state.twin ?? start
+      const x=T.MathUtils.lerp(T.MathUtils.lerp(start.x,end.x,origin),shade.x,t)
+      const z=T.MathUtils.lerp(T.MathUtils.lerp(start.z,end.z,origin),shade.z,t)
       actor.position.set(x,1.3*sin(t*PI)+.045*(1+sin(time*4+id)),z)
       actor.rotation.y=shade.yaw+(1-t)*PI*2
       actor.scale.setScalar(.76*t)
@@ -135,92 +158,133 @@ function swordEffects(scene, partner=false) {
   }
 }
 
-function effects(scene, duo, reduced, alley) {
-  const telegraph = alley ? warning(scene,ALLEY.slideWidth,true) : warning(scene)
-  const self = swordEffects(scene)
-  const ally = duo ? swordEffects(scene,true) : null
-  const {mark:bossMark,halo,shadow} = actorMark(scene,red)
-  const rage = floor(bossMark,new T.RingGeometry(.79,.87,32),red,.06)
-  const stun = floor(bossMark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,1.89)
-  if(alley) stun.position.y=2.25
+function jumpHeight(b) {
+  if(b.action!=='pounce')return 0
+  const height=b.skill==='slam' ? 1.9 : isAreaSkill(b.skill) ? 0 : .38
+  return height*sin(PI*b.progress)
+}
+
+function needsHeadroom(b) {
+  return b.skill==='slam' && (b.action==='windup' || b.action==='pounce')
+}
+
+function bossEffects(scene, style, reduced, alley) {
+  const telegraph=warning(scene,alley ? ALLEY.slideWidth : RULES.pounceWidth,alley,style,reduced)
+  const area=createSkillEffects(scene,style,reduced,alley)
+  const {mark,halo,shadow}=actorMark(scene,style.tint)
+  mark.name=style.key+'Mark'
+  const rage=floor(mark,new T.RingGeometry(.79,.87,32),red,.06)
+  const stun=floor(mark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,alley ? 2.25 : 1.89)
   const orb = new T.Group()
+  const color=style.dropTint ?? style.tint
+  orb.name=style.orb
   scene.add(orb)
-  const core = new T.Mesh(new T.OctahedronGeometry(.34),flat(jade))
-  const beam = new T.Mesh(new T.CylinderGeometry(.056,.17,1.9,8),flat(jade,.48))
+  const core = new T.Mesh(new T.OctahedronGeometry(.34),flat(color))
+  const beam = new T.Mesh(new T.CylinderGeometry(.056,.17,1.9,8),flat(color,.48))
   beam.position.y=.95
   orb.add(core,beam)
-  floor(orb,new T.RingGeometry(.54,.61,32),jade,.095)
-  const impacts=createImpacts(scene,reduced)
-  function update({player:p,partner,boss:b,orb:ball}, time, dt, pose, camera) {
-    self(p,pose,time,camera)
-    ally?.(partner,pose,time,camera)
-    halo.visible=!pose || pose.split>.85
-    bossMark.visible=!pose || pose.descent>0
-    const lift=pose?.altitude ?? (b.action==='pounce' ? .38*sin(PI*b.progress) : 0)
-    shadow.material.uniforms.strength.value=1/(1+lift*1.9)
-    shadow.scale.setScalar(1+lift*.23)
-    telegraph(b)
-    bossMark.position.set(b.x,0,b.z)
-    rage.visible=b.enraged && b.hp>0
-    stun.visible=b.action==='stunned'
-    stun.rotation.z=reduced ? 0 : time*6
-    orb.visible=!!ball
+  floor(orb,new T.RingGeometry(.54,.61,32),color,.095)
+  return (b,ball,time,pose,size)=>{
+    orb.visible=!!ball && !pose
     if(ball){
       orb.position.set(ball.x,0,ball.z)
       core.position.y=.79+sin(time*5)*.13
       core.rotation.y=time*3
     }
-    impacts.update(dt)
+    const alive=b?.hp>0
+    telegraph(!pose && alive ? b : null)
+    area(!pose && alive ? b : null)
+    mark.visible=!!b && size>0 && (!pose || pose.descent>0)
+    if(!mark.visible)return
+    mark.position.set(b.x,0,b.z)
+    halo.visible=alive && (!pose || pose.split>.85)
+    const lift=pose?.altitude ?? (alley ? 0 : jumpHeight(b))
+    shadow.material.uniforms.strength.value=size/(1+lift*1.9)
+    shadow.scale.setScalar(1+lift*.23)
+    rage.visible=b.enraged && alive
+    stun.visible=b.action==='stunned' && alive
+    stun.rotation.z=reduced ? 0 : time*6
   }
-  return {burst:impacts.burst,update,reset:impacts.reset}
+}
+
+function targetMarker(scene,reduced) {
+  const tag=new T.Mesh(new T.CircleGeometry(.153,3,PI/6),flat(gold))
+  const edge=new T.Mesh(new T.RingGeometry(.149,.191,3,1,PI/6),flat(0x21102d))
+  tag.name='bossTarget'
+  tag.renderOrder=edge.renderOrder=21
+  tag.material.depthTest=edge.material.depthTest=false
+  tag.add(edge)
+  scene.add(tag)
+  return (b,color,time,camera)=>{
+    tag.visible=!!b
+    if(!b)return
+    tag.material.color.setHex(color)
+    const lift=jumpHeight(b)
+    tag.position.set(b.x,2.24+lift+(reduced ? 0 : .055*sin(time*5)),b.z)
+    tag.quaternion.copy(camera.quaternion)
+    tag.scale.setScalar(T.MathUtils.clamp(camera.position.distanceTo(tag.position)/11,.86,2))
+  }
 }
 
 // 场景和相机仅消费战斗状态。画布和 WebGL 生命周期由 createArena 管理。
 export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false) {
   const market = alley ? createAlley(scene,reduced) : createMarket(scene)
-  const team = alley ? createSwordsman(appearance) : createFighters(appearance)
-  const oil = alley && createMinyak()
+  const team = createSwordsman(appearance)
   const trail = alley && createOilTrail(scene)
-  const enemy = oil ? oil.actor : team.toyol
   const other = partnerOutfit && createSwordsman(partnerOutfit)
-  const fx = effects(scene,!!other,reduced,alley)
-  const renderShades = !alley && shadeActors(scene)
-  const magic = enchantments(scene,team,other,reduced)
+  const styles = other && !alley ? twins : [single]
+  const enemies = styles.map(style=>{
+    const model = alley ? createMinyak() : createToyol(style.variant)
+    if(!alley)model.actor.name=style.key+'Toyol'
+    scene.add(model.actor)
+    return { ...model, style, fx:bossEffects(scene,style,reduced,alley), defeatedAt:null }
+  })
+  const showTarget = enemies.length>1 && targetMarker(scene,reduced)
+  const selfFx = swordEffects(scene)
+  const allyFx = other && swordEffects(scene,true)
+  const fx = createImpacts(scene,reduced)
+  const renderShades = !alley && shadeActors(scene,reduced)
+  const magic = enchantments(scene,team,other,reduced,styles,alley)
   let previousTime=0
   const clip = new T.Plane()
   market.props.material.clippingPlanes=[clip]
-  scene.add(team.hero,enemy)
+  scene.add(team.hero)
   if (other) {
     other.hero.name='partner'
     scene.add(other.hero)
   }
   const center=new T.Vector3()
   let distance=0, pitch=0
-  function frame(p,b,yaw,dt,formation,partner) {
+  function frame(p,b,yaw,dt,formation,partner,others) {
     const c=cos(yaw),s=sin(yaw)
     const halfX=(p.x-b.x)/2,halfZ=(p.z-b.z)/2
     const separation=Math.hypot(halfX,halfZ)
     let depth=Math.abs(halfX*s+halfZ*c)
     let side=Math.abs(halfX*c-halfZ*s)
     let x=(b.x+p.x)*.5, z=(b.z+p.z)*.5
-    // 在镜头的横向与纵深各自扩展取景。远离战斗的队友不应拉走近战镜头。
-    if (partner) {
-      const dx=partner.x-x, dz=partner.z-z
+    // 以当前锁定目标和本机为中心，将其余存活首领纳入横向和纵深范围。
+    let far=max(p.x*s+p.z*c,b.x*s+b.z*c)
+    for (const actor of others) {
+      const dx=actor.x-x, dz=actor.z-z
       const u=dx*c-dz*s, v=dx*s+dz*c
-      const across=Math.sign(u)*min(3.2,max(0,Math.abs(u)-side)*.5)
-      const back=Math.sign(v)*min(3.2,max(0,Math.abs(v)-depth)*.5)
+      const limit=actor===partner && enemies.length===1 ? 3.2 : Infinity
+      const across=Math.sign(u)*min(limit,max(0,Math.abs(u)-side)*.5)
+      const back=Math.sign(v)*min(limit,max(0,Math.abs(v)-depth)*.5)
       x+=across*c+back*s
       z+=back*c-across*s
       side+=Math.abs(across)
       depth+=Math.abs(back)
+      far=max(far,actor.x*s+actor.z*c)
     }
     const close=max(0,1-separation/3.4)
     const ease=distance===0 ? 1 : 1-Math.exp(-dt*9)
     // 近战时抬高俯角，避免两人沿镜头方向重叠。横向拉开时按视场角缩放。
     const crowd=partner ? max(0,1-Math.hypot(partner.x-b.x,partner.z-b.z)/4) : 0
     pitch=T.MathUtils.lerp(pitch,.407+close*.26+min(crowd,close)*.38+(formation ? .078 : 0),ease)
-    const target=(camera.aspect<.85?1.23:1)*max(6.2+1.52*separation,depth*cos(pitch)+(side+1.2)/(.39*camera.aspect),
-      depth*cos(pitch)+(1.13*cos(pitch)+depth*sin(pitch))/.328)
+    // 在起跳前就给砸地动作和锁定标记留出高度，避免近身时突然拉远。
+    const headroom=needsHeadroom(b)||others.some(needsHeadroom) ? 8.15 : 0
+    const target=max(headroom,(camera.aspect<.85?1.23:1)*max(6.2+1.52*separation,depth*cos(pitch)+(side+1.2)/(.39*camera.aspect),
+      depth*cos(pitch)+(1.13*cos(pitch)+depth*sin(pitch))/.328))
     distance=max(target*.92,T.MathUtils.lerp(distance,target,ease))
     center.x=T.MathUtils.lerp(center.x,x,ease)
     center.y=T.MathUtils.lerp(center.y,1.5-close*.38-(formation ? .18 : 0),ease)
@@ -230,7 +294,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     camera.lookAt(center)
     // 镜头越过场边时，裁掉前景中会挡住视线的屋顶、树木与摊位。
     clip.normal.set(-s,0,-c)
-    clip.constant=max(p.x*s+p.z*c,b.x*s+b.z*c,partner ? partner.x*s+partner.z*c : -Infinity)+1.65
+    clip.constant=far+1.65
   }
   function update(state,yaw,time,dt,phase) {
     const {player:p,boss:b}=state
@@ -239,17 +303,29 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const pose=intro ? openingPose(time) : null
     team.hero.position.set(p.x,0,p.z)
     team.hero.rotation.y=p.yaw
-    enemy.visible=!intro || time>=INTRO.arrival
-    enemy.position.set(b.x,oil ? 0 : pose?.altitude ?? 0,b.z)
-    enemy.rotation.y=b.yaw
     const idle=phase==='ready' || state.shades.length>0
-    const hero=pose ? {...p,action:'draw',progress:pose.draw} : p
-    const boss=pose ? {...b,action:'arrival',progress:pose.descent} : idle ? {...b,action:'idle'} : b
-    if(oil){
-      team.update(hero,time)
-      oil.update(boss,time)
-      trail.update(boss,time)
-    } else team.update(hero,boss,time)
+    team.update(pose ? {...p,action:'draw',progress:pose.draw} : p,time)
+    if (pose && alley) pose.altitude=0
+    const live=[]
+    for(const enemy of enemies){
+      const {actor,style}=enemy
+      const boss=state[style.key]
+      if(!boss || boss.hp>0) enemy.defeatedAt=null
+      // 联机快照可能在首只倒地后才到达。此时也要播放退场，再保留掉落物。
+      else if(state.twin && state.status==='playing') enemy.defeatedAt ??= time
+      const size=enemy.defeatedAt===null ? 1 : 1-T.MathUtils.smoothstep(time-enemy.defeatedAt,.62,1.1)
+      actor.visible=!!boss && size>0 && (!intro || time>=INTRO.arrival)
+      enemy.fx(boss,state[style.orb],time,pose,size)
+      if(!boss)continue
+      if(boss.hp>0) live.push(boss)
+      actor.position.set(boss.x,pose?.altitude ?? 0,boss.z)
+      actor.rotation.y=boss.yaw
+      actor.scale.setScalar(max(.001,size))
+      const motion=pose ? {...boss,action:'arrival',progress:pose.descent} :
+        idle && boss.hp>0 ? {...boss,action:'idle'} : boss
+      if(size>0)enemy.update(motion,time)
+      if(trail)trail.update(motion,time)
+    }
     if (other) other.hero.visible=!!ally
     if (ally) {
       other.hero.position.set(ally.x,0,ally.z)
@@ -258,19 +334,28 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     }
     // 自己倒地后跟随存活的同伴，双方都倒地则保留本机视角。
     const survivor=ally?.hp>0 ? ally : null
-    if (p.hp<=0 && survivor) frame(survivor,b,yaw,dt,state.shades.length>0)
-    else frame(p,b,yaw,dt,state.shades.length>0,survivor)
+    const focus=p.hp<=0 && survivor ? survivor : p
+    const partner=focus===p ? survivor : null
+    const preferred=state[(styles[focus.targetBoss] ?? styles[0]).key]
+    const target=preferred?.hp>0 ? preferred : live[0] ?? preferred ?? b
+    const others=live.filter(actor=>actor!==target)
+    if(partner)others.push(partner)
+    frame(focus,target,yaw,dt,state.shades.length>0,partner,others)
     if (pose) {
-      if(oil) pose.altitude=0
-      openingCamera(camera,center,time,pose,reduced,!!ally)
-      if(oil && time>=INTRO.arrival){
+      openingCamera(camera,center,time,pose,reduced,!!ally,state.twin)
+      if(alley && time>=INTRO.arrival){
         // 油鬼仔从石缝现身，镜头从地面向上抬，再交还双人战斗视角。
         const pull=T.MathUtils.smoothstep(time,4.95,INTRO.end)
         camera.position.y+=.54*(1-pull)
         camera.lookAt(new T.Vector3(.88*pose.descent,.69+.56*pose.descent,-3).lerp(center,pull))
       }
       if(time>=INTRO.sword && time<INTRO.arrival) clip.constant=70
-      if(time>=INTRO.landing && previousTime<INTRO.landing) fx.burst(b,alley?'oil':'land')
+      if(time>=INTRO.landing && previousTime<INTRO.landing) {
+        for(const {style} of enemies) {
+          const boss=state[style.key]
+          if(boss)fx.burst(boss,alley?'oil':'land',state.twin ? style.tint : undefined)
+        }
+      }
       if(time>=INTRO.slash && previousTime<INTRO.slash) {
         fx.burst(p,'draw')
         if (ally) fx.burst(ally,'draw')
@@ -278,19 +363,34 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     }
     previousTime=time
     if(renderShades) renderShades(state,time,pose)
-    fx.update(state,time,dt,pose,camera)
+    if(showTarget){
+      const active=state.twin && !intro && !idle && target.hp>0 && state.status==='playing'
+      const style=styles.find(item=>state[item.key]===target)
+      showTarget(active ? target : null,style.tint,time,camera)
+    }
+    selfFx(p,pose,time,camera)
+    if(allyFx)allyFx(ally,pose,time,camera)
+    fx.update(dt)
     magic.update(state,time,intro,pose)
     market.update(time,camera,pose?.omen ?? (state.shades.length ? .26 : 0),state.alley)
   }
-  function event({type,target,seat=0,x=0,z=0},state,time){
+  function event({type,target,seat=0,bossId=0,x=0,z=0},state,time){
     const actor=seat===1 ? state.partner : state.player
+    const enemy=enemies[bossId]
+    const boss=enemy && state[enemy.style.key]
+    if(type==='cast' && boss)fx.burst({x,z},alley?'oil':'land',alley ? 0xe478ff :
+      enemy.style.variant==='violet' ? 0xd570ff : 0xffae48)
     if(type==='sand')fx.burst({x,z},'sand')
     if(type==='slip'){fx.burst({x,z},'sand');magic.breakAt({x,z},time)}
     if(type==='shatter')fx.burst({x,z},'shatter')
-    if(type==='hit' && target==='boss'){
-      const heavy=actor?.combo===3 || actor?.action==='counter' || actor?.action==='dash' || state.boss.hp===0
+    if(type==='defeat' && boss) {
+      enemy.defeatedAt=time
+      fx.burst(boss,'shatter',enemy.style.tint)
+    }
+    if(type==='hit' && target==='boss' && boss){
+      const heavy=actor?.combo===3 || actor?.action==='counter' || actor?.action==='dash' || boss.hp===0
       // 火花落在朝向攻击者的一侧，避免被小鬼的身体遮住。
-      const {x,z}=state.boss
+      const {x,z}=boss
       const dx=(actor?.x ?? x)-x, dz=(actor?.z ?? z)-z
       const offset=.48/max(.48,Math.hypot(dx,dz))
       fx.burst({x:x+dx*offset,z:z+dz*offset},heavy ? 'strong' : 'cut')
@@ -298,9 +398,22 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(!actor)return
     if(type==='break')magic.breakAt(actor,time)
     if(type==='hit' && target==='player')fx.burst(actor,'hurt')
-    if(type==='pickup'||type==='guard')fx.burst(actor,type)
+    if(type==='pickup')fx.burst(actor,type,state.twin ? enemy?.style.tint : undefined)
+    if(type==='guard')fx.burst(actor,type)
   }
-  return {update,event,reset(){distance=previousTime=0;fx.reset();magic.reset();if (trail) trail.reset()}}
+  function reset(){
+    distance=previousTime=0
+    fx.reset()
+    magic.reset()
+    if(trail)trail.reset()
+    if(showTarget)showTarget(null)
+    for(const enemy of enemies){
+      enemy.defeatedAt=null
+      enemy.actor.scale.setScalar(1)
+      enemy.fx(null,null)
+    }
+  }
+  return {update,event,reset}
 }
 
 /**

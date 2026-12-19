@@ -44,11 +44,15 @@ const heroJoints = {
   footL: ['shinL', .285, .17, 0],
 }
 
-function toyolParts(shade) {
+const toyolColors = {
+  gold:   { skin:'#75c953', moss:'#399055', wine:'#91263c', belly:'#bdda67', hair:'#152431' },
+  violet: { skin:'#a682ed', moss:'#6350a7', wine:'#542469', belly:'#e9abfe', hair:'#f1dbff' },
+  shade:  { skin:'#48cdba', moss:'#167a78', wine:'#224367', belly:'#bdda67', hair:'#152431' },
+}
+
+function toyolParts({ skin, moss, wine, belly, hair }) {
   const parts = []
   const materials = new Map()
-  const skin = shade ? '#48cdba' : '#75c953', moss = shade ? '#167a78' : '#399055'
-  const wine = shade ? '#224367' : '#91263c'
   const dark = '#152431', gold = '#ffbd4a', ivory = '#fff1ce'
   function piece(joint, color, geo, x, y, z) {
     const name = joint === 'eyes' ? 'eyeLight' : joint === 'loot' ? 'bagLight' : 'toyolSkin'
@@ -80,7 +84,7 @@ function toyolParts(shade) {
 
   // 深色腰布、垂下的金币与背后装窃取能量的荷包。
   ball('body', moss, 0, .694, 0, .286, .329, .219)
-  ball('body', '#bdda67', 0, .65, .128, .208, .224, .147)
+  ball('body', belly, 0, .65, .128, .208, .224, .147)
   rod('body', dark, [0,.31,0], [0,.51,0], .274, .237)
   rod('body', wine, [0,.416,0], [0,.54,0], .294, .289)
   rod('body', gold, [0,.432,0], [0,.455,0], .296)
@@ -131,13 +135,14 @@ function toyolParts(shade) {
   ball('head', wine, 0, 1.497, .469, .064, .07, .021)
   piece('head', '#fff7da', new T.OctahedronGeometry(.043), 0, 1.497, .488)
   for (const s of [-1, 0, 1]) {
-    rod('head', dark, [s*.091,1.603,.078], [s*.163,1.869-.112*Math.abs(s),-.113], .106, .006)
+    rod('head', hair, [s*.091,1.603,.078], [s*.163,1.869-.112*Math.abs(s),-.113], .106, .006)
   }
 
   for (const s of [-1, 1]) {
     const arm = s < 0 ? 'armR' : 'armL', leg = s < 0 ? 'legR' : 'legL'
     const knee = s < 0 ? 'kneeR' : 'kneeL'
     const elbow = s < 0 ? 'elbowR' : 'elbowL'
+    const wrist = s < 0 ? 'wristR' : 'wristL'
     const bend = [s*.19,.242,.044]
     rod(leg, moss, [s*.149,.409,0], bend, .117, .092)
     ball(leg, moss, ...bend, .094)
@@ -147,11 +152,11 @@ function toyolParts(shade) {
     ball(elbow, moss, s*.414, .564, .081, .099)
     rod(elbow, skin, [s*.414,.564,.081], [s*.506,.365,.264], .098, .073)
     rod(elbow, gold, [s*.47,.426,.203], [s*.497,.376,.248], .106)
-    ball(elbow, skin, s*.521, .335, .289, .115, .108, .127)
+    ball(wrist, skin, s*.521, .335, .289, .115, .108, .127)
     for (let i = -1; i < 2; i++) {
       ball(knee, skin, s*.217+i*.064, .062, .168, .047, .051, .078)
       const x = s*.521+i*.063
-      rod(elbow, ivory, [x,.324,.371], [x+i*.025,.233,.468], .038, .002)
+      rod(wrist, ivory, [x,.324,.371], [x+i*.025,.233,.468], .038, .002)
     }
   }
   return parts
@@ -169,6 +174,8 @@ const toyolJoints = {
   armL: ['body', .221, .79, 0],
   elbowR: ['armR', -.414, .564, .081],
   elbowL: ['armL', .414, .564, .081],
+  wristR: ['elbowR', -.521, .335, .289],
+  wristL: ['elbowL', .521, .335, .289],
   legR: ['hips', -.149, .409, 0],
   legL: ['hips', .149, .409, 0],
   kneeR: ['legR', -.19, .242, .044],
@@ -397,6 +404,74 @@ function landToyol(j, t) {
   j.bag.rotation.x = -.54*air + .47*bend + .27*sin(t*37)*reach
 }
 
+// 三招共用屈膝动作。进度来自战斗状态，只用时间驱动饰品和轻微颤动。
+function toyolSkill(j, {skill, action, progress:t}, time) {
+  const windup=action==='windup', active=action==='pounce'
+  const weight=windup ? smooth(t,0,.72) : active ? 1 : 1-smooth(t,.22,.94)
+  let bend
+  if (skill==='slam') {
+    // 起跳前压腿，越过最高点后双拳向下砸。冲击姿势一直保留到收招初段。
+    const leap=active ? sin(PI*t) : 0
+    const launch=windup ? 1-smooth(t,.84,1) : 0
+    const impact=windup ? 0 : active ? smooth(t,.55,.98) : weight
+    const lift=weight-impact
+    bend=launch*weight+impact
+    j.hips.position.y+=1.9*leap
+    j.body.rotation.x+=.63*bend-.21*leap
+    j.head.rotation.x-=.4*bend-.32*leap
+    const swing=1.24*lift-.091*impact
+    j.armR.rotation.set(-.78*lift-.71*impact,.26*lift,-swing)
+    j.armL.rotation.set(-.78*lift-.71*impact,-.26*lift,swing)
+    j.elbowR.rotation.x=j.elbowL.rotation.x=-.09*lift
+    j.wristR.rotation.x=j.wristL.rotation.x=-.87*impact
+    j.bag.rotation.x=-.81*leap+.55*bend
+    j.legR.rotation.y=-.38*leap
+    j.legL.rotation.y=.38*leap
+    j.legR.rotation.x=j.legL.rotation.x=1.16*leap
+    j.kneeR.rotation.x=j.kneeL.rotation.x=.93*leap
+  } else if (skill==='curse') {
+    // 双掌由头顶分向两侧，随后对拢，能量随双手回收到胸前。
+    const cast=windup ? smooth(t,.84,1)*.54 : active ? .54+.46*smooth(t,0,.32) : weight
+    const pull=windup ? 0 : active ? smooth(t,.26,.97) : weight
+    const spread=weight-cast
+    bend=.26*cast
+    j.body.rotation.x+=-.28*spread+.24*cast-.44*pull
+    j.head.rotation.x-=.22*spread-.18*pull
+    for(const s of [-1,1]){
+      const arm=s<0 ? j.armR : j.armL
+      const elbow=s<0 ? j.elbowR : j.elbowL
+      const wrist=s<0 ? j.wristR : j.wristL
+      arm.rotation.set(-.64*spread-.57*cast-.17*pull,-s*(.09*spread+.19*pull),s*(1.17*spread+.86*cast-.76*pull))
+      elbow.rotation.set(-.34*cast-.1*pull,-s*1.49*pull,0)
+      wrist.rotation.set(-.99*weight+.92*pull,-s*.15*pull,s*.17*cast)
+    }
+    j.earrings.rotation.x+=.47*cast
+    j.bag.rotation.z=.45*weight*sin(time*15)
+  } else {
+    // 身体先向右蓄力，髋、肩、肘依次转过正面。左臂回收抵消横扫的惯性。
+    const sweep=windup ? smooth(t,.82,1)*.21 : active ? .21+.79*smooth(t,0,.81) : 1
+    const turn=(2*sweep-1)*weight
+    const reach=sin(PI*sweep)*weight
+    bend=.46*weight
+    j.hips.rotation.y=.37*turn
+    j.body.rotation.set(.095+.2*weight,1.01*turn,-.19*reach,'YXZ')
+    j.head.rotation.set(-.06-.14*weight,-.86*turn,.12*reach)
+    j.armR.rotation.set(-1.07*weight,.48*weight,-.46*weight+.34*reach,'YXZ')
+    j.elbowR.rotation.set(-.32*weight+.28*reach,.66*weight-.59*reach,0)
+    j.wristR.rotation.set(.19*weight,.67*turn,-1.01*weight)
+    j.armL.rotation.set(.76*reach,0,.41*weight)
+    j.elbowL.rotation.x=-1.12*weight
+    j.bag.rotation.z=-.73*turn
+  }
+  j.hips.position.y-=.119*bend
+  j.legR.rotation.x-=.95*bend
+  j.legL.rotation.x-=.95*bend
+  j.legR.rotation.z=-.43*bend
+  j.legL.rotation.z=.43*bend
+  j.kneeR.rotation.x+=.99*bend
+  j.kneeL.rotation.x+=.99*bend
+}
+
 function animateToyol(eyes, loot, j, state, time, fall, recoil) {
   const { action, progress: t, stealing, enraged } = state
   const running = action === 'chase' || action === 'flee'
@@ -415,7 +490,11 @@ function animateToyol(eyes, loot, j, state, time, fall, recoil) {
   j.hips.position.y = .399
   j.body.rotation.x = .095
   j.head.rotation.x = -.074+.035*cos(time*4)
-  if (action === 'arrival') {
+  if ((action==='windup' || action==='pounce' || action==='recover') &&
+    (state.skill==='slam' || state.skill==='curse' || state.skill==='claws')) {
+    toyolSkill(j,state,time)
+    if (state.skill==='curse') loot.emissiveIntensity+=.99*roar
+  } else if (action === 'arrival') {
     landToyol(j, t)
   } else if (action === 'idle') {
     const wave = sin(time*3.4)
@@ -497,15 +576,15 @@ function animateToyol(eyes, loot, j, state, time, fall, recoil) {
   j.bag.rotation.z += .53*recoil
 }
 
-function toyolRig(shade = false) {
+export function createToyol(variant = 'gold') {
   const { actor, model, joints, pose } = rig(toyolJoints, 1)
-  assembleOutfit(model, toyolParts(shade), { joints })
+  assembleOutfit(model, toyolParts(toyolColors[variant]), { joints })
   const body = model.getObjectByName('toyolSkin').material
   const eyes = model.getObjectByName('eyeLight').material
   const loot = model.getObjectByName('bagLight').material
   const animate = animateToyol.bind(null, eyes, loot)
-  loot.emissive.setHex(0x1afeea)
-  if (shade) {
+  loot.emissive.setHex(variant==='violet' ? 0xcf95ff : 0x1afeea)
+  if (variant==='shade') {
     // 发光部件仍写入不透明深度，半透明躯壳保留瞳孔、獠牙与金饰的遮挡。
     body.transparent = true
     body.emissive.setHex(0x0a554f)
@@ -513,8 +592,12 @@ function toyolRig(shade = false) {
   return {
     actor,
     update(boss, time) {
-      pose(boss, time, animate)
-      if (shade) {
+      // 错开呼吸、眨眼与步幅，不改变蓄力和扑击的判定进度。
+      pose(boss, variant==='violet' ? time+.71 : time, animate)
+      if (variant==='violet') {
+        eyes.color.setHex(boss.enraged ? 0xff386b : 0xe5b8ff)
+        eyes.emissive.setHex(boss.enraged ? 0xff1264 : 0xb042ff)
+      } else if (variant==='shade') {
         body.opacity = .86 + .04*sin(time*5)
         body.emissiveIntensity = .29 + .06*sin(time*6)
         eyes.color.setHex(0x9cfff4)
@@ -527,7 +610,7 @@ function toyolRig(shade = false) {
 
 // 分身只在需要时创建，关节、材质和倒地计时均不与本体共享。
 export function createShade() {
-  return toyolRig(true)
+  return createToyol('shade')
 }
 
 // 双人时只追加一套剑客关节和挂点。两位剑客独立维护姿势、配色与倒地进度。
@@ -553,7 +636,7 @@ export function createSwordsman(appearance, battle = true) {
 
 export function createFighters(appearance) {
   const swordsman = createSwordsman(appearance)
-  const bossRig = toyolRig()
+  const bossRig = createToyol()
   return {
     ...swordsman,
     toyol: bossRig.actor,

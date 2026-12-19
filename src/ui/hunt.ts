@@ -1,4 +1,5 @@
-import { ALLEY, allyInput, canPullSand, createAlleyBattle, createBattle, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle } from '../game/combat'
+import type { GameAudio } from '../audio/gameAudio'
+import { ALLEY, allyInput, bosses, canPullSand, createAlleyBattle, createBattle, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
 import type { Battle, BattleEvent } from '../game/combat'
 import { tweenBattle } from '../game/duo'
 import type { Party } from '../game/duo'
@@ -7,6 +8,7 @@ import type { appearance } from '../game/character'
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
 import { prologue } from './prologue'
+import { enemyBars, skillNames, twinNames } from './enemies'
 import { controls } from './controls'
 import layout from './hunt.html?raw'
 
@@ -16,7 +18,7 @@ const clock = (seconds: number) => [Math.floor(seconds/60),Math.floor(seconds%60
 type Outfit = ReturnType<typeof appearance>
 type CoOp = { party: Party, first: Battle, ally: Outfit }
 
-export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1) {
+export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1) {
   const party = duo?.party
   const alley=stage===2
   const practice=alley && !cleared(1)
@@ -50,8 +52,6 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
   if (alley) {
     root.classList.add('alley')
     field.setAttribute('aria-label','雨后巷道，F 拉绳铺沙，E 踏影，J 连斩，Q 回锋，空格闪避')
-    byId('boss-name').textContent='油鬼仔'
-    byId('boss-title').textContent='ORANG MINYAK'
     byId('stage-no').textContent='贰'
     byId('stage-name').textContent='雨后巷道'
     byId('result-place').textContent='第二关　·　雨后巷道'+(practice?'　·　演练':'')
@@ -74,11 +74,11 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     return { button, duration, cost, cd: (skill+'Cd') as 'counterCd'|'dashCd'|'dodgeCd' }
   })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-  const sequence = prologue(root, sound, skip,alley)
+  let state = duo?.first ?? fresh()
+  const sequence = prologue(root, sound, skip,alley,!!state.twin)
   const burst = byId('burst-label')
   const dash = root.querySelector<HTMLElement>('[data-action=dash]')!
   const touch = matchMedia('(pointer:coarse)').matches
-  let state = duo?.first ?? fresh()
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
   let round = party?.room.round, previous=state, received=0, closed=''
   const sync=byId('sync-status')
@@ -92,15 +92,18 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     byId('pause').setAttribute('aria-label','协战菜单')
     byId('pause').querySelector('path')!.setAttribute('d','M5 6h14M5 12h14M5 18h14')
   }
+  const place=alley?'alley':'market'
+  sound.scene(place,phase)
   hud.inert = phase==='intro'
   let slowUntil=0
   let paused = false, last = performance.now(), frame = 0
   let elapsed = 0, endTime = 0, lag = 0, message = '', until = 0
   let best: number | null = null
 
-  const health = byId('health'), energy = byId('energy'), bossBar = byId('boss-hp'), stagger = byId('stagger')
-  const healthText = byId('health-txt'), energyText = byId('energy-txt'), bossText = byId('boss-txt')
-  const intent = byId('intent'), rage = byId('rage'), timer = byId('timer')
+  const health = byId('health'), energy = byId('energy')
+  const healthText = byId('health-txt'), energyText = byId('energy-txt'), timer = byId('timer')
+  const showEnemies = enemyBars(byId('enemy'),bosses(state),alley)
+  const intent = byId('enemy').querySelector<HTMLElement>('.intent')!
   function set(el: HTMLElement, value: string) {
     if (el.textContent !== value) el.textContent=value
   }
@@ -113,10 +116,13 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     const {player:p,boss:b,alley:a}=state
     if(!a) return
     const wind=b.action==='windup', weak=b.action==='stunned'
-    const aimed=b.targetSeat===0, locked=b.progress>=ALLEY.lockAt
+    const aimed=b.targetSeat===0, locked=b.skill==='return' || b.progress>=ALLEY.lockAt
     const remaining=((1-b.progress)*b.duration).toFixed(1)+' 秒'
-    set(intent,wind ? (locked?'锁定':'追踪')+(aimed?'你':'队友')+'　'+remaining :
-      weak?'失衡 · 伤害提升　'+remaining : b.action==='pounce'?'高速滑行': b.action==='recover'?'破绽':'油膜护体')
+    const skill=b.skill && skillNames[b.skill]
+    const tracking=(locked?'锁定':'追踪')+(aimed?'你':'队友')
+    const cue=b.skill==='rush' ? skill+' · '+tracking : skill ?? tracking
+    set(intent,wind ? cue+'　'+remaining : weak?'失衡 · 伤害提升　'+remaining :
+      b.action==='pounce' ? skill ?? '高速滑行' : b.action==='recover'?'破绽':'油膜护体')
     intent.classList.toggle('warning',wind || b.action==='pounce')
     const close=nearRope(p)
     const canPull=canPullSand(state,p)
@@ -139,7 +145,12 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     else if(ready) text=touch?'点拉绳铺沙，等油鬼仔打滑':'按 F 铺沙，等油鬼仔滑倒'
     else if(weak) text=p.dashCd>0 || Math.hypot(p.x-b.x,p.z-b.z)<=RULES.attackRange ?
       (touch?'按住连斩':'按住 J 连斩') : (touch?'踏影靠近，按住连斩':'E 突进，按住 J 连斩')
+    else if(wind && b.skill==='spin') text=inSkillArea(b,p) ? (touch?'向圈外闪避':'向圈外撤，或按 Q 格挡') : '等旋刃扫过再靠近'
+    else if(wind && b.skill==='jets') text=inSkillArea(b,p) ? '横移到油浪之间的空隙' : '避开三条油浪，准备反击'
     else if(wind && sandProtects(state,p)) text='沙地已就位，等它滑倒'
+    else if(wind && b.skill==='return') text=touch?'原路折返，侧闪或回锋':'原路折返，空格侧闪或 Q 回锋'
+    else if(b.skill==='rush' && (wind || b.action==='pounce')) text=touch?'连滑两次，用回锋截停':'连滑两次，按 Q 截停'
+    else if(isAreaSkill(b.skill) && b.action==='pounce') text='趁收招靠近，准备连斩'
     else if(wind && locked && aimed) text=touch?'锁定后闪避或回锋':'红线锁定，空格侧闪或 Q 回锋'
     else if(wind && canPull) text=touch?'拉绳铺沙，截断滑行':'按 F 拉绳，让它滑进沙地'
     else if(a.sand) text=aimed?'引它穿过中央沙地':'队友引敌，等它滑倒再进攻'
@@ -151,7 +162,11 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     set(hint,phase==='ending'?'':text)
   }
   function updateHud() {
-    const {player:p,boss:b}=state
+    const {player:p}=state
+    const foes=bosses(state)
+    const target=(!p.hp && state.partner ? state.partner : p).targetBoss ?? 0
+    const b=foes[target]
+    showEnemies(foes,target,state.shades.length)
     if (state.partner) {
       const mate=state.partner
       set(byId('ally-hp'),mate.hp ? mate.hp+' / '+mate.maxHp : '已倒地')
@@ -160,12 +175,8 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     set(timer,clock(state.time))
     set(healthText,p.hp+' / '+p.maxHp)
     set(energyText,String(p.energy))
-    set(bossText,Math.ceil(100*b.hp/b.maxHp)+'%')
     health.style.transform='scaleX('+p.hp/p.maxHp+')'
     energy.style.transform='scaleX('+p.energy/p.maxEnergy+')'
-    bossBar.style.transform='scaleX('+b.hp/b.maxHp+')'
-    stagger.style.transform='scaleX('+b.stagger/b.maxStagger+')'
-    rage.hidden=!b.enraged
     for (const {button,duration,cd,cost} of buttons) {
       const left = p[cd]
       button.style.setProperty('--cool',(360*left/duration)+'deg')
@@ -179,13 +190,22 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     const ready = phase==='ready'
     const formation = state.shades.length>0
     dash.classList.toggle('lead',ready && formation)
-    set(intent, formation ? '幻影 × '+state.shades.length : loading?(b.stealing?'窃能扑击':'扑击')+'　'+((1-b.progress)*b.duration).toFixed(1)+' 秒':
-      weak?'失衡　·　伤害提升':flee?'携能逃跑':b.action==='recover'?'破绽':'')
-    intent.classList.toggle('warning',loading)
+    const incoming=state.twin && foes.find(enemy=>enemy.targetSeat===0 && enemy.action==='windup' && !enemy.skill)
+    const areas=foes.filter(enemy=>isAreaSkill(enemy.skill) && (enemy.action==='windup' ||
+      (enemy.skill==='slam' && enemy.action==='pounce')))
+    const danger=areas.filter(enemy=>inSkillArea(enemy,p)).sort((a,b)=>timeToImpact(a)-timeToImpact(b))[0]
     let text=''
     if (party && !p.hp) text='你已倒地　·　正在观战'
     else if (ready) text=touch ? '点击踏影，突进破阵' : '按 E 踏影破阵，按住 J 连斩'
     else if (formation) text=touch ? '踏影破阵，或闪避扑击' : 'E 踏影破阵　·　空格闪避'
+    else if (danger?.skill==='slam') text=touch?'闪出落点，躲开重砸':'按空格闪出落点，躲开重砸'
+    else if (danger?.skill==='claws') text=touch?'绕到背后，或回锋挡爪':'绕到背后，或按 Q 挡爪'
+    else if (danger?.skill==='curse') text='外环吸能，贴近小鬼或退到圈外'
+    else if (incoming) {
+      const name=twinNames[foes.indexOf(incoming)]
+      text=name+(incoming.stealing?'要窃能':'扑向你')+(touch?'，闪避或回锋':'，空格闪避或 Q 回锋')
+    }
+    else if (areas.length) text=areas[0].skill==='curse'?'避开外环，内圈可以进攻':'避开预警区，等它出手再反击'
     else if (party && loading && b.targetSeat===1) text='小鬼瞄准队友，趁机攻击'
     else if (loading && b.attacks===1) {
       if (state.shattered===3 && b.progress<.42) text=touch ? '按住连斩，命中回能' : '按住 J 连斩，命中回能'
@@ -195,33 +215,26 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     else if (flee) text=!p.dashCd && p.energy>=RULES.dashCost
       ? touch ? '踏影追击，夺回能量' : '按 E 追击，夺回能量'
       : '追上小鬼，攻击夺回能量'
-    else if (state.orb) text='靠近青色能量球，拾回能量'
+    else if (state.orb || state.twinOrb) text=state.twin?'靠近能量球，帮失主回能':'靠近青色能量球，拾回能量'
     else if (until>state.time) text=message
     else if (weak) text='趁小鬼失衡，连续攻击'
+    else if (state.twin && foes.some(enemy=>!enemy.hp)) text='合力击败'+twinNames[target]+'小鬼'
     else if (b.attacks<2 && b.action==='recover') text='靠近后按住连斩'
     set(hint,phase==='ending'?'':text)
   }
 
-  function chime(kind: BattleEvent['type'] | 'windup', player: boolean) {
-    const ctx = sound()
-    if (!ctx || ctx.state!=='running') return
-    const hz = kind==='slip'?144:kind==='sand'?650:kind==='break'?180:kind==='windup'?420:kind==='guard'?880:kind==='hit'?(player?108:290):kind==='pickup'?655:kind==='rage'?95:0
-    if (!hz) return
-    const tone=ctx.createOscillator(), volume=ctx.createGain(), now=ctx.currentTime
-    const length=kind==='hit' ? .12 : .31
-    tone.type=kind==='pickup'?'sine':'triangle'
-    tone.frequency.setValueAtTime(hz,now)
-    tone.frequency.exponentialRampToValueAtTime(kind==='pickup'||kind==='windup'?990:hz*.35,now+length)
-    volume.gain.setValueAtTime(.065,now)
-    volume.gain.exponentialRampToValueAtTime(.0001,now+length)
-    tone.connect(volume).connect(ctx.destination)
-    tone.start(now)
-    tone.stop(now+length)
-  }
   function react(event: BattleEvent) {
     const {type,target,amount} = event
     const ally=event.seat===1 && state.partner
     arena.event(event,state,elapsed)
+    if (type==='defeat') {
+      const name=twinNames[event.bossId ?? 0]
+      notice(name+'已击败，转攻另一只',1.6)
+      burst.hidden=false
+      burst.textContent=name+'已击败'
+      slowUntil=elapsed
+      if(!reduced) burst.animate([{opacity:0},{opacity:1,offset:.2},{opacity:1,offset:.7},{opacity:0}],{duration:450})
+    }
     if(type==='sand') notice(ally?'伙伴已铺沙':'沙地已铺好')
     if(type==='slip'){
       burst.hidden=false
@@ -237,24 +250,28 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
       notice('幻影已破，能量回复',1.2)
     }
     if (ally && type!=='rage' && target!=='boss') return
-    chime(type,target==='player')
     if (type==='hit' && target==='player') {
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
     }
     if (type==='guard') notice('回锋成功　·　反击')
+    if (type==='drain') notice('噬灵环吸走 '+amount+' 点能量')
     if (type==='evade') notice('闪避成功')
     if (type==='miss') notice(alley?'油鬼仔滑空了':'小鬼扑空了')
     if (type==='pickup') notice('能量已追回')
-    if (type==='rage') notice(alley?'油鬼仔狂暴，滑行加快':'小鬼狂暴，扑击加快')
+    if (type==='rage') {
+      const who=state.twin?twinNames[event.bossId ?? 0]:'小鬼'
+      notice((alley?'油鬼仔':who)+'狂暴，出招加快')
+    }
     if (type==='energy' && !ally) notice('能量不足，连斩命中可回复')
-    if (type==='hit'||type==='steal'||type==='pickup'||type==='guard') {
+    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard') {
       const node=document.createElement('b')
-      const [x,y]=arena.project(state[target],target==='player'?2.35:2.05)
-      const energyEvent=type==='steal'||type==='pickup'
+      const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : state.player
+      const [x,y]=arena.project(actor,target==='player'?2.35:2.05)
+      const energyEvent=type==='steal'||type==='drain'||type==='pickup'
       node.style.left=(x+(party && target==='boss' ? ally ? 21 : -21 : 0))+'px'
       node.style.top=(y+(energyEvent?30:0))+'px'
       node.className=type==='guard'||energyEvent||ally?'spirit':target
-      node.textContent=type==='guard'?'格挡':type==='steal'?'−'+amount+' 能量':type==='pickup'?'+'+amount+' 能量':'−'+amount
+      node.textContent=type==='guard'?'格挡':energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
       numbers.append(node)
       node.onanimationend=()=>node.remove()
     }
@@ -263,6 +280,7 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
   function skip() {
     if (phase!=='intro') return
     phase='ready'
+    sound.scene(place,'ready')
     sequence.hide()
     arena.reset()
     controller.reset()
@@ -325,6 +343,7 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     field.inert=false
     field.focus({preventScroll:true})
     paused=false
+    sound.menu(false)
     last=performance.now()
     frame=requestAnimationFrame(loop)
   }
@@ -333,12 +352,14 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     if (phase==='ending'||phase==='settled') return
     if (paused) return continuePlay()
     paused=true
+    sound.menu(true)
     cancelAnimationFrame(frame)
     dialog(true)
     if (party && online()) party.send('input',controller.read())
   }
   function restart(next: Battle) {
     phase='ready'
+    sound.scene(place,'ready')
     state=previous=next
     received=performance.now()
     slowUntil=lag=elapsed=until=0
@@ -370,6 +391,8 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
   }
   byId('return').onclick=()=>{ dispose(); leave() }
   function dispose(){
+    sound.menu(false)
+    sound.scene('camp','ready')
     cancelAnimationFrame(frame)
     window.removeEventListener('keydown',shortcut,true)
     window.removeEventListener('blur',blur)
@@ -430,7 +453,7 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     previous=state
     state=next
     received=performance.now()
-    if (previous.boss.attacks!==state.boss.attacks) chime('windup',false)
+    if (party.room.phase==='active' || party.room.phase==='settled') sound.frame(state,controller.yaw)
     for (const event of state.events) react(event)
     if (phase!=='ending' && phase!=='settled') {
       if (state.status!=='playing') {
@@ -447,6 +470,7 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     if (phase!=='settled' && phase!=='ending') {
       cancelAnimationFrame(frame)
       phase='settled'
+      sound.scene(place,'ready')
       sequence.hide()
       dialog(false)
       byId('result').textContent='协战结束'
@@ -487,10 +511,9 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
         if (!Object.values(input).some(Boolean)) continue
         phase='active'
       }
-      const previousAttacks = state.boss.attacks
       if(alley) stepDuoBattle(state,[input,allyInput(state,1)],pace)
       else stepBattle(state,input,pace)
-      if (state.boss.attacks !== previousAttacks) chime('windup',false)
+      sound.frame(state,controller.yaw)
       for(const event of state.events) react(event)
       if (state.status!=='playing') {
         if (state.status==='won' && !practice) best=recordWin(state.time,stage)
@@ -501,8 +524,9 @@ export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined,
     if (phase==='active' && (!party || online())) {
       const actor=state.player.hp ? state.player : state.partner ?? state.player
       const partner=state.player.hp && state.partner?.hp ? state.partner : undefined
-      const mate=partner && {x:partner.x-state.boss.x,z:partner.z-state.boss.z}
-      controller.frameMelee(actor.x-state.boss.x,actor.z-state.boss.z,dt,mate)
+      const target=bosses(state)[actor.targetBoss ?? 0]
+      const mate=partner && {x:partner.x-target.x,z:partner.z-target.z}
+      controller.frameMelee(actor.x-target.x,actor.z-target.z,dt,mate)
     }
     const visual=party ? tweenBattle(previous,state,(now-received)/50) : state
     arena.draw(visual,controller.yaw,elapsed,dt,phase)
