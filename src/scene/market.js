@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { wetStone, TILE_DEPTH } from './wetStone.js'
 
 const { sin, cos, PI } = Math
 const TAU = 2 * PI
@@ -135,10 +136,10 @@ function glints(lights, clock, cut, omen) {
           glow = vec4(1.,.84,.28,.5+.5*sin(1.6*t));
         } else {
           p.z += r*.33;
-          glow = vec4(1.,.49,.11,.42+.048*cos(t*2.3));
+          glow = vec4(1.,.43,.09,.57+.048*cos(t*2.3));
         }
         glow.rgb = mix(glow.rgb, vec3(.03,1.,.63), omen);
-        p.xy += r*coord;
+        p.xy += (r<.1 ? r : 1.19*r)*coord;
         glow.a *= nearFade * smoothstep(0., .6, dot(cut, vec4(position,1.)));
         gl_Position = projectionMatrix * p;
       }`,
@@ -155,7 +156,7 @@ function glints(lights, clock, cut, omen) {
 
 // 每次放置先旋转局部坐标系，让模型的 +Z 始终朝向场内。
 // 所有不动的物件用顶点色烘焙明暗。地面和景物分开绘制，便于裁掉挡住镜头的景物。
-function buildVillage() {
+function buildVillage(clock, omen) {
   const vertices = [], colors = [], lights = []
   const palette = new Map()
   let seed = 41019
@@ -209,16 +210,21 @@ function buildVillage() {
   const ring = (color,r1,r2,y) => {
     for(let i=0;i<128;i++) tile(color,r1,r2,y,i*TAU/128,(i+1)*TAU/128)
   }
-  ring(0x243c49,0,14.65,-.035)
+  // 砖面局部坐标、砖宽和粗糙度。用着色器画切角，无需为每块砖叠加面片。
+  const slabs = []
   for(let row=0;row<18;row++) {
     const radius = row*.6
     const count = 8+row*3
     for(let i=0;i<count;i++) {
       const a=(i+(row%2)*.5)*TAU/count, b=a+TAU/count
-      const gain=(.81+rand()*.28)*(1.16-.54*row/17)
+      const grain = rand()
+      const gain=(.81+grain*.28)*(1.16-.54*row/17)
       const inset=.008/(radius+.6)
-      tile(0x405e6d,radius,radius+.592,0,a+inset,b-inset,gain)
-      tile(0x405e6d,radius+.578,radius+.592,.001,a+inset,b-inset,gain*1.24)
+      const w=(b-a-2*inset)*(radius+.3)
+      tile(0x38586a,radius,radius+TILE_DEPTH,0,a+inset,b-inset,gain)
+      for (const j of [0,1,2,0,2,3]) {
+        slabs.push(j===1 || j===2 ? w : 0, j>=2 ? TILE_DEPTH : 0, w, grain)
+      }
     }
   }
   // 花瓣纹和细金属嵌线均低于战斗预警平面。
@@ -238,6 +244,7 @@ function buildVillage() {
   for(let i=0;i<156;i++) {
     tile(0x503737,10.97,14.65,-.012,i*TAU/156,(i+1)*TAU/156-.0019,.78+rand()*.36)
   }
+  ring(0x192e39,0,14.65,-.035)
   const floorEnd = vertices.length
 
   const timber = 0x583937, dark = 0x291e2c, trim = 0xcc8044
@@ -496,17 +503,44 @@ function buildVillage() {
     colors[i+1]+=.062*f
     colors[i+2]+=.008*f
   }
+  // 沿街分区搜索灯源，在门廊、旗面和摊棚上烘焙暖光，上层树冠和屋脊留冷光。
+  const sectors = Array.from({length:24},()=>[])
+  const sector = (x,z) => Math.floor((Math.atan2(x,z)/TAU + .5)*sectors.length) % sectors.length
+  for(const lamp of lights) {
+    if(lamp[3]<1) continue
+    const index = sector(lamp[0],lamp[2])
+    for (const offset of [-1,0,1]) sectors[(index+offset+sectors.length)%sectors.length].push(lamp)
+  }
+  for(let i=floorEnd;i<vertices.length;i+=3) {
+    const x=vertices[i], y=vertices[i+1], z=vertices[i+2]
+    let nearest=16
+    for(const lamp of sectors[sector(x,z)]) {
+      nearest = Math.min(nearest,(lamp[0]-x)**2+(lamp[1]-y)**2+(lamp[2]-z)**2)
+    }
+    const light = Math.exp(-.54*nearest)
+    const sky = T.MathUtils.smoothstep(y,1.7,6)
+    const shade = .26 + .16*T.MathUtils.smoothstep(y,0,1.5)
+    colors[i] = colors[i]*(shade+.71*light) + .068*light
+    colors[i+1] = colors[i+1]*(shade+.34*light) + .019*light + .014*sky
+    colors[i+2] = colors[i+2]*(shade+.22) + .004*light + .04*sky
+  }
   for(let i=0;i<85;i++) {
     const a=rand()*TAU, r=7.7+rand()*4.37
     lights.push([r*sin(a),.29+rand()*2.36,r*cos(a),.04+.045*rand()])
   }
-  function batch(start,end) {
+  function batch(start,end,material) {
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position',new T.Float32BufferAttribute(vertices.slice(start,end),3))
     geometry.setAttribute('color',new T.Float32BufferAttribute(colors.slice(start,end),3))
-    return new T.Mesh(geometry,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}))
+    return new T.Mesh(geometry,material)
   }
-  return { floor:batch(0,floorEnd), props:batch(floorEnd,vertices.length), lights }
+  const floor = batch(0,floorEnd,wetStone(lights,clock,omen))
+  floor.name = 'marketFloor'
+  const slabData = new Float32Array(floorEnd / 3 * 4)
+  slabData.set(slabs)
+  floor.geometry.setAttribute('slab',new T.BufferAttribute(slabData,4))
+  const props = batch(floorEnd,vertices.length,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}))
+  return { floor, props, lights }
 }
 
 // 在顶点阶段按冷暖混合烘焙色，省去逐帧改写整座村落的顶点缓冲。
@@ -528,20 +562,19 @@ export function createMarket(scene) {
   const clock = { value:0 }
   const omen = { value:0 }, lift = { value:0 }
   const cut = { value:new T.Vector4(0,0,0,1) }
-  const { floor, props, lights } = buildVillage()
-  enchant(floor.material,omen)
+  const { floor, props, lights } = buildVillage(clock,omen)
   enchant(props.material,omen)
   scene.background = new T.Color(0x07243a)
   scene.fog = new T.Fog(0x153d51,18,47)
-  const warm = new T.Color(0xffdbac), pale = new T.Color(0xc6ffe4)
-  const blue = new T.Color(0x85e8ff), jade = new T.Color(0x4cffb5)
+  const warm = new T.Color(0xffd8ac), pale = new T.Color(0xc6ffe4)
+  const blue = new T.Color(0x8addff), jade = new T.Color(0x4cffb5)
   const mist = scene.fog.color.clone(), shadow = new T.Color(0x05272b)
-  const amber = new T.DirectionalLight(warm,2.35)
-  amber.position.set(-5,7,4)
-  const rim = new T.DirectionalLight(blue,2.87)
-  rim.position.set(4,4,-6)
+  const amber = new T.DirectionalLight(warm,2.58)
+  amber.position.set(6,6,4)
+  const rim = new T.DirectionalLight(blue,3.35)
+  rim.position.set(-3.3,4,-8)
   scene.add(
-    new T.HemisphereLight(0xffefdb,0x9eb7d7,1.58),amber,rim,
+    new T.HemisphereLight(0xdaf2ff,0x938da8,1.32),amber,rim,
     floor, props, nightSky(clock,omen,lift), glints(lights,clock,cut,omen)
   )
   return {
@@ -552,10 +585,11 @@ export function createMarket(scene) {
       omen.value = T.MathUtils.clamp(intensity,0,1)
       amber.color.lerpColors(warm,pale,omen.value)
       rim.color.lerpColors(blue,jade,omen.value)
-      rim.intensity = 2.87 + 1.42*omen.value
+      rim.intensity = 3.35 + 1.42*omen.value
       scene.fog.color.lerpColors(mist,shadow,omen.value)
       const plane = props.material.clippingPlanes?.[0]
       if (plane) cut.value.copy(plane.normal).setW(plane.constant)
+      else cut.value.set(0,0,0,1)
     },
   }
 }

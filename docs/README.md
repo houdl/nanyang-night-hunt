@@ -14,5 +14,6 @@
 | 单人如何验收 | [05 村口夜市试玩与验收](05-m1-stage-one.md) | 演示步骤、操作和检查清单 |
 | 单人战斗如何工作 | [06 村口夜市技术方案](06-m1-implementation.md) | 实时开场、三影阵、战斗状态、镜头与存档 |
 | 双人如何试玩 | [07 村口夜市双人协战](07-m1-5-coop.md) | 开房、邀请、协作、重连和再战 |
+| 如何调整画面和动作 | [08 Three.js 渲染与角色动画](08-three-rendering.md) | 湿青石、角色蒙皮、剑光、命中反馈与绘制开销 |
 
 单双人共用 [combat.ts](../src/game/combat.ts)。调整数值时请同步检查[单人测试](../tests/combat.test.mjs)、[双人测试](../tests/duo-combat.test.mjs)与对应玩法文档。

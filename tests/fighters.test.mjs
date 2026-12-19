@@ -1,11 +1,91 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Box3, Vector3 } from 'three'
-import { appearance, defaultCharacter } from '../src/game/character.ts'
-import { createFighters, createShade } from '../src/scene/fighters.js'
+import { Bone, Box3, Skeleton, SkinnedMesh, Vector3 } from 'three'
+import { appearance, defaultCharacter, professions } from '../src/game/character.ts'
+import { createFighters, createShade, createSwordsman } from '../src/scene/fighters.js'
 
 const setup = () => createFighters(appearance(defaultCharacter))
 const idle = { action: 'idle', progress: 0 }
+
+test('四种职业各自共用一套蒙皮骨骼，顶点权重归一，呼吸时脚底贴近台面', () => {
+  for (const job of professions) {
+    const outfit = appearance({ ...defaultCharacter, profession: job.id, cloth: job.cloth })
+    const { hero, update } = createSwordsman(outfit, false)
+    const meshes = hero.getObjectsByProperty('isMesh', true)
+    assert.ok(meshes.length > 0 && meshes.length <= 3)
+    const { skeleton } = meshes[0]
+    assert.ok(skeleton instanceof Skeleton && skeleton.bones.every(b => b instanceof Bone))
+    let mixed = 0
+    for (const mesh of meshes) {
+      assert.ok(mesh instanceof SkinnedMesh && mesh.skeleton === skeleton)
+      const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+      assert.equal(skinIndex.count, position.count)
+      assert.equal(skinWeight.count, position.count)
+      assert.ok(skinIndex.array.every(i => i < skeleton.bones.length))
+      assert.ok(skinWeight.array.every(w => w >= 0 && w <= 1))
+      for (let i = 0; i < skinWeight.count; i++) {
+        const w = skinWeight.getX(i)
+        assert.ok(Math.abs(w + skinWeight.getY(i) + skinWeight.getZ(i) + skinWeight.getW(i) - 1) < 1e-6)
+        if (w > 0 && w < 1) mixed++
+      }
+    }
+    assert.ok(mixed > 0)
+    const chest = skeleton.getBoneByName('body')
+    update(idle, 0)
+    const rest = chest.position.y
+    update(idle, .6)
+    assert.ok(chest.position.y > rest)
+    const bounds = new Box3().setFromObject(hero, true)
+    assert.ok(Math.abs(bounds.min.y) < .02 && bounds.max.y < 4.3)
+  }
+})
+
+test('头巾尾带受连续骨骼驱动，奔跑时相对后脑向后扬，左右脚轮流承重', () => {
+  const { hero, update } = setup()
+  const cloth = hero.getObjectByName('cloth')
+  const { skeleton } = cloth
+  const { skinIndex, skinWeight } = cloth.geometry.attributes
+  const end = skeleton.getBoneByName('ribbon4')
+  const id = skeleton.bones.indexOf(end)
+  let vertex = -1
+  for (let i = 0; i < skinIndex.count; i++) {
+    if (skinIndex.getY(i) === id && skinWeight.getY(i) === .5) {
+      assert.equal(skeleton.bones[skinIndex.getX(i)], end.parent)
+      vertex = i
+      break
+    }
+  }
+  assert.ok(vertex >= 0)
+  const head = skeleton.getBoneByName('head')
+  const tail = () => head.worldToLocal(cloth.localToWorld(cloth.getVertexPosition(vertex, new Vector3())))
+  update(idle, idle, 0)
+  const resting = tail()
+  for (const [phase, support, swing] of [[0,'footR','footL'], [Math.PI,'footL','footR']]) {
+    update({ action: 'run', progress: 0 }, idle, phase/13.2)
+    const footY = name => skeleton.getBoneByName(name).getWorldPosition(new Vector3()).y
+    assert.ok(Math.abs(footY(support)-.17*.59) < .001)
+    assert.ok(footY(swing) > footY(support) + .24)
+    assert.ok(tail().z < resting.z - .3)
+  }
+})
+
+test('小鬼蓄力张口，受击短暂后仰后恢复，位移和眼睛材质保持独立', () => {
+  const { toyol, update } = setup()
+  const jaw = toyol.getObjectByName('jaw')
+  const eyes = toyol.getObjectByName('eyeLight').material
+  const head = toyol.getObjectByName('head')
+  update(idle, { ...idle, hp: 100 }, 0)
+  const closed = jaw.scale.y
+  const energy = eyes.emissiveIntensity
+  update(idle, { action:'windup', progress:.9, hp:100 }, .9)
+  assert.ok(jaw.scale.y > closed+.25 && eyes.emissiveIntensity > energy)
+  update(idle, { ...idle, hp: 90 }, 1)
+  const struck = head.rotation.x
+  update(idle, { ...idle, hp: 90 }, 1.3)
+  assert.ok(head.rotation.x > struck + .17)
+  assert.equal(eyes.emissiveIntensity, energy)
+  assert.deepEqual(toyol.position.toArray(), [0, 0, 0])
+})
 
 test('战斗关节动画保持外层位置与朝向，重试时可从倒地恢复站立', () => {
   const { hero, toyol, update } = setup()
@@ -70,13 +150,56 @@ test('握柄和刃尖按拔剑动作随身移动，亮相后恢复待机，小�
   assert.ok(final.distanceTo(position(bladeTip)) < 1e-6)
 })
 
-test('分身独立摆姿，透明材质不会改变小鬼本体', () => {
+test('剑尖沿蒙皮后的木鞘中心线抽出，脱离鞘口后才转腕', () => {
+  const { hero, bladeTip, update } = setup()
+  const metal = hero.getObjectByName('metal')
+  const vertices = metal.geometry.attributes.position
+  function capCenter(target) {
+    const pos = new Vector3()
+    for (let i = 0; i < vertices.count; i++) {
+      if (pos.fromBufferAttribute(vertices, i).distanceTo(target) < 1e-5) return i
+    }
+    assert.fail('未找到剑鞘金属端面的中心点')
+  }
+  const mouth = capCenter(new Vector3(.328, 1.259, .276))
+  const end = capCenter(new Vector3(1.206, .54, .04))
+  const point = i => metal.localToWorld(metal.getVertexPosition(i, new Vector3()))
+  let depth = Infinity
+  for (const progress of [0, .13, .16, .2, .24, .26, .29]) {
+    update({ action: 'draw', progress }, idle, progress)
+    const from = point(mouth)
+    const axis = point(end).sub(from).normalize()
+    const delta = bladeTip.getWorldPosition(new Vector3()).sub(from)
+    assert.ok(delta.dot(axis) < depth)
+    depth = delta.dot(axis)
+    assert.ok(delta.addScaledVector(axis, -depth).length() < .003)
+  }
+  assert.ok(depth < 0)
+})
+
+test('小鬼与分身各用三个刚性蒙皮批次，透明材质不会改变本体或遮住瞳孔', () => {
   const { toyol, update } = setup()
   const shade = createShade()
   update(idle, idle, 0)
   shade.update({ action: 'pounce', progress: .5 }, 0)
-  const material = actor => actor.getObjectByName('body').children[0].material
-  assert.ok(material(shade.actor).transparent && material(shade.actor).opacity < 1)
-  assert.equal(material(toyol).transparent, false)
+  const skin = actor => actor.getObjectByName('toyolSkin')
+  for (const actor of [toyol, shade.actor]) {
+    const batches = actor.getObjectsByProperty('isMesh', true)
+    assert.equal(batches.length, 3)
+    for (const mesh of batches) {
+      assert.ok(mesh.isSkinnedMesh && mesh.skeleton === skin(actor).skeleton)
+      const { skinIndex, skinWeight } = mesh.geometry.attributes
+      assert.ok(skinIndex.array.every(i => i < mesh.skeleton.bones.length))
+      assert.ok(skinWeight.array.every((w,i) => w === (i%4 ? 0 : 1)))
+    }
+    const eyes = actor.getObjectByName('eyeLight').material
+    const gem = actor.getObjectByName('bagLight').material
+    assert.notEqual(eyes, gem)
+    assert.ok(!eyes.transparent && eyes.depthWrite && eyes.emissiveIntensity > 0)
+  }
+  const body = skin(shade.actor).material
+  assert.ok(body.transparent && body.opacity > .8 && body.opacity < 1)
+  assert.equal(skin(toyol).material.transparent, false)
+  assert.notEqual(skin(toyol).skeleton, skin(shade.actor).skeleton)
   assert.notEqual(shade.actor.getObjectByName('body').rotation.x, toyol.getObjectByName('body').rotation.x)
 })

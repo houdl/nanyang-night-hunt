@@ -103,58 +103,104 @@ function seal(size, color) {
   return mesh
 }
 
-// 取真实手部挂点，沿刀身与剑尖的扫掠路径绘制金色剑光。
-function swordTrail(team) {
-  const count=18
+// 按经过的秒数衰减，不同刷新率的 Mac 上拖尾寿命一致。
+// 取样来自握柄和刃尖两根挂点，UV 横向描述刀锋，纵向由时间确定。
+function swordTrail(team, reduced) {
+  const count=36
   const geometry=new T.BufferGeometry()
-  const points=new T.BufferAttribute(new Float32Array(count*6),3)
-  const colors=[], indices=[]
-  for(let i=0;i<count;i++) {
-    const hot=(1-i/count)**2
-    colors.push(.32*hot,.072*hot,.005*hot,hot,hot*.71,hot*.15)
-    const j=i*2
-    if(i>0) indices.push(j-2,j-1,j,j,j-1,j+1)
-  }
+  const points=new T.BufferAttribute(new Float32Array(count*6),3).setUsage(T.DynamicDrawUsage)
+  const stamps=new T.BufferAttribute(new Float32Array(count*2),1).setUsage(T.DynamicDrawUsage)
+  const indices=[]
+  for(let i=2;i<count*2;i+=2) indices.push(i-2,i-1,i,i,i-1,i+1)
   geometry.setIndex(indices)
   geometry.setAttribute('position',points)
-  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-  const surface=new T.MeshBasicMaterial({
-    vertexColors:true,transparent:true,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false,
+  geometry.setAttribute('stamp',stamps)
+  const surface=new T.ShaderMaterial({
+    transparent:true, blending:T.AdditiveBlending, side:T.DoubleSide, depthWrite:false,
+    uniforms:{now:{value:0},life:{value:reduced ? .087 : .22},force:{value:1}},
+    vertexShader:`
+      attribute float stamp;
+      uniform float now, life;
+      varying float age, blade;
+      void main(){
+        age = max(0., (now-stamp)/life);
+        blade = float(gl_VertexID % 2);
+        gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      uniform float force;
+      varying float age, blade;
+      void main() {
+        float tail = 1.-smoothstep(.015,1.,age);
+        float d = abs(blade-.81+.12*age);
+        float width = .032+fwidth(blade)*.42;
+        float edge = 1.-smoothstep(.0,width,d);
+        float inner = 1.-smoothstep(.0,width*.75,abs(blade-.56+.22*age));
+        float body = exp(-d*(5.+6.*age));
+        float silk = smoothstep(.04,.74,blade)*smoothstep(.05,.4,tail);
+        vec3 light = vec3(1.,.43,.044) * (.65*body+.21*silk+.36*inner);
+        light += vec3(1.,.89,.53) * (edge+.19*body);
+        gl_FragColor = vec4(light*force,tail*(1.-smoothstep(.89,1.,blade)));
+      }`,
   })
+  surface.forceSinglePass=true
   const mesh=new T.Mesh(geometry,surface)
   mesh.frustumCulled=false
   const tip=new T.Vector3(), base=new T.Vector3()
   let last=-Infinity
-  function update(time,active) {
+  function update(time,active,strong) {
     if(active) {
       team.bladeTip.getWorldPosition(tip)
       team.bladeBase.getWorldPosition(base)
-      tip.lerp(base,-.42)
-      if(time-last>.19 || time<last) {
-        for(let i=0;i<count;i++){
-          points.setXYZ(2*i,base.x,base.y,base.z)
-          points.setXYZ(2*i+1,tip.x,tip.y,tip.z)
-        }
-      } else {
+      tip.lerp(base,strong ? -.65 : -.33)
+      const newStroke=time-last>.12 || time<last
+      if(!newStroke){
         points.array.copyWithin(6,0,-6)
-        points.setXYZ(0,base.x,base.y,base.z)
-        points.setXYZ(1,tip.x,tip.y,tip.z)
+        stamps.array.copyWithin(2,0,-2)
       }
-      points.needsUpdate=true
+      for(let i=0;i<(newStroke ? count : 1);i++){
+        points.setXYZ(2*i,base.x,base.y,base.z)
+        points.setXYZ(2*i+1,tip.x,tip.y,tip.z)
+        stamps.setX(2*i,time)
+        stamps.setX(2*i+1,time)
+      }
+      points.needsUpdate=stamps.needsUpdate=true
+      surface.uniforms.force.value=reduced ? .51 : strong ? 1.42 : 1
       last=time
     }
-    mesh.visible=time>=last && time-last<.15
-    surface.opacity=1-smoothstep(time-last,0,.15)
+    surface.uniforms.now.value=time
+    mesh.visible=time>=last && time-last<surface.uniforms.life.value
   }
-  return {mesh,update,reset(){last=-Infinity}}
+  return {mesh,update,reset(){last=-Infinity;mesh.visible=false}}
 }
 
 // 同一批实例绘制沿螺旋聚拢的萤火。
 function embers() {
   const count=115
-  const geometry=new T.OctahedronGeometry(.032)
-  const mesh=new T.InstancedMesh(geometry,new T.MeshBasicMaterial({
+  const geometry=new T.PlaneGeometry(.18,.18)
+  const mesh=new T.InstancedMesh(geometry,new T.ShaderMaterial({
     transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+    vertexShader:`
+      varying vec2 coord;
+      varying vec3 tint;
+      void main(){
+        coord = uv*2.-1.;
+        tint = instanceColor;
+        vec4 center = modelViewMatrix * instanceMatrix[3];
+        // 面片始终面向镜头，局部的旋转和缩放保留萤火的摆动。
+        center.xy += mat2(instanceMatrix)*position.xy;
+        gl_Position = projectionMatrix*center;
+      }`,
+    fragmentShader:`
+      varying vec2 coord;
+      varying vec3 tint;
+      void main(){
+        vec2 p = abs(coord);
+        float d = p.x+p.y;
+        float spark = 1.-smoothstep(.11,.22+fwidth(d)*.4,d);
+        float halo = .54*exp(-5.6*dot(p,p));
+        gl_FragColor = vec4(tint*(spark+halo)+vec3(.43*spark),1.);
+      }`,
   }),count)
   mesh.frustumCulled=false
   const dot=new T.Object3D()
@@ -169,7 +215,7 @@ function embers() {
       const r=(.55+(i%9)*.27)*(1-k*.62)
       dot.position.set(sin(a)*r,k*(1.36+i%5*.38),cos(a)*r)
       const size=force*sin(k*PI)*(.43+.29*(i%4))
-      dot.scale.set(size,size*2.45,size)
+      dot.scale.set(size,size*1.82,size)
       dot.rotation.z=sin(a)*.5
       dot.updateMatrix()
       mesh.setMatrixAt(i,dot.matrix)
@@ -179,12 +225,13 @@ function embers() {
   return { mesh,update }
 }
 
-export function enchantments(scene,team,partner) {
+export function enchantments(scene,team,partner,reduced=false) {
   const sigil=seal(6.8,0x50ffcd)
   const flash=seal(7.8,0xffbd4f)
   const motes=embers()
-  const trail=swordTrail(team)
-  const partnerTrail=partner && swordTrail(partner)
+  const trail=swordTrail(team,reduced)
+  trail.mesh.name='swordTrail'
+  const partnerTrail=partner && swordTrail(partner,reduced)
   const light=new T.PointLight(0x7affcb,0,6,2)
   scene.add(sigil,flash,motes.mesh,trail.mesh,light)
   if (partnerTrail) {
@@ -205,13 +252,18 @@ export function enchantments(scene,team,partner) {
       const hit=time-breakTime
       const landing=pose ? time-INTRO.landing : -1
       const impact=landing>=0 && landing<.83 ? landing : hit
-      const pulse=1-smoothstep(impact,0,.83)
-      const slash=pose && pose.draw>.22 && pose.draw<.65
-      const movingBlade = actor => slash || (!intro && ['attack','counter','dash'].includes(actor.action) && actor.progress<.8)
-      trail.update(time,movingBlade(p))
+      const pulse=(1-smoothstep(impact,0,.83))*(reduced ? .5 : 1)
+      const slash=pose && pose.draw>.285 && pose.draw<.65
+      function sweep(ribbon,actor) {
+        const slashAction = actor.action==='attack' || actor.action==='counter'
+        const movingBlade = actor.action==='dash' || (slashAction && actor.progress>.16 && actor.progress<.69)
+        const strong = !intro && (actor.action==='counter' || actor.action==='dash' || actor.combo===3)
+        ribbon.update(time,slash || (!intro && movingBlade),strong)
+      }
+      sweep(trail,p)
       if (partnerTrail) {
         if (!ally) partnerTrail.reset()
-        partnerTrail.update(time,ally && movingBlade(ally))
+        else sweep(partnerTrail,ally)
       }
       sigil.visible=magic>0
       sigil.position.set(b.x,.021,b.z)
@@ -221,18 +273,18 @@ export function enchantments(scene,team,partner) {
       flash.visible=pulse>0
       if(flash.visible) {
         flash.position.set(intro ? b.x : x,.048,intro ? b.z : z)
-        flash.rotation.z=impact*1.4
+        flash.rotation.z=reduced ? 0 : impact*1.4
         flash.material.uniforms.strength.value=pulse*1.5
-        flash.scale.setScalar(.15+1.35*(1-pulse**4))
+        flash.scale.setScalar(reduced ? .77 : .15+1.35*(1-pulse**4))
       }
       motes.mesh.position.set(b.x,0,b.z)
-      motes.update(time,magic+pulse*.67)
+      motes.update(time,reduced ? 0 : magic+pulse*.67)
       const bright=slash||hit<.65
       light.color.setHex(bright?0xffbb55:0x4affa7)
       if (slash) light.position.set(ally ? (p.x+ally.x)*.5 : p.x,1.7,p.z-1)
       else if (bright) light.position.set(x,1.7,z-1)
       else light.position.set(b.x,1.7,b.z+1.2)
-      light.intensity=magic*3.5+pulse*6+(slash?3:0)
+      light.intensity=magic*2.9+(reduced ? 0 : pulse*5.2)+(slash?1.65:0)
     },
   }
 }

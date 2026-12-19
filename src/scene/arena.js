@@ -2,6 +2,8 @@ import * as T from 'three'
 import { createMarket } from './market.js'
 import { createFighters, createShade, createSwordsman } from './fighters.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
+import { contactShadow, disposeModel, groundRing, guardShield } from './surfaces.js'
+import { createImpacts } from './impacts.js'
 import { RULES } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
@@ -52,7 +54,8 @@ function warning(scene,w=RULES.pounceWidth) {
 function shadeActors(scene) {
   const slots = Array.from({length:3},()=>{
     const {actor,update} = createShade()
-    const ring = floor(scene, new T.RingGeometry(.46,.51,32),jade,.034,.8)
+    const ring = groundRing(.49,jade)
+    scene.add(ring)
     const predict = warning(scene,RULES.shadeWidth)
     scene.add(actor)
     return {actor,update,ring,predict}
@@ -78,20 +81,20 @@ function shadeActors(scene) {
 
 function actorMark(scene, color) {
   const mark = new T.Group()
-  floor(mark,new T.CircleGeometry(.69,32),0x040d17,.017,.57)
-  const halo = floor(mark,new T.RingGeometry(.67,.715,44),color,.04,.9)
+  const shadow=contactShadow(2.15,.017)
+  const halo=groundRing(.69,color)
+  mark.add(shadow,halo)
   scene.add(mark)
-  return {mark,halo}
+  return {mark,halo,shadow}
 }
 
 function swordEffects(scene, partner=false) {
   const color = partner ? gold : jade
-  const {mark,halo} = actorMark(scene,color)
-  const strike = floor(mark,new T.RingGeometry(1.21,1.43,30,1,-2.76,2.45),gold,.91)
-  const ward = new T.Mesh(new T.IcosahedronGeometry(1.23,1),flat(color,.25))
-  ward.position.y=1.08
+  const {mark,halo,shadow} = actorMark(scene,color)
+  const ward = guardShield(color)
   mark.add(ward)
-  const glow = floor(mark,new T.RingGeometry(.81,.91,40),color,.06)
+  const glow = groundRing(.86,color)
+  mark.add(glow)
   // 同色衣装时也能认出同伴。标记朝向镜头，不受角色转身和遮挡影响。
   const gem = partner && new T.Group()
   if (gem) {
@@ -113,11 +116,10 @@ function swordEffects(scene, partner=false) {
     mark.rotation.y=p.yaw
     ward.visible=p.action==='guard'
     glow.visible=p.action==='dash'||p.action==='dodge'
-    glow.scale.setScalar(1+p.progress)
-    strike.visible=['attack','counter','dash'].includes(p.action) && p.progress>=.16 && p.progress<.81
-    strike.material.opacity=max(0,1-Math.abs(.39-p.progress)*2.3)
-    strike.rotation.z=(p.combo===2?1:-1)*(p.progress-.42)*3.3
-    strike.scale.setScalar(p.action==='counter'?1.45:1)
+    glow.scale.setScalar(.81+.73*p.progress)
+    glow.material.uniforms.intensity.value=1-p.progress
+    shadow.material.uniforms.strength.value=p.action==='dodge' ? 1-.56*sin(PI*p.progress) : 1
+    ward.material.uniforms.phase.value=p.progress
     if (gem && gem.visible) {
       gem.position.set(p.x,(p.hp>0 ? 2.66 : 1.21)+sin(time*3.1)*.062,p.z)
       gem.quaternion.copy(camera.quaternion)
@@ -126,11 +128,11 @@ function swordEffects(scene, partner=false) {
   }
 }
 
-function effects(scene, duo) {
+function effects(scene, duo, reduced) {
   const telegraph = warning(scene)
   const self = swordEffects(scene)
   const ally = duo ? swordEffects(scene,true) : null
-  const {mark:bossMark,halo} = actorMark(scene,red)
+  const {mark:bossMark,halo,shadow} = actorMark(scene,red)
   const rage = floor(bossMark,new T.RingGeometry(.79,.87,32),red,.06)
   const stun = floor(bossMark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,1.89)
   const orb = new T.Group()
@@ -140,61 +142,39 @@ function effects(scene, duo) {
   beam.position.y=.95
   orb.add(core,beam)
   floor(orb,new T.RingGeometry(.54,.61,32),jade,.095)
-  const sparks = new T.InstancedMesh(new T.OctahedronGeometry(.065),flat(0xffffff),48)
-  sparks.frustumCulled=false
-  sparks.count=0
-  scene.add(sparks)
-  const dummy=new T.Object3D()
-  const bursts=[]
-  function burst(actor, color) {
-    bursts.push({x:actor.x, z:actor.z, age:0, color:new T.Color(color)})
-    if (bursts.length>4) bursts.shift()
-  }
+  const impacts=createImpacts(scene,reduced)
   function update({player:p,partner,boss:b,orb:ball}, time, dt, pose, camera) {
     self(p,pose,time,camera)
     ally?.(partner,pose,time,camera)
     halo.visible=!pose || pose.split>.85
-    bossMark.visible=!pose || pose.descent>=.4
+    bossMark.visible=!pose || pose.descent>0
+    const lift=pose?.altitude ?? (b.action==='pounce' ? .38*sin(PI*b.progress) : 0)
+    shadow.material.uniforms.strength.value=1/(1+lift*1.9)
+    shadow.scale.setScalar(1+lift*.23)
     telegraph(b)
     bossMark.position.set(b.x,0,b.z)
     rage.visible=b.enraged && b.hp>0
     stun.visible=b.action==='stunned'
-    bossMark.rotation.y=time*6
+    stun.rotation.z=reduced ? 0 : time*6
     orb.visible=!!ball
     if(ball){
       orb.position.set(ball.x,0,ball.z)
       core.position.y=.79+sin(time*5)*.13
       core.rotation.y=time*3
     }
-    sparks.count=0
-    for(let j=bursts.length-1;j>=0;j--){
-      const fx=bursts[j]
-      fx.age+=dt/.39
-      if(fx.age>=1){bursts.splice(j,1);continue}
-      for(let i=0;i<12;i++){
-        const a=i*2.4,t=fx.age
-        dummy.position.set(fx.x+sin(a)*t*1.55,1+t*(1+i%5)-t*t*2.3,fx.z+cos(a)*t*1.55)
-        dummy.scale.set(1-t,(1-t)*2.6,1-t)
-        dummy.rotation.z=a
-        dummy.updateMatrix()
-        sparks.setMatrixAt(sparks.count,dummy.matrix)
-        sparks.setColorAt(sparks.count++,fx.color)
-      }
-    }
-    sparks.instanceMatrix.needsUpdate=true
-    if (sparks.instanceColor) sparks.instanceColor.needsUpdate=true
+    impacts.update(dt)
   }
-  return {burst,update,reset(){bursts.length=0}}
+  return {burst:impacts.burst,update,reset:impacts.reset}
 }
 
 // 场景和相机仅消费战斗状态。画布和 WebGL 生命周期由 createArena 管理。
-export function createBattleView(scene, camera, appearance, partnerOutfit) {
+export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false) {
   const market = createMarket(scene)
   const team = createFighters(appearance)
   const other = partnerOutfit && createSwordsman(partnerOutfit)
-  const fx = effects(scene,!!other)
+  const fx = effects(scene,!!other,reduced)
   const renderShades = shadeActors(scene)
-  const magic = enchantments(scene,team,other)
+  const magic = enchantments(scene,team,other,reduced)
   let previousTime=0
   const clip = new T.Plane()
   market.props.material.clippingPlanes=[clip]
@@ -266,12 +246,12 @@ export function createBattleView(scene, camera, appearance, partnerOutfit) {
     if (p.hp<=0 && survivor) frame(survivor,b,yaw,dt,state.shades.length>0)
     else frame(p,b,yaw,dt,state.shades.length>0,survivor)
     if (pose) {
-      openingCamera(camera,center,time,pose,false,!!ally)
+      openingCamera(camera,center,time,pose,reduced,!!ally)
       if(time>=INTRO.sword && time<INTRO.arrival) clip.constant=70
-      if(time>=INTRO.landing && previousTime<INTRO.landing) fx.burst(b,jade)
+      if(time>=INTRO.landing && previousTime<INTRO.landing) fx.burst(b,'land')
       if(time>=INTRO.slash && previousTime<INTRO.slash) {
-        fx.burst(p,gold)
-        if (ally) fx.burst(ally,gold)
+        fx.burst(p,'draw')
+        if (ally) fx.burst(ally,'draw')
       }
     }
     previousTime=time
@@ -282,12 +262,19 @@ export function createBattleView(scene, camera, appearance, partnerOutfit) {
   }
   function event({type,target,seat=0,x=0,z=0},state,time){
     const actor=seat===1 ? state.partner : state.player
-    if(type==='shatter')fx.burst({x,z},jade)
-    if(type==='hit' && target==='boss')fx.burst(state.boss,gold)
+    if(type==='shatter')fx.burst({x,z},'shatter')
+    if(type==='hit' && target==='boss'){
+      const heavy=actor?.combo===3 || actor?.action==='counter' || actor?.action==='dash' || state.boss.hp===0
+      // 火花落在朝向攻击者的一侧，避免被小鬼的身体遮住。
+      const {x,z}=state.boss
+      const dx=(actor?.x ?? x)-x, dz=(actor?.z ?? z)-z
+      const offset=.48/max(.48,Math.hypot(dx,dz))
+      fx.burst({x:x+dx*offset,z:z+dz*offset},heavy ? 'strong' : 'cut')
+    }
     if(!actor)return
     if(type==='break')magic.breakAt(actor,time)
-    if(type==='hit' && target==='player')fx.burst(actor,red)
-    if(type==='pickup'||type==='guard')fx.burst(actor,seat===1?gold:jade)
+    if(type==='hit' && target==='player')fx.burst(actor,'hurt')
+    if(type==='pickup'||type==='guard')fx.burst(actor,type)
   }
   return {update,event,reset(){distance=previousTime=0;fx.reset();magic.reset()}}
 }
@@ -302,7 +289,8 @@ export function createArena(canvas, appearance, partnerOutfit = undefined) {
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(52,1,.08,140)
   const projected=new T.Vector3()
-  const view=createBattleView(scene,camera,appearance,partnerOutfit)
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+  const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced)
   renderer.localClippingEnabled=true
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
@@ -327,13 +315,7 @@ export function createArena(canvas, appearance, partnerOutfit = undefined) {
   }
   function dispose(){
     observer.disconnect()
-    const resources=new Set()
-    scene.traverse(obj=>{
-      if(obj.geometry)resources.add(obj.geometry)
-      if(obj.material)resources.add(obj.material)
-      if(obj.isInstancedMesh)resources.add(obj)
-    })
-    resources.forEach(resource=>resource.dispose())
+    disposeModel(scene)
     renderer.dispose()
     renderer.forceContextLoss()
   }

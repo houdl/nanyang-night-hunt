@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { createHero } from './hero.js'
+import { createSwordsman } from './fighters.js'
+import { contactShadow, disposeModel } from './surfaces.js'
 import { drawLake } from './lake.js'
 
 export function preview(canvas, lake) {
@@ -9,7 +10,6 @@ export function preview(canvas, lake) {
     return null
   }
   const renderer = new T.WebGLRenderer({ canvas, context, alpha:true, antialias:true })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   const scene = new T.Scene()
   const camera = new T.OrthographicCamera(-3,3,3,-3,0.1,50)
   camera.position.set(0,3.56,10)
@@ -19,10 +19,11 @@ export function preview(canvas, lake) {
     key.position.set(x,y,z)
     scene.add(key)
   }
-  scene.add(new T.HemisphereLight(0xffedd4,0x8dabca,1.38))
-  light(-4,6,4,0xffe0b2,2.04)
-  light(3,3,-5,0x82fff8,3.75)
-  light(-5,3,-4,0xffcf75,2.9)
+  scene.add(new T.HemisphereLight(0xffefde,0x799ac0,1.28))
+  light(-4,5,5,0xffdfb3,2.4)
+  light(4,1,4,0xbcdeff,.89)
+  light(3,3,-5,0x72fff8,4.4)
+  light(-5,3,-4,0xffcf75,3.2)
 
   // 环形石台与脚下的接触阴影
   for (const [r,y,h,color] of [[1.56,-.2,.13,'#172731'],[1.46,-.132,.034,'#b18349'],[1.52,-.074,.116,'#284049'],[1.465,-.014,.025,'#39535a']]) {
@@ -30,27 +31,59 @@ export function preview(canvas, lake) {
     base.position.y=y
     scene.add(base)
   }
-  for(const r of [1.22,1.295,1.415]){
-    const ring = new T.Mesh(new T.RingGeometry(r-.014,r,64),new T.MeshBasicMaterial({color:'#f3c479'}))
+  const gilding = new T.MeshBasicMaterial({color:'#f3c479'})
+  for(const r of [1.15,1.295,1.415]){
+    const ring = new T.Mesh(new T.RingGeometry(r-.014,r,64),gilding)
     ring.rotation.x=-Math.PI/2
     scene.add(ring)
   }
-  const shade = new T.Mesh(new T.CircleGeometry(.81,36),new T.MeshBasicMaterial({color:'#041223',transparent:true,opacity:.55}))
-  shade.rotation.x=-Math.PI/2
-  shade.scale.y=.53
-  shade.position.y=.003
-  scene.add(shade)
+  const inlay = new T.InstancedMesh(new T.OctahedronGeometry(1),gilding,48)
+  const motif = new T.Object3D()
+  for(let i=0;i<inlay.count;i++){
+    const a=i*Math.PI/24
+    motif.position.set(1.22*Math.sin(a),0,1.22*Math.cos(a))
+    motif.rotation.y=a
+    motif.scale.set(i%3 ? .025 : .068,.007,i%3 ? .031 : .062)
+    motif.updateMatrix()
+    inlay.setMatrixAt(i,motif.matrix)
+  }
+  const shade = contactShadow(2.35,.009)
+  scene.add(inlay,shade)
 
-  let hero
-  let angle=-.23
-  function render() {
-    if(hero) hero.rotation.y=angle
+  const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
+  const idle={ action:'idle', progress:0 }
+  let figure, job, visible=false, frame=0, last=0, revealAt=null, angle=-.23
+  function render(now=performance.now()) {
+    if(!figure || !visible) return
+    if(revealAt!==null){
+      const t=reduceMotion.matches ? 1 : T.MathUtils.clamp((now-revealAt)/450,0,1)
+      angle=-.23-.65*(1-t)**3
+      if(t===1) revealAt=null
+    }
+    shade.rotation.z=angle
+    figure.hero.rotation.y=angle
+    figure.update(idle,reduceMotion.matches ? 0 : now/1000)
     renderer.render(scene,camera)
+    last=now
+  }
+  function animate(now) {
+    frame=0
+    if (!visible || !figure || document.hidden || reduceMotion.matches) return
+    // 亮相和手动旋转即时响应，静置时降低重绘频率。
+    if (revealAt!==null || now-last>=1000/30-1) render(now)
+    frame=requestAnimationFrame(animate)
+  }
+  function refresh() {
+    cancelAnimationFrame(frame)
+    render()
+    if (visible && figure && !document.hidden && !reduceMotion.matches) frame=requestAnimationFrame(animate)
   }
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
-    if (!w || !h) return
+    visible=!!(w && h)
+    if (!visible) { cancelAnimationFrame(frame); return }
     drawLake(lake)
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio,2,Math.sqrt(2600000/(w*h))))
     renderer.setSize(w,h,false)
     const half=Math.max(2.64,1.93*h/w)
     camera.left = -half*w/h
@@ -58,39 +91,29 @@ export function preview(canvas, lake) {
     camera.top = half
     camera.bottom = -half
     camera.updateProjectionMatrix()
-    render()
+    refresh()
   }
   const observer=new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
 
-  let frame=0
-  const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
+  document.addEventListener('visibilitychange',refresh)
+  reduceMotion.addEventListener('change',refresh)
   function turn(delta) {
-    cancelAnimationFrame(frame)
+    revealAt=null
     angle+=delta
     render()
   }
   function update(config) {
-    const enter = !hero || hero.name !== config.job
-    if (hero) {
-      scene.remove(hero)
-      hero.children.forEach(child=>{child.geometry.dispose();child.material.dispose()})
+    if (figure) {
+      scene.remove(figure.hero)
+      disposeModel(figure.hero)
     }
-    hero=createHero(config)
-    hero.name=config.job
-    scene.add(hero)
-    if(enter && !reduceMotion.matches) {
-      cancelAnimationFrame(frame)
-      const start=performance.now(), end=-.23
-      function reveal(now) {
-        const progress=Math.min(1,(now-start)/400)
-        angle=end-.65*(1-progress)**3
-        render()
-        if(progress<1)frame=requestAnimationFrame(reveal)
-      }
-      frame=requestAnimationFrame(reveal)
-    } else render()
+    if(job!==config.job) revealAt=performance.now()
+    job=config.job
+    figure=createSwordsman(config,false)
+    scene.add(figure.hero)
+    refresh()
   }
   return {update,turn}
 }

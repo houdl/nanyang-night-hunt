@@ -1,51 +1,29 @@
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { heroParts } from './hero.js'
+import { assembleOutfit, makeBones, ribbonAnchors, waveRibbons } from './skinning.js'
 
-// 挂点都使用模型的静止坐标。把颜色烘焙进顶点，每个可动关节只需画一次。
-function rig(parts, anchors, size) {
+// 挂点都使用模型的静止坐标，每个实体独立记录倒地和受击时刻。
+function rig(anchors, size) {
   const actor = new T.Group()
   const model = new T.Group()
   actor.add(model)
   model.scale.setScalar(size)
-  const joints = {}
-  const surface = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .71 })
-  for (const [name, [parent, x, y, z]] of Object.entries(anchors)) {
-    const joint = new T.Group()
-    joint.name = name
-    joint.position.set(x, y, z)
-    if (parent) {
-      const [, px, py, pz] = anchors[parent]
-      joint.position.x -= px
-      joint.position.y -= py
-      joint.position.z -= pz
-    }
-    joints[name] = joint
-    const parentJoint = joints[parent] ?? model
-    parentJoint.add(joint)
-    const pieces = parts.filter(p => p.name === name).map(p => {
-      p.updateMatrix()
-      const geo = p.geometry.index ? p.geometry.toNonIndexed() : p.geometry
-      const colors = new Float32Array(geo.attributes.position.count * 3)
-      for (let i = 0; i < colors.length; i += 3) p.material.color.toArray(colors, i)
-      geo.setAttribute('color', new T.BufferAttribute(colors, 3))
-      return geo.applyMatrix4(p.matrix).translate(-x, -y, -z)
-    })
-    if (pieces.length) {
-      joint.add(new T.Mesh(mergeGeometries(pieces), surface))
-      pieces.forEach(g => g.dispose())
-    }
-  }
+  const joints = makeBones(model, anchors)
   const bones = Object.values(joints)
-  let fellAt
+  let fellAt, hp, lastHit = -Infinity
   function pose(state, time, animate) {
     const dead = state.action === 'dead'
     fellAt = dead ? (fellAt ?? time) : undefined
     const fall = dead ? T.MathUtils.smoothstep(time - fellAt, 0, .54) : 0
+    if (state.hp < hp) lastHit = time
+    if (dead || state.hp > hp || time < lastHit) lastHit = -Infinity
+    hp = state.hp
+    const recoil = 1 - T.MathUtils.smoothstep(time - lastHit, 0, .19)
     for (const joint of bones) joint.rotation.set(0, 0, 0, 'XYZ')
-    animate(joints, state, time, fall)
+    animate(joints, state, time, fall, recoil)
+    actor.updateMatrixWorld(true)
   }
-  return { actor, joints, pose }
+  return { actor, model, joints, pose }
 }
 
 const heroJoints = {
@@ -60,8 +38,10 @@ const heroJoints = {
   handL: ['elbowL', .69, 1.38, .31],
   thighR: ['hips', -.215, 1.25, 0],
   shinR: ['thighR', -.28, .66, 0],
+  footR: ['shinR', -.285, .17, 0],
   thighL: ['hips', .215, 1.25, 0],
   shinL: ['thighL', .28, .66, 0],
+  footL: ['shinL', .285, .17, 0],
 }
 
 function toyolParts(shade) {
@@ -71,8 +51,12 @@ function toyolParts(shade) {
   const wine = shade ? '#224367' : '#91263c'
   const dark = '#152431', gold = '#ffbd4a', ivory = '#fff1ce'
   function piece(joint, color, geo, x, y, z) {
-    if (!materials.has(color)) materials.set(color, new T.MeshBasicMaterial({ color }))
-    const part = new T.Mesh(geo, materials.get(color))
+    const name = joint === 'eyes' ? 'eyeLight' : joint === 'loot' ? 'bagLight' : 'toyolSkin'
+    const key = name + color
+    if (!materials.has(key)) {
+      materials.set(key, new T.MeshStandardMaterial({ name, color, flatShading:true, roughness:.71 }))
+    }
+    const part = new T.Mesh(geo, materials.get(key))
     part.name = joint
     part.position.set(x, y, z)
     parts.push(part)
@@ -116,25 +100,36 @@ function toyolParts(shade) {
   // 前倾大头，翘耳，额带下的大眼睛和两颗小虎牙。
   ball('head', skin, 0, 1.276, .034, .465, .413, .371)
   ball('head', skin, 0, 1.072, .173, .334, .232, .247)
-  ball('head', '#234936', 0, 1.064, .394, .213, .081, .04)
-  ball('head', '#ef7e60', 0, 1.029, .415, .105, .038, .023)
-  ball('head', '#569e43', 0, 1.157, .402, .066, .046, .053)
+  ball('jaw', dark, 0, 1.064, .398, .218, .085, .049)
+  ball('jaw', '#ef7e60', 0, 1.027, .428, .109, .037, .021)
+  ball('head', moss, 0, 1.157, .402, .066, .046, .053)
   for (const s of [-1, 1]) {
     rod('head', moss, [s*.37,1.223,.024], [s*.747,1.478,-.098], .148, .005)
     rod('head', '#d19348', [s*.426,1.267,.1], [s*.693,1.451,-.044], .086, 0)
-    loop('head', s*.482, 1.144, .072, .063)
+    loop('earrings', s*.482, 1.144, .072, .063)
+    ball('earrings', gold, s*.482, 1.067, .072, .028, .041, .023)
     const x = s*.181
-    ball('head', dark, x, 1.264, .369, .162, .157, .073)
+    ball('iris', dark, x, 1.264, .369, .162, .157, .073)
     ball('eyes', ivory, x, 1.266, .391, .14, .128, .073)
-    ball('head', dark, x-.028*s, 1.262, .453, .065, .091, .037)
-    ball('head', '#ffffff', x-.029, 1.305, .487, .023)
+    ball('iris', dark, x-.028*s, 1.262, .453, .065, .091, .037)
+    ball('iris', '#ffffff', x-.029, 1.305, .487, .023)
     rod('head', '#193234', [s*.045,1.337,.44], [s*.33,1.436,.352], .046, .027)
-    rod('head', ivory, [s*.136,1.11,.425], [s*.117,1.009,.451], .034, .003)
-    for (let i = 0; i < 2; i++) ball('head', moss, s*(.288+.037*i), 1.115+.035*i, .303, .019)
+    rod('head', ivory, [s*.136,1.11,.438], [s*.117,.991,.464], .038, .003)
+    rod('head', wine, [s*.26,1.078,.32], [s*.364,1.157,.272], .021, .012)
+    rod('head', gold, [s*.288,1.055,.291], [s*.354,1.103,.27], .013, .005)
   }
   rod('head', wine, [0,1.439,.02], [0,1.534,.02], .433, .384)
-  ball('head', gold, 0, 1.497, .433, .096, .095, .04)
-  ball('head', wine, 0, 1.497, .475, .037)
+  rod('head', gold, [0,1.521,.02], [0,1.538,.02], .397, .386)
+  for (let i = -9; i <= 9; i++) {
+    const a = i*PI/9.5
+    const stone = piece('head', gold, new T.OctahedronGeometry(.041),
+      .419*sin(a), 1.483, .02+.419*cos(a))
+    stone.rotation.y = a
+    stone.scale.set(.72,1,.46)
+  }
+  ball('head', gold, 0, 1.497, .433, .099, .105, .04)
+  ball('head', wine, 0, 1.497, .469, .064, .07, .021)
+  piece('head', '#fff7da', new T.OctahedronGeometry(.043), 0, 1.497, .488)
   for (const s of [-1, 0, 1]) {
     rod('head', dark, [s*.091,1.603,.078], [s*.163,1.869-.112*Math.abs(s),-.113], .106, .006)
   }
@@ -142,19 +137,21 @@ function toyolParts(shade) {
   for (const s of [-1, 1]) {
     const arm = s < 0 ? 'armR' : 'armL', leg = s < 0 ? 'legR' : 'legL'
     const knee = s < 0 ? 'kneeR' : 'kneeL'
+    const elbow = s < 0 ? 'elbowR' : 'elbowL'
     const bend = [s*.19,.242,.044]
     rod(leg, moss, [s*.149,.409,0], bend, .117, .092)
     ball(leg, moss, ...bend, .094)
     rod(knee, moss, bend, [s*.217,.081,0], .092, .071)
     ball(knee, skin, s*.217, .092, .055, .124, .092, .155)
     rod(arm, moss, [s*.224,.788,0], [s*.414,.564,.081], .127, .1)
-    rod(arm, skin, [s*.414,.564,.081], [s*.506,.365,.264], .098, .073)
-    rod(arm, gold, [s*.47,.426,.203], [s*.497,.376,.248], .106)
-    ball(arm, skin, s*.521, .335, .289, .115, .108, .127)
+    ball(elbow, moss, s*.414, .564, .081, .099)
+    rod(elbow, skin, [s*.414,.564,.081], [s*.506,.365,.264], .098, .073)
+    rod(elbow, gold, [s*.47,.426,.203], [s*.497,.376,.248], .106)
+    ball(elbow, skin, s*.521, .335, .289, .115, .108, .127)
     for (let i = -1; i < 2; i++) {
       ball(knee, skin, s*.217+i*.064, .062, .168, .047, .051, .078)
       const x = s*.521+i*.063
-      rod(arm, ivory, [x,.324,.371], [x+i*.025,.233,.468], .038, .002)
+      rod(elbow, ivory, [x,.324,.371], [x+i*.025,.233,.468], .038, .002)
     }
   }
   return parts
@@ -165,8 +162,13 @@ const toyolJoints = {
   body: ['hips', 0, .488, 0],
   head: ['body', 0, .949, .056],
   eyes: ['head', 0, 1.26, .411],
+  iris: ['eyes', 0, 1.26, .411],
+  jaw: ['head', 0, 1.131, .392],
+  earrings: ['head', 0, 1.203, .072],
   armR: ['body', -.221, .79, 0],
   armL: ['body', .221, .79, 0],
+  elbowR: ['armR', -.414, .564, .081],
+  elbowL: ['armL', .414, .564, .081],
   legR: ['hips', -.149, .409, 0],
   legL: ['hips', .149, .409, 0],
   kneeR: ['legR', -.19, .242, .044],
@@ -210,7 +212,6 @@ function drawKris(j, t) {
   const present = smooth(t, .48, .67)
   const stance = 1-smooth(t, .765, 1)
   const crouch = 1-smooth(t, .18, .46)
-  j.hips.position.y -= .107*crouch
   j.thighR.rotation.x = -.57*crouch
   j.thighL.rotation.x = -.67*crouch
   j.shinR.rotation.x = .64*crouch
@@ -221,17 +222,59 @@ function drawKris(j, t) {
   j.head.rotation.x += .15*crouch - .12*flare
   j.head.rotation.y -= (.36 - .74*sweep + .32*present)*stance
   // 坐标以躯干挂点为原点。左手按住鞘口，右手把剑抽至肩前，再旋腕向外挥。
-  const handle = new T.Vector3(.12-.886*pull-.375*sweep+.29*present,
-    .11+.727*pull-.48*sweep+.11*present, .475+.238*pull-.34*sweep+.22*flare+.21*present)
+  const handle = new T.Vector3(.078-.886*pull-.333*sweep+.29*present,
+    .056+.727*pull-.426*sweep+.11*present, .485+.238*pull-.35*sweep+.22*flare+.21*present)
   reachHand(j.armR, j.elbowR, j.handR, handle, -1, stance)
   reachHand(j.armL, j.elbowL, j.handL, new T.Vector3(.512,-.198,.358), 1, stance)
   aimBlade(j, .79+(2.63-3.14*sweep+.38*present)*stance, .24+(1.396-1.22*sweep-.47*present)*stance)
+}
+
+// 展示时沿用静置的持械角度，轻微抬胸、抬腕、转头。长杖的下端始终在台面以上。
+function previewHero(j, state, time) {
+  const inhale = sin(time*2.63)
+  j.body.position.y = .28 + .01*inhale
+  j.body.rotation.x = .012*inhale
+  j.body.rotation.y = .025*sin(time*1.43)
+  j.head.rotation.set(-.014-.023*sin(time*2.63-.6), .077*sin(time*1.43-.8), .016*cos(time*2.21))
+  j.armR.rotation.set(-.064-.028*inhale, 0, -.026)
+  j.elbowR.rotation.x = -.06+.021*inhale
+  j.handR.rotation.x = .11+.03*inhale
+  j.armL.rotation.set(.048+.055*inhale, 0, .033+.025*inhale)
+  j.elbowL.rotation.x = -.13-.046*inhale
+  if (j.ribbon0) waveRibbons(j, state, time, 0)
+}
+
+// 按脚踝的目标轨迹反求大腿和膝盖转角。支撑期脚掌保持水平，蹬离地面后再抬膝。
+function strideLeg(thigh, shin, foot, phase, hipHeight) {
+  const swing = 1 - smooth(cos(phase), -.52, .79)
+  const z = -.743*sin(phase)
+  const drop = hipHeight - .17 - (.52+.17*sin(phase))*swing
+  const upper = .59, lower = .49
+  const length = Math.min(upper + lower, Math.hypot(z, drop))
+  const knee = Math.acos(T.MathUtils.clamp((length**2-upper**2-lower**2)/(2*upper*lower), -1, 1))
+  const bend = Math.atan2(lower*sin(knee), upper + lower*cos(knee))
+  thigh.rotation.x = Math.atan2(-z, drop) - bend
+  shin.rotation.x = knee
+  foot.rotation.x = (.36+.53*sin(phase))*swing - thigh.rotation.x - knee
+}
+
+// 屈膝、弓步时用脚踝反向补偿膝关节，较低的一只靴子确定骨盆的高度。
+function plantFeet(j) {
+  function support(thigh, shin, foot) {
+    const upper = thigh.rotation.x
+    const lower = upper + shin.rotation.x
+    const pitch = .38*Math.max(0, lower)
+    foot.rotation.x = pitch - lower
+    return .59*cos(upper) + .49*cos(lower) + .17*cos(pitch) + .33*sin(pitch)
+  }
+  j.hips.position.y = Math.max(support(j.thighR, j.shinR, j.footR), support(j.thighL, j.shinL, j.footL))
 }
 
 function animateHero(j, state, time, fall) {
   const { action, progress: t } = state
   const breath = .022 * sin(time*3)
   j.hips.position.y = 1.25
+  j.body.position.y = .27 + (.012+.53*breath)*(1-fall)
   j.body.rotation.x = .035 + breath
   j.body.rotation.y = -.1
   j.head.rotation.x = -.04 - breath
@@ -241,45 +284,45 @@ function animateHero(j, state, time, fall) {
   j.elbowR.rotation.x = -.19
   j.elbowL.rotation.x = -.25
   aimBlade(j, .79, .24)
+  waveRibbons(j, state, time, fall)
 
   if (action === 'draw') {
     drawKris(j, t)
   } else if (action === 'run') {
-    const phase = time*13, stride = sin(phase)
-    j.hips.position.y -= .044 * stride**2
-    j.body.rotation.set(.19, -.19*stride, .026*cos(phase))
-    j.head.rotation.set(-.16, .15*stride, 0)
-    j.thighR.rotation.x = -.69*stride-.18
-    j.thighL.rotation.x = .69*stride-.18
-    j.shinR.rotation.x = .16 + .96*Math.max(0, cos(phase))
-    j.shinL.rotation.x = .16 + .96*Math.max(0, -cos(phase))
-    j.armR.rotation.x = .61*stride
-    j.armL.rotation.x = -.72*stride
-    j.elbowL.rotation.x = -.62
-    aimBlade(j, .44, .69 + stride*.26)
+    const phase = time*13.2, stride = sin(phase)
+    j.hips.position.y = 1.064 + .13*stride**2
+    strideLeg(j.thighR, j.shinR, j.footR, phase, j.hips.position.y)
+    strideLeg(j.thighL, j.shinL, j.footL, phase+PI, j.hips.position.y)
+    j.body.rotation.set(.22-.034*cos(phase*2), .23*stride, -.068*cos(phase))
+    j.head.rotation.set(-.18+.019*cos(phase*2-.55), -.17*stride, .054*cos(phase))
+    j.armR.rotation.x = -.64*stride
+    j.armL.rotation.x = .78*stride
+    j.elbowR.rotation.x = -.35-.18*stride
+    j.elbowL.rotation.x = -.83+.24*stride
+    aimBlade(j, .57, .64 - stride*.23)
   } else if (action === 'attack' || action === 'counter') {
     // 命中时刻固定为动作的 40%，从起手到收势依次经过平斩、回斩、下劈。
     const overhead = action === 'attack' && state.combo === 3
     const reverse = action === 'attack' && state.combo === 2
-    const weight = smooth(t, 0, .16)*(1-smooth(t,.71,1))
-    const swing = (2*smooth(t,.16,.64)-1)*(reverse ? -1 : 1)
-    const strike = sin(PI*smooth(t,.11,.72))
+    const weight = smooth(t, 0, .18)*(1-smooth(t,.65,1))
+    const swing = (2*smooth(t,.21,.59)-1)*(reverse ? -1 : 1)
+    const strike = sin(PI*smooth(t,.105,.695))
+    const windup = smooth(t,0,.16)*(1-smooth(t,.2,.4))
+    const recover = smooth(t,.43,.6)*(1-smooth(t,.6,.96))
     const twist = action === 'counter' ? 1.04 : .65
-    j.hips.position.y -= strike*.045
-    j.body.rotation.set(.16*strike, (overhead ? .26 : swing*twist+.29)*weight, -.09*strike)
+    j.body.rotation.set(.16*strike-.13*windup+.18*recover, (overhead ? .26 : swing*twist+.29)*weight, -.09*strike+.14*windup)
     j.head.rotation.set(-.13*strike, -.62*j.body.rotation.y, 0)
     j.armR.rotation.set(-.15 - (overhead ? 1.28-swing*1.05 : 1.05)*weight, .77*swing*weight, -.13*weight, 'YXZ')
-    j.armL.rotation.set(.8*strike, 0, .32*weight)
-    j.elbowR.rotation.x = -.18-.39*weight*(1-strike)
-    j.thighL.rotation.x = -.5*strike
-    j.shinL.rotation.x = .72*strike
-    j.thighR.rotation.x = .38*strike
-    j.shinR.rotation.x = .17*strike
+    j.armL.rotation.set(.8*strike - .49*windup, 0, .32*weight)
+    j.elbowR.rotation.x = -.18-.39*weight*(1-strike)-.44*windup+.16*recover
+    j.thighL.rotation.x = -.5*strike-.44*windup-.43*recover
+    j.shinL.rotation.x = .72*strike+.68*windup+.63*recover
+    j.thighR.rotation.x = .38*strike-.41*windup-.15*recover
+    j.shinR.rotation.x = .17*strike+.79*windup+.51*recover
     const yaw = overhead ? 1.48 : 1.48+.93*swing
     const roll = overhead ? .89+1.21*swing : .86+.42*swing
     aimBlade(j, .79+(yaw-.79)*weight, .24+(roll-.24)*weight)
   } else if (action === 'guard') {
-    j.hips.position.y -= .03
     j.body.rotation.set(.14, .24, -.036)
     j.head.rotation.y = -.2
     j.armR.rotation.set(-.69, .31, -.1)
@@ -292,7 +335,6 @@ function animateHero(j, state, time, fall) {
     j.shinR.rotation.x = .76
     aimBlade(j, 2.92, .61)
   } else if (action === 'dash') {
-    j.hips.position.y -= .15
     j.body.rotation.set(.48, .56, -.17)
     j.head.rotation.set(-.32, -.32, 0)
     j.armR.rotation.set(-1.61, -.28, -.08)
@@ -327,9 +369,10 @@ function animateHero(j, state, time, fall) {
     j.armR.rotation.z = -.67*fall
     j.armL.rotation.z = .84*fall
     j.body.rotation.x = 0
-    j.head.rotation.set(.08*fall, .45*fall, 0)
+    j.head.rotation.set(.08*fall, -.45*fall, 0)
     aimBlade(j, .64, .8)
   }
+  if (action !== 'run' && action !== 'dodge' && action !== 'dead') plantFeet(j)
 }
 
 function landToyol(j, t) {
@@ -354,13 +397,19 @@ function landToyol(j, t) {
   j.bag.rotation.x = -.54*air + .47*bend + .27*sin(t*37)*reach
 }
 
-function animateToyol(j, state, time, fall) {
+function animateToyol(eyes, loot, j, state, time, fall, recoil) {
   const { action, progress: t, stealing, enraged } = state
   const running = action === 'chase' || action === 'flee'
   const stride = sin(time*(action === 'flee' || enraged ? 20 : 14))
-  const eyes = j.eyes.children[0].material, loot = j.loot.children[0].material
+  const charge = action === 'windup' ? smooth(t,0,.77) : 0
+  const roar = action === 'arrival' ? sin(PI*smooth(t,.53,.83))
+    : action === 'pounce' ? 1 : charge
+  const blink = action === 'idle' ? 1 - smooth(Math.abs(time%3.19-2.8), 0, .094) : 0
+  j.eyes.scale.y = (1 - .94*blink - .29*charge + .13*roar)*(1 - .52*recoil - .92*fall)
+  j.jaw.scale.y = 1 + .54*roar + .12*sin(time*7) - .58*fall
+  j.earrings.rotation.x = .19*sin(time*6) + (running ? .81+.36*stride : .28*roar)
   eyes.emissive.setHex(enraged ? 0xff3212 : 0xffaf29)
-  eyes.emissiveIntensity = enraged ? 1.4 : .57
+  eyes.emissiveIntensity = (enraged ? 1.4 : .57) + charge*(.73+.24*cos(time*19))
   eyes.color.setHex(enraged ? 0xff4e20 : 0xffeba3)
   loot.emissiveIntensity = (action === 'flee' || stealing) ? 1.1+.33*sin(time*11) : .1
   j.hips.position.y = .399
@@ -371,31 +420,45 @@ function animateToyol(j, state, time, fall) {
   } else if (action === 'idle') {
     const wave = sin(time*3.4)
     j.body.rotation.y = .09*wave
+    j.body.rotation.x += .03*wave
     j.head.rotation.y = -.07*wave
     j.armR.rotation.z = -.12-.05*wave
     j.armL.rotation.z = .12+.05*wave
+    j.elbowR.rotation.x = -.18+.12*wave
+    j.elbowL.rotation.x = -.18-.12*wave
+    j.bag.rotation.x = .18*cos(time*3.4)
   } else if (running) {
-    j.hips.position.y += .071 * stride**2
+    const push = cos(time*(action === 'flee' || enraged ? 20 : 14))
+    j.hips.position.y += .039*stride**2 - .014*push
     j.body.rotation.set(.23, -.125*stride, .073*stride)
-    j.head.rotation.set(-.22, .11*stride, -.1*stride)
-    j.bag.rotation.x = .29 * Math.abs(stride)
-    j.legR.rotation.x = -.83*stride
-    j.legL.rotation.x = .83*stride
+    const glance = action === 'flee' ? .7*sin(PI*t)**2 : 0
+    j.head.rotation.set(-.22, .11*stride+glance, -.1*stride)
+    j.bag.rotation.x = .33*Math.abs(stride)
+    j.bag.rotation.z = .29*push
+    j.legR.rotation.x = -.83*stride-.16
+    j.legL.rotation.x = .83*stride-.16
+    j.kneeR.rotation.x = .17 + .86*Math.max(0,push)
+    j.kneeL.rotation.x = .17 + .86*Math.max(0,-push)
     j.armR.rotation.x = .78*stride
     j.armL.rotation.x = -.78*stride
+    j.elbowR.rotation.x = -.54+.17*stride
+    j.elbowL.rotation.x = -.54-.17*stride
   } else if (action === 'windup') {
-    const charge = smooth(t,0,.76)
-    const shake = sin(time*41)*.032*charge
+    const shake = sin(time*41)*.037*charge
+    const push = smooth(t,.83,1)
     j.hips.position.y -= .087*charge
-    j.legR.rotation.z = -.58*charge
-    j.legL.rotation.z = .58*charge
-    j.body.rotation.set(.53*charge, shake, 0)
-    j.head.rotation.set(-.43*charge, shake, -.074*charge)
-    j.armR.rotation.set(-.45*charge, 0, -1.64*charge)
-    j.armL.rotation.set(-.45*charge, 0, 1.64*charge)
+    j.legR.rotation.set(-.51*charge, 0, -.39*charge)
+    j.legL.rotation.set(-.51*charge, 0, .39*charge)
+    j.kneeR.rotation.x = j.kneeL.rotation.x = .58*charge
+    j.body.rotation.set(.53*charge+.14*push, shake, 0)
+    j.head.rotation.set(-.43*charge-.22*push, shake, -.074*charge)
+    j.armR.rotation.set(-.45*charge-.87*push, 0, -1.64*charge+.78*push)
+    j.armL.rotation.set(-.45*charge-.87*push, 0, 1.64*charge-.78*push)
+    j.elbowR.rotation.x = j.elbowL.rotation.x = -.57*charge+.45*push
+    j.bag.rotation.z = .19*sin(time*17)*charge
     if (stealing) {
-      j.armR.rotation.set(-1.63*charge, .39*charge, 0)
-      j.armL.rotation.set(-1.63*charge, -.39*charge, 0)
+      j.armR.rotation.set(-1.12*charge-.46*push, .39*charge, 0)
+      j.armL.rotation.set(-1.12*charge-.46*push, -.39*charge, 0)
     }
   } else if (action === 'pounce') {
     const leap = sin(PI*t)
@@ -406,6 +469,9 @@ function animateToyol(j, state, time, fall) {
     j.armL.rotation.set(-1.87, -.21, .049)
     j.legR.rotation.x = 1.42*leap
     j.legL.rotation.x = 1.18*leap
+    j.kneeR.rotation.x = .77*leap
+    j.kneeL.rotation.x = .43*leap
+    j.bag.rotation.x = -.72*leap
   } else if (action === 'recover' || action === 'stunned') {
     const dizzy = action === 'stunned'
     const slump = 1-smooth(t,.65,1)
@@ -424,42 +490,53 @@ function animateToyol(j, state, time, fall) {
     eyes.emissiveIntensity = 0
     loot.emissiveIntensity = 0
   }
+  // 命中时仅驱动上身后仰，脚和判定中心不动。
+  j.body.rotation.x -= .22*recoil
+  j.head.rotation.x -= .26*recoil
+  j.head.rotation.z += .21*recoil
+  j.bag.rotation.z += .53*recoil
 }
 
 function toyolRig(shade = false) {
-  const bossRig = rig(toyolParts(shade), toyolJoints, 1)
-  // 眼睛、荷包宝石单独发光，不能共享身体的材质。
-  for (const key of ['eyes', 'loot']) {
-    const part = bossRig.joints[key].children[0]
-    part.material = part.material.clone()
+  const { actor, model, joints, pose } = rig(toyolJoints, 1)
+  assembleOutfit(model, toyolParts(shade), { joints })
+  const body = model.getObjectByName('toyolSkin').material
+  const eyes = model.getObjectByName('eyeLight').material
+  const loot = model.getObjectByName('bagLight').material
+  const animate = animateToyol.bind(null, eyes, loot)
+  loot.emissive.setHex(0x1afeea)
+  if (shade) {
+    // 发光部件仍写入不透明深度，半透明躯壳保留瞳孔、獠牙与金饰的遮挡。
+    body.transparent = true
+    body.emissive.setHex(0x0a554f)
   }
-  bossRig.joints.loot.children[0].material.emissive.setHex(0x1afeea)
-  return bossRig
-}
-
-// 分身只在需要时创建，关节、材质和倒地计时均不与本体共享。
-export function createShade() {
-  const { actor, joints, pose } = toyolRig(true)
-  const body = joints.body.children[0].material
-  const eyes = joints.eyes.children[0].material
-  body.transparent = true
-  body.emissive.setHex(0x0a554f)
   return {
     actor,
     update(boss, time) {
-      pose(boss, time, animateToyol)
-      body.opacity = .69 + .07*sin(time*5)
-      body.emissiveIntensity = .42 + .09*sin(time*6)
-      eyes.color.setHex(0x74ffef)
-      eyes.emissive.setHex(0x16ffde)
-      eyes.emissiveIntensity = boss.action === 'dead' ? 0 : 1.21 + .17*cos(time*7)
+      pose(boss, time, animate)
+      if (shade) {
+        body.opacity = .86 + .04*sin(time*5)
+        body.emissiveIntensity = .29 + .06*sin(time*6)
+        eyes.color.setHex(0x9cfff4)
+        eyes.emissive.setHex(0x16ffde)
+        eyes.emissiveIntensity = boss.action === 'dead' ? 0 : 1.26 + .17*cos(time*7)
+      }
     },
   }
 }
 
+// 分身只在需要时创建，关节、材质和倒地计时均不与本体共享。
+export function createShade() {
+  return toyolRig(true)
+}
+
 // 双人时只追加一套剑客关节和挂点。两位剑客独立维护姿势、配色与倒地进度。
-export function createSwordsman(appearance) {
-  const playerRig = rig(heroParts({ ...appearance, job: 'pendekar' }, true), heroJoints, .59)
+export function createSwordsman(appearance, battle = true) {
+  const job = battle ? 'pendekar' : appearance.job
+  const anchors = job === 'pendekar' ? ribbonAnchors(heroJoints) : heroJoints
+  const playerRig = rig(anchors, battle ? .59 : 1)
+  const parts = heroParts({ ...appearance, job }, battle)
+  assembleOutfit(playerRig.model, parts, { joints: playerRig.joints, anchors, cloth: appearance.cloth })
   // 刃尖、护手在握柄坐标系中的实际位置。光轨随关节、世界朝向和模型缩放移动。
   const bladeTip = new T.Object3D(), bladeBase = new T.Object3D()
   bladeTip.position.set(-.908, 1.204, .119)
@@ -469,7 +546,7 @@ export function createSwordsman(appearance) {
     hero: playerRig.actor,
     bladeTip, bladeBase,
     update(player, time) {
-      playerRig.pose(player, time, animateHero)
+      playerRig.pose(player, time, battle ? animateHero : previewHero)
     },
   }
 }
@@ -482,7 +559,7 @@ export function createFighters(appearance) {
     toyol: bossRig.actor,
     update(player, boss, time) {
       swordsman.update(player, time)
-      bossRig.pose(boss, time, animateToyol)
+      bossRig.update(boss, time)
     },
   }
 }
