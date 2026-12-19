@@ -1,3 +1,6 @@
+import { enterHunt } from './ui/hunt'
+import { readBest } from './game/progress'
+import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
 import type { Appearance } from './game/character'
 import { preview } from './scene/preview.js'
@@ -25,6 +28,8 @@ const jobs = el('jobs')
 for (const job of professions) {
   const button = document.createElement('button')
   button.dataset.job = job.id
+  button.dataset.hotkey = String(jobs.childElementCount + 1)
+  button.setAttribute("aria-keyshortcuts", button.dataset.hotkey)
   button.innerHTML = '<svg viewBox="0 0 24 24"><path d="'+symbols[job.id]+'"/></svg><span>'+job.name+'</span>'
   button.onclick = () => {
     if (character.profession === job.id) return
@@ -61,7 +66,9 @@ function refresh() {
   el('name').textContent = job.name
   el('description').textContent = job.description
   el('role').textContent = job.role
-  el('notice').textContent = ''
+  const playable = job.id === 'pendekar'
+  el('depart').querySelector('span')!.textContent = playable ? '进入第一关' : '切换至剑客'
+  el('notice').textContent = !playable ? '第一关仅开放马来剑客' : readBest() ? '村口夜市 · 已通关' : ''
   jobs.querySelectorAll('button').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.job === job.id))
   })
@@ -92,12 +99,6 @@ canvas.onpointermove = e => {
   drag.x = e.clientX
 }
 canvas.onlostpointercapture = () => { drag = undefined }
-canvas.onkeydown = e => {
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-    e.preventDefault()
-    viewer?.turn(e.key === 'ArrowLeft' ? -.3 : .3)
-  }
-}
 el('left').onclick = () => viewer?.turn(-Math.PI/4)
 el('right').onclick = () => viewer?.turn(Math.PI/4)
 
@@ -140,3 +141,51 @@ sound.onclick = async () => {
   sound.title = on ? '关闭环境音' : '开启环境音'
   sound.setAttribute('aria-label', sound.title)
 }
+
+
+const depart = el('depart') as HTMLButtonElement
+depart.disabled = !viewer
+depart.onclick = () => {
+  if (character.profession !== 'pendekar') {
+    character.profession = 'pendekar'
+    refresh()
+    return
+  }
+  try {
+    enterHunt(appearance(character), () => audio, () => {
+      refresh()
+      depart.focus({preventScroll:true})
+    })
+  } catch (error) {
+    console.error(error)
+    el('notice').textContent = '无法进入场景，请检查 WebGL 支持后刷新'
+  }
+}
+
+// 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
+const camp = document.querySelector('main')!
+window.addEventListener('keydown', e => {
+  if (e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented || e.isComposing) return
+  if (e.code === 'KeyM' && !sound.hidden && !e.repeat) {
+    e.preventDefault()
+    sound.click()
+    return
+  }
+  if (camp.hidden) return
+  if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+    e.preventDefault()
+    viewer?.turn(e.code === 'ArrowLeft' ? -.19 : .19)
+    return
+  }
+  if (e.repeat) return
+  const job = /^Digit([1-4])$/.exec(e.code)
+  if (job) {
+    e.preventDefault()
+    jobs.querySelectorAll('button')[Number(job[1])-1].click()
+    depart.focus({preventScroll:true})
+  } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
+    e.preventDefault()
+    depart.click()
+  }
+})

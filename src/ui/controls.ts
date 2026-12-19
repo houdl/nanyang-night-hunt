@@ -1,0 +1,150 @@
+import type { BattleInput } from '../game/combat'
+
+type Skill = Exclude<keyof BattleInput, 'x' | 'z'>
+const skills: Record<string, Skill> = {
+  KeyJ: 'attack', Space: 'dodge', KeyQ: 'counter', KeyE: 'dash',
+}
+const moveKeys = ['KeyA', 'KeyD', 'KeyW', 'KeyS']
+const turnKeys = ['ArrowLeft', 'ArrowRight']
+
+// 按键和触摸共用一次性技能队列，避免低帧率下漏掉快速点击。
+export function controls(root: HTMLElement, pause: () => void) {
+  const abort = new AbortController()
+  const opts = { signal: abort.signal }
+  const field = root.querySelector('canvas')!
+  const stick = root.querySelector<HTMLElement>('#stick')!
+  const knob = stick.querySelector('i')!
+  const keys = new Set<string>()
+  const pending = new Set<Skill>()
+  const attacks = new Set<number>()
+  let yaw = 0, sx = 0, sz = 0, manualTime = 0
+  let joy: number | undefined
+  let orbit: { id: number, x: number } | undefined
+  const enabled = () => !root.hidden && !root.querySelector<HTMLElement>('#hud')!.inert
+  function reset() {
+    keys.clear()
+    pending.clear()
+    attacks.clear()
+    orbit = undefined
+    joy = undefined
+    sx = sz = 0
+    knob.style.transform = ''
+  }
+  window.addEventListener('keydown', e => {
+    if (root.hidden || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (!e.repeat) pause()
+      return
+    }
+    if (!enabled() || !(skills[e.code] || moveKeys.includes(e.code) || turnKeys.includes(e.code))) return
+    e.preventDefault()
+    if (e.repeat) return
+    keys.add(e.code)
+    if (skills[e.code]) pending.add(skills[e.code])
+  }, opts)
+  window.addEventListener('keyup', e => keys.delete(e.code), opts)
+  field.addEventListener('contextmenu', e => e.preventDefault(), opts)
+  // Mac 触控板左右双指滑动，保留浏览器的捏合缩放。
+  field.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.metaKey || !enabled() || !e.deltaX) return
+    e.preventDefault()
+    yaw -= e.deltaX * (e.deltaMode === 1 ? .045 : .004)
+    manualTime = 1.5
+  }, { ...opts, passive: false })
+  field.addEventListener('pointerdown', e => {
+    if (!enabled()) return
+    field.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'mouse' && e.button === 0) {
+      attacks.add(e.pointerId)
+      pending.add('attack')
+    } else orbit = { id: e.pointerId, x: e.clientX }
+  }, opts)
+  field.addEventListener('pointermove', e => {
+    if (orbit?.id !== e.pointerId) return
+    yaw -= (e.clientX - orbit.x) * .007
+    manualTime = 1.5
+    orbit.x = e.clientX
+  }, opts)
+
+  for (const button of root.querySelectorAll<HTMLButtonElement>('[data-action]')) {
+    const skill = button.dataset.action as Skill
+    button.addEventListener('pointerdown', e => {
+      e.preventDefault()
+      if (e.button !== 0 || !enabled()) return
+      button.setPointerCapture(e.pointerId)
+      pending.add(skill)
+      if (skill === 'attack') attacks.add(e.pointerId)
+    }, opts)
+    button.addEventListener('click', e => {
+      if (e.detail === 0 && enabled()) pending.add(skill)
+    }, opts)
+  }
+
+  function move(e: PointerEvent) {
+    if (joy !== e.pointerId) return
+    const box = stick.getBoundingClientRect()
+    const x = e.clientX - box.left - box.width/2
+    const z = e.clientY - box.top - box.height/2
+    const radius = box.width * .36
+    const scale = Math.max(radius, Math.hypot(x,z))
+    sx = x/scale
+    sz = z/scale
+    knob.style.transform = `translate(${sx*radius}px,${sz*radius}px)`
+  }
+  stick.addEventListener('pointerdown', e => {
+    if (joy !== undefined || !enabled()) return
+    stick.setPointerCapture(e.pointerId)
+    joy = e.pointerId
+    move(e)
+  }, opts)
+  stick.addEventListener('pointermove', move, opts)
+  root.addEventListener('lostpointercapture', e => {
+    attacks.delete(e.pointerId)
+    if (orbit?.id === e.pointerId) orbit = undefined
+    if (joy === e.pointerId) {
+      joy = undefined
+      sx = sz = 0
+      knob.style.transform = ''
+    }
+  }, opts)
+
+  function read(dashing = false): BattleInput {
+    const x = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + sx
+    const z = Number(keys.has('KeyS')) - Number(keys.has('KeyW')) + sz
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const input = {
+      x: x*c + z*s, z: z*c - x*s,
+      attack: attacks.size > 0 || keys.has('KeyJ') || pending.has('attack'),
+      dodge: pending.has('dodge'), counter: pending.has('counter'), dash: pending.has('dash'),
+    }
+    pending.clear()
+    // 慢动作里玩家看到破阵就会按 J。踏影收势前短按的这一剑留到落脚时执行。
+    if (dashing && input.attack) pending.add('attack')
+    return input
+  }
+  function turn(dt: number) {
+    const direction = Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))
+    if (!direction) return
+    yaw += dt * direction * 2.35
+    manualTime = 1.5
+  }
+  // 两人近身且前后重叠时从侧面取景。移动或手动转镜期间保持玩家选定的方向。
+  function frameMelee(dx: number, dz: number, dt: number) {
+    manualTime = Math.max(0, manualTime-dt)
+    if (manualTime || joy !== undefined || orbit || moveKeys.some(key => keys.has(key))) return
+    const gap = Math.hypot(dx, dz)
+    if (gap >= 2.8 || gap < .01) return
+    const offset = Math.atan2(dx, dz) - yaw
+    const side = Math.sin(offset)
+    const needed = Math.min(1.28, 1.6/gap)
+    const turn = Math.max(0, needed - Math.asin(Math.min(1, Math.abs(side))))
+    const direction = side * Math.cos(offset) > 0 ? -1 : 1
+    yaw += direction * Math.min(dt*1.64, turn*(1-Math.exp(-dt*7)))
+  }
+  return {
+    read, reset, turn, frameMelee,
+    get yaw() { return yaw },
+    recenter() { yaw = manualTime = 0 },
+    dispose() { abort.abort() }
+  }
+}

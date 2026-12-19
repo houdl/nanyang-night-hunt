@@ -98,8 +98,8 @@ small { display: block; color:var(--gold); font: .28em Georgia, serif; margin-to
 }
 .tones button:hover:before { outline-color:#fff7 }
 .tones button[aria-pressed=true]:before { outline: 2px solid var(--gold) }
-#save {
-  margin-top:clamp(18px,4.7vh,54px);
+.primary {
+
   width:100%;
   background:linear-gradient(110deg,#d8a955,#ffe4a5 55%,#e3b96b);
   color:#36200e;
@@ -109,9 +109,9 @@ small { display: block; color:var(--gold); font: .28em Georgia, serif; margin-to
   position:relative;
   clip-path:polygon(0 7px,7px 0,calc(100% - 7px) 0,100% 7px,100% calc(100% - 7px),calc(100% - 7px) 100%,7px 100%,0 calc(100% - 7px));
 }
-#save:before { content:''; position:absolute; inset:4px; border:1px solid #73492161 }
-#save:hover { filter:brightness(1.1) }
-#save svg { position:absolute; top:50%; transform:translateY(-50%); right:9% }
+.primary:before { content:''; position:absolute; inset:4px; border:1px solid #73492161 }
+.primary:hover { filter:brightness(1.1) }
+.primary svg { position:absolute; top:50%; transform:translateY(-50%); right:9% }
 #notice { position:absolute; text-align:center; width:100%; top: calc(100% + 12px); color:var(--gold); font-size:14px }
 .rotate { position:absolute; left:50%; transform:translateX(-50%); bottom:3%; color:#d1d6ce; font-size:13px; letter-spacing:.17em; white-space:nowrap }
 .rotate svg { width:18px }
@@ -152,5 +152,28 @@ small { display: block; color:var(--gold); font: .28em Georgia, serif; margin-to
   #palettes { gap:0 }
   .tones button { width:42px }
   .tones button:before { width:58%; height:58% }
-  #save { min-height:48px; margin-top:15px }
+  .primary { min-height:48px }
+}
+
+.camp-actions { margin-top:clamp(18px,4.7vh,54px); display:flex; gap:12px }
+#save { width:24%; flex-shrink:0; border:1px solid #ddb878ab; color:var(--gold); background:#041723ab; font:600 clamp(16px,1.25vw,20px) var(--serif); letter-spacing:.08em }
+#save:hover { background:#63472d80 }
+#depart { padding-right:22px; letter-spacing:.12em }
+#depart:disabled { filter:grayscale(.65); cursor:default }
+#depart svg { width:18px; right:7% }
+@media(max-width:860px) { .camp-actions { margin-top:15px } }
+@media(min-width:861px) and (max-width:1100px) { #depart { font-size:16px } }
+
+.keyboard-guide { display:flex; align-items:center; justify-content:space-between; gap:4px; font-size:clamp(11px, .92vw,15px); color:#cad4cf; margin-top:17px }
+.keyboard-guide kbd { font-size:clamp(10px,.82vw,13px); font-weight:500; padding:1px 5px }
+#jobs button:before { content:attr(data-hotkey); position:absolute; right:7%; font:14px Georgia,serif; color:#f0d399bc }
+@media (min-width:861px) and (max-width:1000px) {
+  #jobs button { gap:10px; padding-left:5%; letter-spacing:.06em }
+  #jobs button:before { right:4% }
+}
+@media (max-width:860px) {
+  #jobs button:before { right:8%; top:8px; font-size:12px }
+}
+@media (pointer:coarse) {
+  .keyboard-guide, #jobs button:before { display:none }
 }

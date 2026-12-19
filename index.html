@@ -41,14 +41,18 @@
         </div>
         <div class="divider"><i></i></div>
         <div id="palettes"></div>
-        <button id="save" type="button">保存角色
-          <svg viewBox="0 0 24 24"><path d="M2 12h19m-7-6 7 6-7 6"/></svg>
-        </button>
+        <div class="camp-actions">
+          <button id="save" type="button" aria-label="保存角色" title="保存角色">保存</button>
+          <button id="depart" class="primary" type="button"><span>进入第一关</span>
+            <svg viewBox="0 0 24 24"><path d="M2 12h19m-7-6 7 6-7 6"/></svg>
+          </button>
+        </div>
+        <div class="keyboard-guide"><kbd>1–4</kbd> 选职业 <kbd>Enter</kbd> 确认 <kbd>M</kbd> 声音</div>
         <p id="notice" role="status"></p>
       </section>
       <div class="rotate">
         <button id="left" aria-label="向左旋转"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
-        <span>拖动旋转</span>
+        <span>旋转角色</span>
         <button id="right" aria-label="向右旋转"><svg viewBox="0 0 24 24"><path d="m10 5 7 7-7 7"/></svg></button>
       </div>
     </main>

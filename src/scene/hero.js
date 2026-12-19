@@ -1,9 +1,10 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
-// 按职业和颜色重新拼装静态预览，同材质部件合并，减少绘制调用。
-export function createHero({ job, cloth, skin, weapon }) {
-  const root = new T.Group()
+// 选角和战斗共用部件。战斗时按关节分组，预览时按材质合并。
+export function heroParts({ job, cloth, skin, weapon }, battle = false) {
+  const parts = []
+  let joint = 'body'
   const gold = '#efb759', brass = '#995126', dark = '#171629', hair = '#140f1c'
   const coat = job === 'healer' ? '#ebddbb' : '#223041'
   const gem = '#53ffdb'
@@ -20,7 +21,8 @@ export function createHero({ job, cloth, skin, weapon }) {
     }
     const part = new T.Mesh(geometry, materials.get(color))
     part.position.set(x, y, z)
-    root.add(part)
+    part.name = joint
+    parts.push(part)
     return part
   }
 
@@ -52,29 +54,36 @@ export function createHero({ job, cloth, skin, weapon }) {
 
   // 靴、宽裤、护胫和双臂
   for (const s of [-1, 1]) {
+    const side = s < 0 ? 'R' : 'L'
     const x = .285 * s
+    joint = 'shin' + side
     ball(dark, x, .14, .06, .183, .15, .294).rotation.y = s * .25
     band(brass, .07, .065, .186, .19, 1.49, x, .055).rotation.y = s * .25
     band('#35212b', .42, .55, .162, .142, 1, x)
     for (const y of [.25, .31, .58]) band(y === .31 ? brass : gold, y, .038, .164, .164, 1, x)
+    joint = 'thigh' + side
     rod(coat, [x, .59, 0], [s*.195, 1.27, 0], .16, .264)
     ball(coat, s*.26, .82, 0, .228, .27, .234)
     band(cloth, .65, .10, .20, .173, 1, x)
+    joint = 'arm' + side
     rod(coat, [s*.39, 2.26, 0], [s*.59, 1.77, .01], .224, .158)
     ball(cloth, s*.467, 2.17, 0, .242, .249, .253)
     band(gold, 2.07, .05, .245, .25, 1, .48*s).rotation.z = s*.36
     band(shade, 2.015, .10, .251, .247, 1, .51*s).rotation.z = s*.36
+    joint = 'elbow' + side
     rod('#4a2622', [s*.58, 1.85, .01], [s*.686, 1.46, .24], .166, .115)
     for (let i=0; i<4; i++) {
       const t = i * .3
       const cx = s*(.587+.115*t), cy=1.798-.341*t, cz=.034+.213*t, r=.17-.043*t
       rod(i === 1 ? brass : gold,[cx,cy,cz],[cx+s*.011,cy-.04,cz+.026],r)
     }
+    joint = 'hand' + side
     ball(skin, .69*s, 1.378, .297, .139, .162, .151)
     ball(skin, .62*s, 1.415, .405, .069, .091, .064)
   }
 
   // 衣襟、腰布、几何花纹和束带
+  joint = 'body'
   band(coat, 1.96, .77, .468, .302, .71)
   band(cloth, 2.21, .26, .41, .48, .72)
   for (const s of [-1,1]) {
@@ -95,8 +104,22 @@ export function createHero({ job, cloth, skin, weapon }) {
   jewel(0,1.595,.349,.123)
   cut(cloth,[[.245,1.58],[.503,1.43],[.611,.77],[.468,.879],[.417,.737]],.20)
   cut(gold,[[.45,1.46],[.491,1.44],[.592,.833],[.548,.90]],.238)
+  if (battle && job === 'pendekar') {
+    // 第三人称视角下，后襟也显示剑客的金线和玩家自选武器色。
+    for (const s of [-1, 1]) {
+      rod(gold, [0,1.734,-.267], [s*.178,1.943,-.285], .021)
+      rod(gold, [s*.178,1.943,-.285], [0,2.203,-.358], .021)
+      rod(gold, [s*.178,1.943,-.285], [s*.373,2.235,-.217], .013)
+    }
+    ball(weapon, 0, 1.958, -.312, .076, .148, .045, 0)
+    // 短剑的波形刃藏在左腰木鞘内，口沿与尾箍使用武器配色。
+    rod(dark, [.338,1.251,.273], [1.197,.547,.042], .158, .133)
+    rod(weapon, [.328,1.259,.276], [.397,1.202,.257], .177)
+    rod(weapon, [1.131,.601,.060], [1.206,.54,.04], .141, .126)
+  }
 
   // 头、发束和表情
+  joint = 'head'
   band(skin,2.412,.34,.185,.204)
   ball(hair,0,2.92,-.075,.506,.555,.467,2)
   ball(skin,0,2.84,.037,.472,.501,.441,2)
@@ -128,6 +151,7 @@ export function createHero({ job, cloth, skin, weapon }) {
     cut(cloth,[[-.49,3.183],[-.235,3.092],[.442,3.324],[.386,3.114],[-.087,3.023]],.482)
     jewel(-.208,3.174,.55,.099)
     // 蛇形短剑
+    joint = 'handR'
     rod('#4d241b',[-.55,1.205,.413],[-.906,1.604,.447],.051)
     rod(weapon,[-1.06,1.526,.445],[-.773,1.773,.445],.042,.064)
     ball(weapon,-.534,1.193,.416,.081)
@@ -173,9 +197,14 @@ export function createHero({ job, cloth, skin, weapon }) {
     for(let i=0;i<5;i++)ball(i%2?gem:'#428d68',-1+i*.072,1.31+i*.023,.208,.07,.224,.067).rotation.z=.778-i*.235
   }
 
+  return parts
+}
+
+export function createHero(config) {
+  const pieces = heroParts(config)
   const model = new T.Group()
-  for (const material of materials.values()) {
-    const parts = root.children.filter(p => p.material === material).map(p => {
+  for (const material of new Set(pieces.map(p => p.material))) {
+    const parts = pieces.filter(p => p.material === material).map(p => {
       p.updateMatrix()
       const geometry = p.geometry.index ? p.geometry.toNonIndexed() : p.geometry
       return geometry.applyMatrix4(p.matrix)
