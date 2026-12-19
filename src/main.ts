@@ -1,4 +1,5 @@
 import { enterHunt } from './ui/hunt'
+import { setupParty } from './ui/party'
 import { readBest } from './game/progress'
 import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
@@ -162,6 +163,15 @@ depart.onclick = () => {
   }
 }
 
+const coop = setupParty(character,(party,first) => {
+  const members = party.room.characters
+  enterHunt(appearance(members[party.seat]!), () => audio, () => {
+    coop.exit()
+    refresh()
+  }, {party, first, ally:appearance(members[1-party.seat]!)})
+})
+coop.open.disabled = !viewer
+
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
 const camp = document.querySelector('main')!
 window.addEventListener('keydown', e => {
@@ -171,7 +181,12 @@ window.addEventListener('keydown', e => {
     sound.click()
     return
   }
-  if (camp.hidden) return
+  if (camp.hidden || coop.dialog.open) return
+  if (e.code === 'KeyT' && !e.repeat) {
+    e.preventDefault()
+    coop.open.click()
+    return
+  }
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
     e.preventDefault()
     viewer?.turn(e.code === 'ArrowLeft' ? -.19 : .19)

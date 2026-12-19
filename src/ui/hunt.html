@@ -19,6 +19,11 @@
       <div class="energy-row"><div class="track"><i id="energy"></i></div><span id="energy-txt"></span></div>
     </div>
   </div>
+  <div id="ally" hidden>
+    <div><i></i><strong>队友</strong><span id="ally-hp"></span></div>
+    <div class="track"><i id="ally-bar"></i></div>
+    <small id="battle-code"></small>
+  </div>
   <div id="enemy">
     <div class="enemy-title"><span id="rage" hidden>狂暴</span>小鬼 <em>TOYOL</em><span id="boss-txt"></span></div>
     <div class="track"><i id="boss-hp"></i></div>
@@ -30,7 +35,7 @@
   </div>
   <div class="location"><span>壹</span>村口夜市 <time id="timer">00:00</time></div>
   <div id="hint" role="status"></div>
-  <div class="desktop-guide"><kbd>W A S D</kbd> 移动 <b>·</b> <kbd>← →</kbd> 视角 <b>·</b> <kbd>P</kbd> 暂停</div>
+  <div class="desktop-guide"><kbd>W A S D</kbd> 移动 <b>·</b> <kbd>← →</kbd> 视角 <b>·</b> <kbd>P</kbd> <span id="pause-label">暂停</span></div>
   <div id="stick" aria-label="移动摇杆"><i></i></div>
   <div id="actions">
     <button data-action="dodge" aria-label="闪避" aria-keyshortcuts="Space" title="闪避 · 可指定方向，消耗独立冷却">
@@ -47,6 +52,7 @@
     </button>
   </div>
 </div>
+<div id="sync-status" role="status" hidden></div>
 <div id="curtain" hidden>
   <section role="dialog" aria-labelledby="result" aria-modal="true">
     <p>第一关　·　村口夜市</p>

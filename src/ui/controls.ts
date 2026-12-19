@@ -129,11 +129,20 @@ export function controls(root: HTMLElement, pause: () => void) {
     manualTime = 1.5
   }
   // 两人近身且前后重叠时从侧面取景。移动或手动转镜期间保持玩家选定的方向。
-  function frameMelee(dx: number, dz: number, dt: number) {
+  function frameMelee(dx: number, dz: number, dt: number, mate?: {x: number, z: number}) {
     manualTime = Math.max(0, manualTime-dt)
     if (manualTime || joy !== undefined || orbit || moveKeys.some(key => keys.has(key))) return
     const gap = Math.hypot(dx, dz)
     if (gap >= 2.8 || gap < .01) return
+    // 两人从同侧贴近时，以双剑客的中线选取侧面，避开同伴挡住小鬼的角度。
+    if (mate && Math.hypot(mate.x,mate.z)<2.8 && dx*mate.x+dz*mate.z>0) {
+      const center = Math.atan2(dx+mate.x,dz+mate.z) - yaw
+      const offset = Math.atan2(Math.sin(center),Math.cos(center))
+      const turn = Math.max(0,1.86-Math.abs(offset))
+      const side = Math.abs(offset)<.01 ? Math.sin(Math.atan2(dx,dz)-yaw) : offset
+      yaw += (side>0 ? -1 : 1) * Math.min(dt*1.85,turn*(1-Math.exp(-dt*6)))
+      return
+    }
     const offset = Math.atan2(dx, dz) - yaw
     const side = Math.sin(offset)
     const needed = Math.min(1.28, 1.6/gap)

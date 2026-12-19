@@ -21,11 +21,26 @@ export function openingPose(time) {
   }
 }
 
-export function openingCamera(camera, target, t, pose, reduced=false) {
+export function openingCamera(camera, target, t, pose, reduced=false, duo=false) {
   const narrow = camera.aspect < .9
   const space = narrow ? 1.36 : 1
   const eye = new T.Vector3(), look = new T.Vector3()
-  if(t<INTRO.sword) {
+  if (duo && t<INTRO.arrival) {
+    // 同框容纳两人和右侧挥开的剑刃，竖屏按较窄的水平视场后退。
+    const wide = Math.max(4.42, 2.73 / (.42*camera.aspect))
+    if (t<INTRO.sword) {
+      const f=t/INTRO.sword
+      // 横屏将双人构图移至右侧，给左边的关卡题字留出空间。
+      const focus=narrow ? 0 : -1.64
+      eye.set(focus-.65+.61*f,1.6+.39*f,4+wide+.48+.86*(1-f))
+      look.set(focus,1.18,3)
+    } else {
+      const angle=lerp(.32,-.14,pose.draw)
+      const reach=wide+.58-.51*sin(PI*pose.draw)
+      eye.set(sin(angle)*reach,1.47-.49*pose.draw,4-cos(angle)*reach)
+      look.set(.15,1.16,4)
+    }
+  } else if(t<INTRO.sword) {
     const f = t/INTRO.sword
     eye.set(-1.65+f*.92,1.29+.23*f,4+space*(4.08-.8*f))
     look.set(narrow ? .96-.62*f : -1.45,narrow ? 1.1 : 1.4,-.3)
@@ -164,13 +179,18 @@ function embers() {
   return { mesh,update }
 }
 
-export function enchantments(scene,team) {
+export function enchantments(scene,team,partner) {
   const sigil=seal(6.8,0x50ffcd)
   const flash=seal(7.8,0xffbd4f)
   const motes=embers()
   const trail=swordTrail(team)
+  const partnerTrail=partner && swordTrail(partner)
   const light=new T.PointLight(0x7affcb,0,6,2)
   scene.add(sigil,flash,motes.mesh,trail.mesh,light)
+  if (partnerTrail) {
+    partnerTrail.mesh.name='partnerTrail'
+    scene.add(partnerTrail.mesh)
+  }
   let breakTime=-Infinity, x=0,z=0
   return {
     breakAt(p,time) {
@@ -178,16 +198,21 @@ export function enchantments(scene,team) {
       x=p.x
       z=p.z
     },
-    reset() { breakTime=-Infinity;trail.reset() },
+    reset() { breakTime=-Infinity;trail.reset();partnerTrail?.reset() },
     update(state,time,intro,pose) {
-      const {player:p,boss:b,shades}=state
+      const {player:p,boss:b,shades,partner:ally}=state
       const magic=pose ? pose.omen : (shades.length ? .46 : b.action==='stunned' ? .39 : 0)
       const hit=time-breakTime
       const landing=pose ? time-INTRO.landing : -1
       const impact=landing>=0 && landing<.83 ? landing : hit
       const pulse=1-smoothstep(impact,0,.83)
       const slash=pose && pose.draw>.22 && pose.draw<.65
-      trail.update(time,slash || (!intro && ['attack','counter','dash'].includes(p.action) && p.progress<.8))
+      const movingBlade = actor => slash || (!intro && ['attack','counter','dash'].includes(actor.action) && actor.progress<.8)
+      trail.update(time,movingBlade(p))
+      if (partnerTrail) {
+        if (!ally) partnerTrail.reset()
+        partnerTrail.update(time,ally && movingBlade(ally))
+      }
       sigil.visible=magic>0
       sigil.position.set(b.x,.021,b.z)
       sigil.rotation.z=-time*.24
@@ -204,7 +229,9 @@ export function enchantments(scene,team) {
       motes.update(time,magic+pulse*.67)
       const bright=slash||hit<.65
       light.color.setHex(bright?0xffbb55:0x4affa7)
-      light.position.set(bright?p.x:b.x,1.7,(bright?p.z-1:b.z+1.2))
+      if (slash) light.position.set(ally ? (p.x+ally.x)*.5 : p.x,1.7,p.z-1)
+      else if (bright) light.position.set(x,1.7,z-1)
+      else light.position.set(b.x,1.7,b.z+1.2)
       light.intensity=magic*3.5+pulse*6+(slash?3:0)
     },
   }

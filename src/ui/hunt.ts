@@ -1,5 +1,7 @@
 import { createBattle, RULES, stepBattle } from '../game/combat'
-import type { BattleEvent } from '../game/combat'
+import type { Battle, BattleEvent } from '../game/combat'
+import { tweenBattle } from '../game/duo'
+import type { Party } from '../game/duo'
 import { recordWin } from '../game/progress'
 import type { appearance } from '../game/character'
 import { createArena } from '../scene/arena.js'
@@ -11,7 +13,11 @@ import layout from './hunt.html?raw'
 const clock = (seconds: number) => [Math.floor(seconds/60),Math.floor(seconds%60)]
   .map(value => String(value).padStart(2,'0')).join(':')
 
-export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => AudioContext | undefined, leave: () => void) {
+type Outfit = ReturnType<typeof appearance>
+type CoOp = { party: Party, first: Battle, ally: Outfit }
+
+export function enterHunt(outfit: Outfit, sound: () => AudioContext | undefined, leave: () => void, duo?: CoOp) {
+  const party = duo?.party
   const campTitle = document.title
   const camp = document.querySelector('main')!
   const tools = document.querySelector<HTMLElement>('.tools')!
@@ -28,7 +34,7 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
   const pace = 1 / 60
   let arena: ReturnType<typeof createArena>
   try {
-    arena = createArena(field, outfit)
+    arena = createArena(field, outfit, duo?.ally)
   } catch (error) {
     root.remove()
     throw error
@@ -53,8 +59,20 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
   const burst = byId('burst-label')
   const dash = root.querySelector<HTMLElement>('[data-action=dash]')!
   const touch = matchMedia('(pointer:coarse)').matches
-  let state = createBattle({opening:true})
-  let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced ? 'ready' : 'intro'
+  let state = duo?.first ?? createBattle({opening:true})
+  let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
+  let round = party?.room.round, previous=state, received=0, closed=''
+  const sync=byId('sync-status')
+  const retry=byId('retry') as HTMLButtonElement
+  const online=()=>!!party?.online && party.room.connected.every(Boolean)
+  if (party) {
+    byId('ally').hidden=false
+    byId('battle-code').textContent='房间　'+party.code
+    byId('pause-label').textContent='菜单'
+    byId('pause').title='协战菜单 · P / Esc'
+    byId('pause').setAttribute('aria-label','协战菜单')
+    byId('pause').querySelector('path')!.setAttribute('d','M5 6h14M5 12h14M5 18h14')
+  }
   hud.inert = phase==='intro'
   let slowUntil=0
   let paused = false, last = performance.now(), frame = 0
@@ -73,6 +91,11 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
   }
   function updateHud() {
     const {player:p,boss:b}=state
+    if (state.partner) {
+      const mate=state.partner
+      set(byId('ally-hp'),mate.hp ? mate.hp+' / '+mate.maxHp : '已倒地')
+      byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
+    }
     set(timer,clock(state.time))
     set(healthText,p.hp+' / '+p.maxHp)
     set(energyText,String(p.energy))
@@ -98,8 +121,10 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
       weak?'失衡　·　伤害提升':flee?'携能逃跑':b.action==='recover'?'破绽':'')
     intent.classList.toggle('warning',loading)
     let text=''
-    if (ready) text=touch ? '点击踏影，突进破阵' : '按 E 踏影破阵，按住 J 连斩'
+    if (party && !p.hp) text='你已倒地　·　正在观战'
+    else if (ready) text=touch ? '点击踏影，突进破阵' : '按 E 踏影破阵，按住 J 连斩'
     else if (formation) text=touch ? '踏影破阵，或闪避扑击' : 'E 踏影破阵　·　空格闪避'
+    else if (party && loading && b.targetSeat===1) text='小鬼瞄准队友，趁机攻击'
     else if (loading && b.attacks===1) {
       if (state.shattered===3 && b.progress<.42) text=touch ? '按住连斩，命中回能' : '按住 J 连斩，命中回能'
       else text=touch ? '向侧面闪避，躲开红线' : '按空格侧闪，躲开红线'
@@ -133,14 +158,16 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
   }
   function react(event: BattleEvent) {
     const {type,target,amount} = event
+    const ally=event.seat===1 && state.partner
     arena.event(event,state,elapsed)
     if (type==='break') {
       slowUntil=elapsed+(reduced ? 0 : .52)
       burst.hidden=false
-      burst.textContent=state.player.action==='dash' ? '一击破阵' : '三影尽破'
+      burst.textContent=(ally || state.player).action==='dash' ? '一击破阵' : '三影尽破'
       if (!reduced) burst.animate([{opacity:0,transform:'scale(1.4)'},{opacity:1,transform:'scale(1)',offset:.22},{opacity:1,offset:.68},{opacity:0}],{duration:950,fill:'forwards'})
       notice('幻影已破，能量回复',1.2)
     }
+    if (ally && type!=='rage' && target!=='boss') return
     chime(type,target==='player')
     if (type==='hit' && target==='player') {
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
@@ -150,14 +177,14 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     if (type==='miss') notice('小鬼扑空了')
     if (type==='pickup') notice('能量已追回')
     if (type==='rage') notice('小鬼狂暴，扑击加快')
-    if (type==='energy') notice('能量不足，连斩命中可回复')
+    if (type==='energy' && !ally) notice('能量不足，连斩命中可回复')
     if (type==='hit'||type==='steal'||type==='pickup'||type==='guard') {
       const node=document.createElement('b')
       const [x,y]=arena.project(state[target],target==='player'?2.35:2.05)
       const energyEvent=type==='steal'||type==='pickup'
-      node.style.left=x+'px'
+      node.style.left=(x+(party && target==='boss' ? ally ? 21 : -21 : 0))+'px'
       node.style.top=(y+(energyEvent?30:0))+'px'
-      node.className=type==='guard'||energyEvent?'spirit':target
+      node.className=type==='guard'||energyEvent||ally?'spirit':target
       node.textContent=type==='guard'?'格挡':type==='steal'?'−'+amount+' 能量':type==='pickup'?'+'+amount+' 能量':'−'+amount
       numbers.append(node)
       node.onanimationend=()=>node.remove()
@@ -173,6 +200,10 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     hud.inert=false
     lag=0
     field.focus({preventScroll:true})
+    if (party) {
+      party.send('ready')
+      updateParty()
+    }
   }
   function shortcut(e: KeyboardEvent) {
     if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||e.isComposing) return
@@ -200,11 +231,16 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     controller.reset()
     byId('resume').hidden=!isPause
     byId('retry').hidden=isPause
-    byId('result').textContent=isPause?'暂歇片刻':win?'讨伐成功':'讨伐失败'
+    byId('result').textContent=isPause?(party?'协战菜单':'暂歇片刻'):win?'讨伐成功':'讨伐失败'
     byId('result-note').textContent=isPause?'按住连斩回复能量，回锋格挡扑击，踏影突进追击。':
       win ? (best?'首关已通关，雨后巷道将在下一阶段开放。':'讨伐完成，浏览器未允许保存战绩。'):
       '避开红色预警，等小鬼扑空后再反击。'
     byId('record').textContent='战斗用时 '+clock(state.time)+(win && best ? '　·　最佳 '+clock(best) : '')
+    if (party) {
+      byId('result-note').textContent=isPause ? '战斗仍在继续，离开将结束双方的房间。' :
+        win ? '双人协战完成，战绩与单人挑战分开。' : '倒下一人后，存活的队友仍然可以获胜。'
+      updateParty()
+    }
     byId(isPause?'resume':'retry').focus()
   }
   function continuePlay(){
@@ -223,10 +259,12 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     paused=true
     cancelAnimationFrame(frame)
     dialog(true)
+    if (party && online()) party.send('input',controller.read())
   }
-  function restart() {
+  function restart(next: Battle) {
     phase='ready'
-    state=createBattle({opening:true})
+    state=previous=next
+    received=performance.now()
     slowUntil=lag=elapsed=until=0
     numbers.replaceChildren()
     controller.reset()
@@ -235,20 +273,31 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     continuePlay()
   }
   function blur() {
-    if (!paused && phase==='active') togglePause()
-    else controller.reset()
+    if (!party && !paused && phase==='active') togglePause()
+    else {
+      controller.reset()
+      if (party && online()) party.send('input',controller.read())
+    }
   }
   function visibility() { if (document.hidden) blur() }
   window.addEventListener('blur',blur)
   document.addEventListener('visibilitychange',visibility)
   byId('pause').onclick=togglePause
   byId('resume').onclick=togglePause
-  byId('retry').onclick=restart
+  retry.onclick=()=>{
+    if (party) party.send('retry')
+    else restart(createBattle({opening:true}))
+  }
   byId('return').onclick=()=>{
     cancelAnimationFrame(frame)
     window.removeEventListener('keydown',shortcut,true)
     window.removeEventListener('blur',blur)
     document.removeEventListener('visibilitychange',visibility)
+    if (party) {
+      party.update=undefined
+      party.ended=undefined
+    }
+    sequence.hide()
     controller.dispose()
     arena.dispose()
     camp.querySelector('header')!.append(tools)
@@ -258,6 +307,65 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     document.body.classList.remove('playing')
     leave()
   }
+
+  function updateParty() {
+    if (!party) return
+    const {room,seat}=party
+    const waiting = !party.online ? '网络中断，正在重连…' :
+      !online() ? '队友掉线，战斗暂停 · 保留席位 30 秒' :
+      room.phase==='intro' && phase==='ready' ? '等待队友看完开场…' : ''
+    sync.hidden=!waiting || !!closed
+    set(sync,waiting)
+    if (!online()) controller.reset()
+    if (!curtain.hidden) {
+      if (closed) {
+        byId('result-note').textContent=closed
+        retry.hidden=true
+        byId('return').focus()
+      } else if (!paused) {
+        retry.disabled=!online() || room.retry[seat]
+        set(retry,waiting ? '等待重连' : room.retry[seat] ? '等待队友确认' :
+          room.retry[1-seat] ? '接受再战 ↵' : '一起再战 ↵')
+      }
+    }
+  }
+  function receive(next?:Battle) {
+    if (!party) return
+    if (!next) { updateParty(); return }
+    if (round!==party.room.round) {
+      round=party.room.round
+      cancelAnimationFrame(frame)
+      restart(next)
+      updateParty()
+      return
+    }
+    previous=state
+    state=next
+    received=performance.now()
+    if (previous.boss.attacks!==state.boss.attacks) chime('windup',false)
+    for (const event of state.events) react(event)
+    if (phase!=='ending' && phase!=='settled') {
+      if (state.status!=='playing') {
+        phase='ending'
+        endTime=elapsed+.85
+        if (paused) continuePlay()
+      } else if (party.room.phase==='active') phase='active'
+      else if (party.room.phase==='intro' && phase==='ready') party.send('ready')
+    }
+    updateParty()
+  }
+  function endParty(reason:string) {
+    closed=reason
+    if (phase!=='settled' && phase!=='ending') {
+      cancelAnimationFrame(frame)
+      phase='settled'
+      sequence.hide()
+      dialog(false)
+      byId('result').textContent='协战结束'
+    }
+    updateParty()
+  }
+
   function loop(now: number) {
     const dt=Math.min(.1,Math.max(0,(now-last)/1000))
     last=now
@@ -274,8 +382,16 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
     if (!burst.hidden && elapsed>slowUntil+.45) burst.hidden=true
     const step=elapsed<slowUntil ? dt*.28 : dt
     controller.turn(dt)
-    lag+=step
-    while(lag>=pace && phase!=='ending'){
+    if (party) {
+      // 服务端统一推进世界。客户端只提交意图，帧率不影响移动速度或连斩频率。
+      lag+=dt
+      if (lag>=1/30 && online() && state.player.hp &&
+          (party.room.phase==='ready'||party.room.phase==='active')) {
+        lag=0
+        party.send('input',controller.read())
+      }
+    } else lag+=step
+    while(!party && lag>=pace && phase!=='ending'){
       const {action, progress}=state.player
       const input=controller.read(action==='dash' && progress<1)
       lag-=pace
@@ -293,10 +409,14 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
         endTime=elapsed+.85
       }
     }
-    if (phase==='active') {
-      controller.frameMelee(state.player.x-state.boss.x,state.player.z-state.boss.z,dt)
+    if (phase==='active' && (!party || online())) {
+      const actor=state.player.hp ? state.player : state.partner ?? state.player
+      const partner=state.player.hp && state.partner?.hp ? state.partner : undefined
+      const mate=partner && {x:partner.x-state.boss.x,z:partner.z-state.boss.z}
+      controller.frameMelee(actor.x-state.boss.x,actor.z-state.boss.z,dt,mate)
     }
-    arena.draw(state,controller.yaw,elapsed,dt,phase)
+    const visual=party ? tweenBattle(previous,state,(now-received)/50) : state
+    arena.draw(visual,controller.yaw,elapsed,dt,phase)
     updateHud()
     if (phase==='ending' && elapsed>=endTime) {
       phase='settled'
@@ -304,6 +424,11 @@ export function enterHunt(outfit: ReturnType<typeof appearance>, sound: () => Au
       return
     }
     frame=requestAnimationFrame(loop)
+  }
+  if (party) {
+    party.update=receive
+    party.ended=endParty
+    receive(state)
   }
   loop(last)
 }

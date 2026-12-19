@@ -457,9 +457,9 @@ export function createShade() {
   }
 }
 
-export function createFighters(appearance) {
+// 双人时只追加一套剑客关节和挂点。两位剑客独立维护姿势、配色与倒地进度。
+export function createSwordsman(appearance) {
   const playerRig = rig(heroParts({ ...appearance, job: 'pendekar' }, true), heroJoints, .59)
-  const bossRig = toyolRig()
   // 刃尖、护手在握柄坐标系中的实际位置。光轨随关节、世界朝向和模型缩放移动。
   const bladeTip = new T.Object3D(), bladeBase = new T.Object3D()
   bladeTip.position.set(-.908, 1.204, .119)
@@ -467,10 +467,21 @@ export function createFighters(appearance) {
   playerRig.joints.handR.add(bladeTip, bladeBase)
   return {
     hero: playerRig.actor,
-    toyol: bossRig.actor,
     bladeTip, bladeBase,
-    update(player, boss, time) {
+    update(player, time) {
       playerRig.pose(player, time, animateHero)
+    },
+  }
+}
+
+export function createFighters(appearance) {
+  const swordsman = createSwordsman(appearance)
+  const bossRig = toyolRig()
+  return {
+    ...swordsman,
+    toyol: bossRig.actor,
+    update(player, boss, time) {
+      swordsman.update(player, time)
       bossRig.pose(boss, time, animateToyol)
     },
   }

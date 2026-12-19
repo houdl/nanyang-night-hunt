@@ -1,0 +1,241 @@
+// 每个连接只能控制一个席位。房间不依赖 WebSocket，收发边界是解码后的消息对象。
+import { randomBytes, randomInt } from 'node:crypto'
+import { defaultCharacter, palettes } from '../src/game/character.ts'
+import { createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
+
+const MAX_ROOMS = 100
+const RESUME_MS = 30_000
+const IDLE_MS = 10 * 60_000
+const INPUT_MS = 500
+const HZ = 60
+const neutral = () => ({ x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false })
+const keys = ['attack', 'dodge', 'counter', 'dash']
+const token = () => randomBytes(24).toString('base64url')
+const connected = room => room.seats.every(seat => seat?.peer)
+const error = (peer, message) => peer.send({ type: 'error', message })
+
+function newSeat(raw) {
+  // 只恢复合法色号。职业和战斗属性不能由客户端指定。
+  const character = { ...defaultCharacter }
+  for (const field of Object.keys(palettes)) {
+    const value = raw?.[field]
+    if (Number.isInteger(value) && value >= 0 && value < palettes[field].length) character[field] = value
+  }
+  return { character, peer: null, token: null, ready: false, retry: false }
+}
+
+function broadcast(room, packet) {
+  for (const seat of room.seats) seat?.peer?.send(packet)
+}
+
+function describe(room) {
+  broadcast(room, {
+    type: 'room', phase: room.phase, round: room.round,
+    characters: room.seats.map(s => s?.character ?? null),
+    connected: room.seats.map(s => !!s?.peer),
+    retry: room.seats.map(s => !!s?.retry),
+  })
+}
+
+function snapshot(room) {
+  if (!room.state) return
+  // 每个事件只随一份快照下发。即使慢动作期间没有模拟步，也不重复发送上帧的事件。
+  broadcast(room, {
+    type: 'frame', round: room.round, state: { ...room.state, events: room.events },
+  })
+  room.events = []
+}
+
+function clearInput(seat) {
+  seat.input = neutral()
+  seat.heldAttack = false
+  seat.inputAt = -Infinity
+}
+
+function queueInput(seat, { seq, input }, time) {
+  if (!Number.isSafeInteger(seq) || seq <= seat.seq || !input || typeof input !== 'object') return false
+  const { x, z } = input
+  if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 4 || Math.abs(z) > 4) return false
+  if (keys.some(key => typeof input[key] !== 'boolean')) return false
+  const length = Math.max(1, Math.hypot(x, z))
+  seat.input.x = x / length
+  seat.input.z = z / length
+  // 同一模拟步可能先收到按下再收到松开，短按仍须消费一次。
+  for (const key of keys) seat.input[key] ||= input[key]
+  seat.heldAttack = input.attack
+  seat.seq = seq
+  seat.inputAt = time
+  return !!(x || z || keys.some(key => input[key]))
+}
+
+function consume(seat, time) {
+  const input = seat.input
+  if (time - seat.inputAt >= INPUT_MS) {
+    input.x = input.z = 0
+    input.attack = seat.heldAttack = false
+  }
+  seat.input = { ...neutral(), x: input.x, z: input.z, attack: seat.heldAttack }
+  return input
+}
+
+function begin(room, time) {
+  room.phase = room.round ? 'ready' : 'intro'
+  room.round++
+  room.activity = time
+  room.state = createDuoBattle()
+  room.events = []
+  room.slowTicks = room.credit = room.ticks = 0
+  for (const seat of room.seats) {
+    seat.seq = -1
+    seat.ready = seat.retry = false
+    clearInput(seat)
+  }
+  describe(room)
+  snapshot(room)
+}
+
+function advance(room, time) {
+  // 破阵慢动作只改变模拟步频，输入和快照仍以真实时间处理。
+  room.credit += room.slowTicks ? .28 : 1
+  if (room.slowTicks) room.slowTicks--
+  if (room.credit >= 1) {
+    room.credit--
+    const inputs = room.seats.map(seat => consume(seat, time))
+    const state = room.state
+    stepDuoBattle(state, inputs, 1 / HZ)
+    for (const [i, actor] of [state.player, state.partner].entries()) {
+      // 踏影收势前短按的连斩留到落脚后的第一步。
+      if (inputs[i].attack && actor.action === 'dash') room.seats[i].input.attack = true
+    }
+    room.events.push(...state.events)
+    if (state.events.some(e => e.type === 'break')) room.slowTicks = Math.round(.52 * HZ)
+    if (state.status !== 'playing') {
+      room.phase = 'settled'
+      room.activity = time
+      describe(room)
+      snapshot(room)
+      return
+    }
+  }
+  if (++room.ticks % 3 === 0) snapshot(room)
+}
+
+export function createRooms({ now = Date.now } = {}) {
+  const rooms = new Map()
+  const members = new Map()
+
+  function close(room, message) {
+    rooms.delete(room.code)
+    for (const seat of room.seats) if (seat?.peer) members.delete(seat.peer)
+    broadcast(room, { type: 'closed', message })
+  }
+
+  function expired(room, time) {
+    if (room.seats.some(s => s && !s.peer && time >= s.deadline)) {
+      close(room, '队友未在 30 秒内重连，房间已结束')
+    } else if (room.phase !== 'active' && time - room.activity >= IDLE_MS) {
+      close(room, '房间长时间未操作，已结束')
+    } else return false
+    return true
+  }
+
+  function bind(room, index, peer, time) {
+    const seat = room.seats[index]
+    seat.peer = peer
+    seat.token = token()
+    seat.seq = -1
+    clearInput(seat)
+    members.set(peer, { room, seat })
+    room.activity = time
+    peer.send({ type: 'seat', code: room.code, seat: index, token: seat.token })
+    describe(room)
+    snapshot(room)
+  }
+
+  function enter(peer, msg, time) {
+    if (msg.type === 'create') {
+      if (rooms.size >= MAX_ROOMS) return error(peer, '房间已满，请稍后再试')
+      let code
+      do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
+      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0 }
+      rooms.set(code, room)
+      return bind(room, 0, peer, time)
+    }
+    if (msg.type !== 'join' && msg.type !== 'resume') return error(peer, '请先创建或加入房间')
+    const room = rooms.get(msg.code)
+    if (!room || expired(room, time)) return error(peer, '房间不存在或已结束')
+    if (msg.type === 'resume') {
+      const index = room.seats.findIndex(s => s && !s.peer && s.token === msg.token)
+      if (index < 0) return error(peer, '重连凭证无效或席位已在线')
+      return bind(room, index, peer, time)
+    }
+    if (room.phase !== 'lobby') return error(peer, '房间已开战')
+    if (room.seats[1]) return error(peer, '房间已满')
+    room.seats[1] = newSeat(msg.character)
+    bind(room, 1, peer, time)
+  }
+
+  function receive(peer, msg) {
+    if (!msg || typeof msg.type !== 'string') return error(peer, '消息格式错误')
+    const member = members.get(peer)
+    const time = now()
+    if (!member) return enter(peer, msg, time)
+    const { room, seat } = member
+    if (expired(room, time)) return
+    switch (msg.type) {
+      case 'leave':
+        return close(room, '玩家已离开，房间已结束')
+      case 'start':
+        if (room.seats[0] !== seat) return error(peer, '仅房主可以开战')
+        if (room.phase !== 'lobby') return error(peer, '房间已开战')
+        if (!connected(room)) return error(peer, '请等待两人到齐')
+        return begin(room, time)
+      case 'ready':
+        if (room.phase !== 'intro') return
+        seat.ready = true
+        if (room.seats.every(s => s.ready)) {
+          room.phase = 'ready'
+          room.activity = time
+          describe(room)
+          snapshot(room)
+        }
+        return
+      case 'input':
+        if ((room.phase !== 'ready' && room.phase !== 'active') || !connected(room)) return
+        if (queueInput(seat, msg, time) && room.phase === 'ready') {
+          room.phase = 'active'
+          describe(room)
+        }
+        return
+      case 'retry':
+        if (room.phase !== 'settled' || seat.retry) return
+        seat.retry = true
+        if (room.seats.every(s => s.retry)) return begin(room, time)
+        return describe(room)
+      default:
+        error(peer, '操作无效，请先离开当前房间')
+    }
+  }
+
+  function disconnect(peer) {
+    const member = members.get(peer)
+    if (!member) return
+    const { room, seat } = member
+    members.delete(peer)
+    seat.peer = null
+    room.activity = now()
+    seat.deadline = room.activity + RESUME_MS
+    for (const player of room.seats) if (player) clearInput(player)
+    describe(room)
+    snapshot(room)
+  }
+
+  function tick() {
+    const time = now()
+    for (const room of rooms.values()) {
+      if (!expired(room, time) && room.phase === 'active' && connected(room)) advance(room, time)
+    }
+  }
+
+  return { receive, disconnect, tick }
+}

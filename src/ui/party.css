@@ -1,0 +1,48 @@
+#coop {
+  pointer-events:auto; align-self:center; margin-left:auto; margin-right:20px;
+  display:flex; align-items:center; gap:10px; height:40px; padding:0 14px;
+  background:linear-gradient(110deg,#133644cc,#071b28d9); border:1px solid #f4c56a80;
+  color:var(--gold); font:600 15px var(--serif); letter-spacing:.1em;
+}
+#coop:hover,#party form button:hover,#copy-link:hover { background-color:#29515e; color:white; border-color:var(--gold) }
+#coop svg { width:19px }
+#coop kbd { font-size:11px; padding:1px 4px }
+#party {
+  --line:#e6c17d66;
+  position:fixed; width:min(428px,92vw); max-height:92svh; padding:36px clamp(22px,4.5vw,42px) 22px;
+  border:1px solid var(--line); text-align:center; color:inherit; margin:auto;
+  background:radial-gradient(ellipse at top,#163b43 0%,#09202b 48%,#05141f 96%);
+  box-shadow:inset 0 0 0 5px #04141b,inset 0 0 0 6px #ecc57133,0 24px 100px #000b;
+}
+#party::backdrop { background:#000d17b8; backdrop-filter:blur(5px) }
+#party[open] { animation:arrive .21s ease-out }
+@keyframes arrive { from { opacity:0; transform:translateY(8px) } }
+#dismiss { position:absolute; right:11px; top:11px; color:var(--gold); display:grid; place-items:center; width:36px; height:36px }
+.party-kicker { color:var(--gold); font-size:13px; letter-spacing:.2em }
+#party-title { margin:8px 0 0; letter-spacing:.18em; padding-left:.18em; font-size:clamp(30px,5.6vh,44px) }
+#party .divider { display:flex; margin:18px 0 24px }
+#party p,#party label { font-size:14px; line-height:1.65; letter-spacing:.04em; color:#cedddc }
+#party .primary { margin-top:18px; min-height:50px; font-size:18px }
+#party button:disabled { opacity:.55; cursor:default }
+#party label { display:block; text-align:left; margin:22px 0 7px }
+#party input { min-width:0; flex:1; border:1px solid var(--line); border-right:0; background:#00121c9c; color:#fff2cf; padding:0 12px; border-radius:0 }
+#party input:focus-visible { outline:1px solid var(--gold); outline-offset:-1px }
+#invite-code { font:600 21px system-ui; letter-spacing:.23em }
+#invite-code::placeholder { color:#93a7ab; font:15px system-ui; letter-spacing:.1em }
+#join-room>div,#invite-info>div { display:flex; height:46px }
+#party form button,#copy-link { font-weight:600; padding:0 14px; color:var(--gold); border:1px solid var(--line); background:#122e36 }
+#exit-room { min-height:36px; margin-top:14px; padding:0 12px; font-size:14px; color:#cfe4e1; letter-spacing:.12em }
+#party #party-message:not(:empty),#party #lan-tip:not(:empty) { margin-top:12px; font-size:13px; color:var(--gold) }
+.party-code { display:flex; align-items:center; justify-content:center; gap:16px; font-size:14px; color:#bce0dc }
+.party-code strong { font:600 34px Georgia,serif; letter-spacing:.19em; color:var(--gold); font-variant-numeric:tabular-nums }
+.party-players { margin-top:16px; border-block:1px solid #f3d08736; padding:8px }
+.party-players div { display:flex; align-items:center; gap:12px; height:34px; font:600 16px var(--serif) }
+.party-players i { width:11px; height:11px; transform:rotate(45deg); border:1px solid var(--line) }
+.party-players b { margin-left:auto; font:14px system-ui; color:#8edec9 }
+@media (max-width:860px) {
+  #coop { margin-right:10px; height:35px; padding:0 8px; gap:4px; font-size:13px; letter-spacing:.04em }
+  #coop svg,#coop kbd { display:none }
+}
+@media (max-width:360px) { .brand img { display:none } #coop { margin-right:5px } }
+@media (pointer:coarse) { #coop kbd { display:none } }
+@media (prefers-reduced-motion:reduce) { #party[open] { animation:none } }

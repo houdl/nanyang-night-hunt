@@ -1,0 +1,223 @@
+import { appearance } from '../game/character'
+import type { Character } from '../game/character'
+import type { Battle } from '../game/combat'
+import { fromMySeat } from '../game/duo'
+import type { Party, Room, Seat } from '../game/duo'
+import './party.css'
+
+type Ticket = {code:string, seat:Seat, token:string}
+type Packet =
+  | {type:'host', origin:string|null}
+  | ({type:'seat'} & Ticket)
+  | ({type:'room'} & Room)
+  | {type:'frame', round:number, state:Battle}
+  | {type:'closed'|'error', message:string}
+const storageKey = 'nanyang-night-hunt.party.v1'
+
+// 凭证只保留在当前标签页，邀请链接只包含房间码。
+function remember(ticket?: Ticket) {
+  try {
+    if (ticket) sessionStorage.setItem(storageKey,JSON.stringify(ticket))
+    else sessionStorage.removeItem(storageKey)
+  } catch { /* 禁用存储时，当前页面内仍能重连。 */ }
+}
+function readTicket(): Ticket | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
+    if (/^\d{6}$/.test(value?.code) && typeof value.token==='string') return value
+  } catch { /* 从营地重新加入。 */ }
+}
+
+export function setupParty(character: Character, enter: (party:Party,first:Battle) => void) {
+  const byId = (id:string) => document.getElementById(id)!
+  const dialog = byId('party') as HTMLDialogElement
+  const entry = byId('party-entry'), hall = byId('party-hall')
+  const open = byId('coop') as HTMLButtonElement
+  const create = byId('create-room') as HTMLButtonElement
+  const join = byId('join-room') as HTMLFormElement
+  const code = byId('invite-code') as HTMLInputElement
+  const link = byId('invite-link') as HTMLInputElement
+  const start = byId('start-room') as HTMLButtonElement
+  const status = byId('party-message')
+  const web = ['http:','https:'].includes(location.protocol)
+  let socket: WebSocket | undefined, ticket:Ticket|undefined, party:Party|undefined
+  let host:string|null = null, seq = 0, retryUntil = 0, timer = 0
+  let inBattle = false
+
+  function busy(pending:boolean) {
+    create.disabled = pending
+    code.disabled = pending
+    join.querySelector('button')!.disabled = pending
+  }
+  function stop() {
+    clearTimeout(timer)
+    if (socket?.readyState===WebSocket.OPEN && ticket) socket.send(JSON.stringify({type:'leave'}))
+    socket?.close()
+    socket = undefined
+    ticket = party = undefined
+    inBattle = false
+    retryUntil = 0
+    remember()
+  }
+  function exit() {
+    stop()
+    dialog.close()
+    open.focus({preventScroll:true})
+  }
+  function menu(message='') {
+    entry.hidden = false
+    hall.hidden = true
+    busy(!web)
+    status.textContent = web ? message : '离线文件仅支持单人。请用 npm run coop 启动房间服务。'
+    byId('exit-room').textContent = '返回营地'
+    if (!dialog.open) dialog.showModal()
+    if (code.value) { code.focus(); code.select() }
+    else create.focus()
+  }
+  function finish(reason:string) {
+    const ended = party?.ended
+    stop()
+    if (ended) ended(reason)
+    else menu(reason)
+  }
+  function lobby() {
+    if (!party) return
+    const {room,seat,online}=party
+    const owner = seat===0
+    entry.hidden = true
+    hall.hidden = false
+    byId('room-code').textContent = party.code
+    byId('exit-room').textContent = '离开房间'
+    hall.querySelectorAll<HTMLElement>('.party-players div').forEach((node,i)=>{
+      const member = room.characters[i]
+      node.querySelector('i')!.style.backgroundColor = member ? appearance(member).cloth : 'transparent'
+      node.querySelector('span')!.textContent = (i===0?'房主':'队友')+(i===seat?' · 我':'')
+      node.querySelector('b')!.textContent = !member ? '等待加入' : room.connected[i] ? '已入席' : '重连中'
+    })
+    const invite = byId('invite-info')
+    invite.hidden = !owner || !!room.characters[1]
+    link.value = (host || location.origin)+'/?room='+party.code
+    invite.querySelector('label')!.textContent = host ? '将链接发给同一网络的伙伴' : '仅限本机，另开一个标签页即可联调'
+    byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
+    const full = online && room.connected.every(Boolean)
+    start.disabled = !owner || !full
+    start.textContent = !online ? '正在重连' : !owner ? '等待房主出发' : full ? '并肩出发　↵' : '等待伙伴加入'
+    if (owner && full) start.focus()
+    else if (owner && !invite.hidden) byId('copy-link').focus()
+  }
+
+  function receive(msg: Packet) {
+    if (msg.type==='host') { host=msg.origin; return }
+    if (msg.type==='closed') return finish(msg.message)
+    if (msg.type==='error') {
+      if (!party || !party.online) {
+        if (ticket && msg.message.includes('已在线') && Date.now()<retryUntil) {
+          socket?.close()
+          return
+        }
+        finish(msg.message)
+      } else status.textContent=msg.message
+      return
+    }
+    if (msg.type==='seat') {
+      clearTimeout(timer)
+      retryUntil = 0
+      code.value = ''
+      status.textContent = ''
+      ticket = {code:msg.code,token:msg.token,seat:msg.seat}
+      remember(ticket)
+      return
+    }
+    if (!ticket) return
+    if (msg.type==='room') {
+      party ??= {
+        code:ticket.code, seat:ticket.seat, online:true, room:msg,
+        send(type,input) {
+          if (socket?.readyState!==WebSocket.OPEN || !party?.online) return
+          socket.send(JSON.stringify(input ? {type,seq:++seq,input} : {type}))
+        },
+      }
+      party.online = true
+      party.room = msg
+      if (msg.phase==='lobby') lobby()
+      else party.update?.()
+      return
+    }
+    if (msg.type!=='frame' || !party || msg.round!==party.room.round) return
+    const state = fromMySeat(msg.state,party.seat)
+    if (inBattle) return party.update?.(state)
+    dialog.close()
+    try {
+      inBattle = true
+      enter(party,state)
+    } catch (e) {
+      console.error(e)
+      finish('无法加载战斗场景，请检查 WebGL 支持。')
+    }
+  }
+  function connect() {
+    const url = new URL('/coop',location.href)
+    url.protocol = location.protocol==='https:'?'wss:':'ws:'
+    const channel = socket = new WebSocket(url)
+    timer = window.setTimeout(()=>channel.close(),5500)
+    channel.onopen = () => {
+      if (socket!==channel) return
+      const msg = ticket ? {type:'resume',code:ticket.code,token:ticket.token} :
+        {type:code.value?'join':'create',code:code.value,character}
+      channel.send(JSON.stringify(msg))
+    }
+    channel.onmessage = event => {
+      if (socket===channel) receive(JSON.parse(event.data))
+    }
+    channel.onclose = () => {
+      if (socket!==channel) return
+      clearTimeout(timer)
+      if (!ticket) return finish('房间服务没有响应，请在项目目录运行 npm run coop。')
+      retryUntil ||= Date.now()+30000
+      if (Date.now()>=retryUntil) return finish('重连超时，请重新组队。')
+      if (party) {
+        party.online=false
+        if (inBattle) party.update?.()
+        else lobby()
+      }
+      status.textContent='连接中断，正在恢复席位…'
+      timer=window.setTimeout(connect,1000)
+    }
+  }
+  function requestRoom() {
+    busy(true)
+    status.textContent='正在连接夜市…'
+    connect()
+  }
+  create.onclick = () => { code.value=''; requestRoom() }
+  join.onsubmit = e => { e.preventDefault(); requestRoom() }
+  code.oninput = () => { code.value = code.value.replace(/\D/g,'').slice(0,6) }
+  byId('copy-link').onclick = async () => {
+    link.select()
+    try {
+      await navigator.clipboard.writeText(link.value)
+      status.textContent='邀请链接已复制'
+    } catch {
+      status.textContent='链接已选中，请按 ⌘C 或长按复制'
+    }
+  }
+  start.onclick = () => party?.send('start')
+  byId('exit-room').onclick = byId('dismiss').onclick = exit
+  dialog.oncancel = e => { e.preventDefault(); exit() }
+  open.onclick = () => menu()
+  const url = new URL(location.href)
+  const invite = url.searchParams.get('room')
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  if (web && invite && /^\d{6}$/.test(invite)) {
+    code.value=invite
+    url.searchParams.delete('room')
+    history.replaceState(null,'',url)
+    menu()
+  } else if (web && navigation?.type==='reload' && (ticket=readTicket())) {
+    menu('正在恢复席位…')
+    retryUntil=Date.now()+30000
+    busy(true)
+    connect()
+  }
+  return {dialog,open,exit}
+}

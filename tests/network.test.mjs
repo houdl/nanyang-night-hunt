@@ -1,0 +1,134 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { duplexPair } from 'node:stream'
+import { setImmediate as flush } from 'node:timers/promises'
+import { WebSocket } from 'ws'
+import { attachCoop, inviteOrigin } from '../server/network.mjs'
+
+const origin = 'http://localhost:4173'
+
+// 只把操作系统的 TCP 连接换成内存字节流，交给真实 HTTP 解析器和 ws 完成升级与收发。
+function service(t) {
+  const http = createServer()
+  const dispose = attachCoop(http)
+  t.after(dispose)
+  return async (from = origin) => {
+    const ws = new WebSocket('ws://localhost:4173/coop', {
+      origin: from,
+      createConnection() {
+        const [client, server] = duplexPair()
+        http.emit('connection', server)
+        return client
+      },
+    })
+    const messages = []
+    ws.on('message', data => messages.push(JSON.parse(data.toString())))
+    await once(ws, 'open')
+    await flush()
+    return {
+      ws, messages,
+      last: type => messages.findLast(packet => packet.type === type),
+      send(type, fields) { ws.send(JSON.stringify({ type, ...fields })) },
+      async drop() {
+        ws.close()
+        await once(ws, 'close')
+        await flush()
+      },
+    }
+  }
+}
+
+test('邀请链接仅在对外监听时使用局域网地址，远程域名保持原样', () => {
+  const interfaces = () => ({
+    lo: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+    en0: [{ family: 'IPv4', internal: false, address: '192.168.1.28' }],
+  })
+  assert.equal(inviteOrigin(origin, '127.0.0.1', interfaces), null)
+  assert.equal(inviteOrigin(origin, '0.0.0.0', interfaces), 'http://192.168.1.28:4173')
+  assert.equal(inviteOrigin(origin, '::', () => ({})), null)
+  assert.equal(inviteOrigin('https://game.example', '::', interfaces), 'https://game.example')
+})
+
+test('HTTP Upgrade 只接受同源连接，非法消息关闭当前连接', async t => {
+  const connect = service(t)
+  await assert.rejects(connect('http://localhost:8080'), /403/)
+  await assert.rejects(connect(''), /403/)
+  const good = await connect()
+  assert.equal(good.last('host').type, 'host')
+  for (const [bad, code] of [['{', 1007], [Buffer.from('{}'), 1008]]) {
+    const { ws } = await connect()
+    const closing = once(ws, 'close')
+    ws.send(bad)
+    const [status] = await closing
+    assert.equal(status, code)
+  }
+  good.send('create')
+  await flush()
+  assert.equal(good.last('room').phase, 'lobby')
+  await good.drop()
+})
+
+test('双端通过 WebSocket 入场、破阵、断线重连并收到相同胜利结算', async t => {
+  // 驱动真实服务端的 60Hz 时钟，避免依赖机器帧率和几十秒的墙钟等待。
+  t.mock.timers.enable({ apis: ['Date','setInterval'], now: 1000 })
+  t.mock.method(performance, 'now', () => Date.now())
+  const connect = service(t)
+  const host = await connect()
+  let guest = await connect()
+  host.send('create')
+  await flush()
+  const { code } = host.last('seat')
+  guest.send('join', { code })
+  await flush()
+  assert.deepEqual(host.last('room').connected, [true, true])
+  host.send('start')
+  await flush()
+  assert.equal(guest.last('room').phase, 'intro')
+  for (const peer of [host, guest]) peer.send('ready')
+  await flush()
+  assert.equal(host.last('room').phase, 'ready')
+
+  const state = () => host.last('frame').state
+  for (let seq=0; seq<900 && state().status==='playing'; seq++) {
+    const { player, partner, boss } = state()
+    // 模拟两名玩家各自瞄准并追击。只提交方向与按键，不直接改血量和坐标。
+    for (const [peer, actor] of [[host,player], [guest,partner]]) {
+      const dx=boss.x-actor.x, dz=boss.z-actor.z, distance=Math.hypot(dx,dz)
+      peer.send('input', { seq, input: {
+        x: distance>1.4 ? dx/distance : 0, z: distance>1.4 ? dz/distance : 0,
+        attack:true, dash:seq===0, dodge:false, counter:false,
+      } })
+    }
+    await flush()
+    t.mock.timers.tick(50)
+    await flush()
+    assert.deepEqual(host.last('frame'), guest.last('frame'))
+    if (seq === 20) {
+      const { token } = guest.last('seat')
+      await guest.drop()
+      assert.deepEqual(host.last('room').connected, [true,false])
+      const paused = state().time
+      t.mock.timers.tick(1200)
+      await flush()
+      guest = await connect()
+      guest.send('resume', { code, token })
+      await flush()
+      assert.equal(guest.last('seat').seat, 1)
+      assert.equal(guest.last('frame').state.time, paused)
+      assert.deepEqual(host.last('room').connected, [true,true])
+    }
+  }
+
+  assert.equal(state().status, 'won')
+  assert.equal(state().boss.hp, 0)
+  assert.equal(host.last('room').phase, 'settled')
+  assert.deepEqual(host.last('room'), guest.last('room'))
+  const events = host.messages.flatMap(msg => msg.type==='frame' ? msg.state.events : [])
+  for (const type of ['break','won']) assert.equal(events.filter(e=>e.type===type).length,1)
+  guest.send('leave')
+  await flush()
+  assert.equal(host.messages.at(-1).type, 'closed')
+  await Promise.all([guest.drop(), host.drop()])
+})

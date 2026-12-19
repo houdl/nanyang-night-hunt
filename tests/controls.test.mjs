@@ -81,3 +81,17 @@ test('触控板横滑旋转镜头，捏合缩放留给浏览器', t => {
   assert.equal(swipe(false),false)
   assert.ok(pad.yaw<0)
 })
+
+test('双人从同侧近战时侧移镜头，手动走位期间保持方向', t => {
+  const {pad,key} = setup(t)
+  const tick = () => pad.frameMelee(-.58,1.1,1/60,{x:.58,z:1.1})
+  for (let i=0;i<110;i++) tick()
+  const angle = pad.yaw
+  for (const x of [-.58,.58]) {
+    const separation = x*Math.cos(angle)-1.1*Math.sin(angle)
+    assert.ok(Math.abs(separation)>.85)
+  }
+  key('KeyW')
+  tick()
+  assert.equal(pad.yaw,angle)
+})
