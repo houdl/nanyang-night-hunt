@@ -1,13 +1,23 @@
+import { defineConfig, loadEnv } from 'vite'
 import { attachCoop } from './server/network.mjs'
 
-function connect({ httpServer }) {
-  if (httpServer) attachCoop(httpServer)
-}
+export default defineConfig(({ mode }) => {
+  const { NIGHT_HUNT_FUNNEL_HOST: host } = loadEnv(mode, process.cwd(), 'NIGHT_HUNT_')
+  if (host && !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(host)) {
+    throw new Error('NIGHT_HUNT_FUNNEL_HOST 需要完整的 Funnel 主机名，不含协议、端口或路径')
+  }
+  const allowedHosts = host ? [host] : []
+  function connect({ httpServer }) {
+    if (httpServer) attachCoop(httpServer, host)
+  }
 
-export default {
-  plugins: [{
-    name: 'night-hunt-rooms',
-    configureServer: connect,
-    configurePreviewServer: connect,
-  }],
-}
+  return {
+    server: { allowedHosts },
+    preview: { allowedHosts },
+    plugins: [{
+      name: 'night-hunt-rooms',
+      configureServer: connect,
+      configurePreviewServer: connect,
+    }],
+  }
+})

@@ -104,7 +104,8 @@ export function setupParty(character: Character, enter: (party:Party,first:Battl
     const invite = byId('invite-info')
     invite.hidden = !owner || !!room.characters[1]
     link.value = (host || location.origin)+'/?room='+party.code+(room.stage===2?'&stage=2':'')
-    invite.querySelector('label')!.textContent = host ? '将链接发给同一网络的伙伴' : '仅限本机，另开一个标签页即可联调'
+    invite.querySelector('label')!.textContent = !host ? '仅限本机，另开一个标签页即可联调' :
+      location.protocol === 'https:' ? '将邀请链接发给队友' : '将链接发给同一网络的伙伴'
     byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
     const full = online && room.connected.every(Boolean)
     start.disabled = !owner || !full

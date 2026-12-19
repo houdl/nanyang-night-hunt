@@ -2,6 +2,15 @@
 
 **前两关均已开放双人房。** 营地按 T 进入村口夜市房间，按 G → T 则进入[雨后巷道](09-m2-alley.md)。两名真人使用马来剑客，可在同一电脑用两个标签页联调，也可在同一局域网用两台设备试玩。启动、邀请与回归步骤见[双人协战指南](07-m1-5-coop.md)。
 
+## 用 Tailscale Funnel 邀请异地队友
+
+1. 在项目根目录的 `.env.local` 中设置 `NIGHT_HUNT_FUNNEL_HOST=hunt.example.ts.net`，把示例替换成自己的完整 Funnel 主机名。只填域名，省略协议、端口和路径。此文件不提交到 Git。
+2. 开发联调时运行 `npm run dev -- --strictPort`，确认 Vite 正在监听 5173，另开终端运行 `tailscale funnel 5173`。公开演示建议先运行 `npm run build`，再用 `npm run preview -- --strictPort` 和 `tailscale funnel 4173`。选一个模式即可。两者都提供房间服务，纯静态文件服务无法处理 `/coop`。
+3. 房主打开 Funnel 显示的 HTTPS 地址，按 **G → T → Return** 创建第二关房间，将邀请链接发给队友。房主从本机回环地址打开时，生成的邀请链接无法用于公网入场。
+4. [Funnel](https://tailscale.com/docs/reference/tailscale-cli/funnel) 会开放公网访问。演示结束后在前台 Funnel 终端按 **Ctrl+C** 停止转发。切换配置前先结束房间，服务重启会清空房间。
+
+Vite 仅额外允许配置的完整主机名。Funnel 在本机终止 TLS，房间服务只在连接来自回环地址、Host 与 HTTPS Origin 均匹配配置时接受该转发。其他连接沿用原有的同源检查。
+
 ## 当前房间流程
 
 房间保存在启动服务的 Node.js 进程中。房主占 0 号席位，队友占 1 号席位。六位房间码仅用于寻找同一服务中的空位。创建与加入时服务端只接受合法的衣装、肤色与武器色号，统一使用剑客职业。

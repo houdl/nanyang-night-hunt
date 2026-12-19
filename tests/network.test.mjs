@@ -10,15 +10,16 @@ import { attachCoop, inviteOrigin } from '../server/network.mjs'
 const origin = 'http://localhost:4173'
 
 // 只把操作系统的 TCP 连接换成内存字节流，交给真实 HTTP 解析器和 ws 完成升级与收发。
-function service(t) {
+function service(t, funnelHost) {
   const http = createServer()
-  const dispose = attachCoop(http)
+  const dispose = attachCoop(http, funnelHost)
   t.after(dispose)
-  return async (from = origin) => {
-    const ws = new WebSocket('ws://localhost:4173/coop', {
+  return async (from = origin, host = 'localhost:4173', address = '127.0.0.1') => {
+    const ws = new WebSocket('ws://' + host + '/coop', {
       origin: from,
       createConnection() {
         const [client, server] = duplexPair()
+        server.remoteAddress = address
         http.emit('connection', server)
         return client
       },
@@ -49,6 +50,22 @@ test('邀请链接仅在对外监听时使用局域网地址，远程域名保�
   assert.equal(inviteOrigin(origin, '0.0.0.0', interfaces), 'http://192.168.1.28:4173')
   assert.equal(inviteOrigin(origin, '::', () => ({})), null)
   assert.equal(inviteOrigin('https://game.example', '::', interfaces), 'https://game.example')
+})
+
+test('Funnel 只允许本机代理转发指定域名的 HTTPS 同源连接，邀请保留公网地址', async t => {
+  const domain = 'hunt.example.ts.net'
+  const from = 'https://' + domain
+  const connect = service(t, domain)
+  await assert.rejects(service(t)(from, domain), /403/)
+  await assert.rejects(connect(from, 'localhost:4173'), /403/)
+  await assert.rejects(connect('https://other.example.ts.net', domain), /403/)
+  await assert.rejects(connect(from, domain, '192.168.1.28'), /403/)
+  const host = await connect(from, domain)
+  assert.equal(host.last('host').origin, from)
+  host.send('create', {stage:2})
+  await flush()
+  assert.equal(host.last('room').stage, 2)
+  await host.drop()
 })
 
 test('HTTP Upgrade 只接受同源连接，非法消息关闭当前连接', async t => {

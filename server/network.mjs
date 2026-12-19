@@ -17,14 +17,17 @@ export function inviteOrigin(origin, binding, interfaces = networkInterfaces) {
 }
 
 // 同一 HTTP 端口提供网页与游戏连接。其他 upgrade 事件由 Vite 热更新等服务处理。
-export function attachCoop(http) {
+export function attachCoop(http, funnelHost) {
   const rooms = createRooms()
   const sockets = new WebSocketServer({ noServer:true, maxPayload:2048, perMessageDeflate:false })
   function upgrade(request, socket, head) {
     if (request.url !== '/coop') return
-    const origin = request.headers.origin
-    const expected = (request.socket.encrypted ? 'https://' : 'http://') + request.headers.host
-    if (origin !== expected || sockets.clients.size >= 220) {
+    const { origin, host } = request.headers
+    const expected = (request.socket.encrypted ? 'https://' : 'http://') + host
+    // Funnel 在本机终止 TLS。只给回环连接且 Host 与 HTTPS 来源都匹配的代理放行。
+    const viaFunnel = funnelHost && host === funnelHost && origin === 'https://' + funnelHost &&
+      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(socket.remoteAddress)
+    if (!host || (origin !== expected && !viaFunnel) || sockets.clients.size >= 220) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
