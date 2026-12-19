@@ -1,0 +1,23 @@
+{
+  "name": "nanyang-night-hunt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "《南洋夜狩》首篇章《珍尼湖龙影》 · 浏览器 3D 协战游戏原型",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build && node scripts/standalone.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "8.0.16"
+  }
+}
