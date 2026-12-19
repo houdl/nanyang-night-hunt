@@ -65,12 +65,20 @@ const groundFragment=`
       float knot=abs(cell.x)+abs(cell.y);
       glyph=(.73*line(knot-.5,.024)+line(length(abs(cell)-vec2(0.,.5))-.071,.02))
         *(1.-smoothstep(.79,.89,r))+line(abs(r-.91)-.04*crest,.008);
-    }else{
+    }else if(data.x<3.5){
       tint=vec3(.035,.92,.39);
       float lotus=abs(cos(4.*a));
       glyph=line(r-.22-.57*lotus,.005)+.73*line(r-.27-.59*lotus,.006)
         +.87*line(r-.91+.04*crest,.007);
       haze+=.17*(1.-r)*(.73+.27*sin(9.*r+phase));
+    }else{
+      // 毒雾用三股酸黄涡流与锯齿外沿，和回春雾的青绿莲纹区分。
+      float spiral=abs(fract(.47746*a-r*.96+phase*.095)-.5);
+      float saw=abs(fract(2.86479*a)-.5);
+      glyph=line(spiral-.13,.016)*smoothstep(.12,.41,r)*(1.-smoothstep(.65,.88,r))
+        +line(r-.91+.18*saw,.012)+line(r-.206,.012);
+      tint=mix(vec3(.081,.18,.027),vec3(.76,.99,.013),clamp(spiral+glyph+rim,0.,1.));
+      haze+=.12*(1.-r);
     }
     if(dot(world,world)>${(ARENA_RADIUS**2).toFixed(6)}) discard;
     float ink=clamp(glyph*.61+rim,0.,1.);
@@ -134,8 +142,11 @@ const sparkFragment=`
       glow=line(frame,.86);
       core=.86*line(frame-.71,.035)+.95*line(d.x+abs(p.y-.1)*1.7-.56,.064)
         +.9*line(p.x,.06)*line(d.y,.56);
-    }else{
+    }else if(data.x<6.5){
       glow=.72*exp(-5.*r*r);
+    }else{
+      glow=.54*line(r-.72,.069)+.28*exp(-2.8*r*r);
+      core=.69*line(length(p-vec2(-.26,.31)),.13);
     }
     gl_FragColor=vec4(tint*(glow+.81*core)+vec3(.76*core),data.y);
   }`
@@ -169,11 +180,12 @@ const wardFragment=`
     gl_FragColor=vec4(tint,alpha*data.x);
   }`
 
-export const sprite={ orb:0,beam:1,leaf:2,heal:3,mark:4,charm:5,mist:6 }
-const glyph={ bind:0,thunder:1,net:2,mist:3 }
+export const sprite={ orb:0,beam:1,leaf:2,heal:3,mark:4,charm:5,mist:6,bubble:7 }
+const glyph={ bind:0,thunder:1,net:2,mist:3,venom:4 }
 
 export function createSpellBatches(scene) {
-  const ground=batch(scene,'allyFields',4,new T.CircleGeometry(1,80).rotateX(-Math.PI/2),groundVertex,groundFragment,false)
+  // 两位药师可以在上一团毒雾消散前再次触发三连击。
+  const ground=batch(scene,'allyFields',10,new T.CircleGeometry(1,80).rotateX(-Math.PI/2),groundVertex,groundFragment,false)
   ground.renderOrder=-4
   const sparks=batch(scene,'allySparks',640,new T.PlaneGeometry(),sparkVertex,sparkFragment)
   sparks.renderOrder=2

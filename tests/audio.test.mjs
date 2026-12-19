@@ -67,6 +67,7 @@ test('挥空只有风声，按住连斩每刀只响一次，第三刀命中触�
 test('三种远程普攻只在弹体离手时播放专属音效，命中时再播打击声', () => {
   for (const [job, sound] of [['bomoh','kindle'], ['ranger','blowpipe'], ['healer','seed']]) {
     const state = createBattle({ job })
+    Object.assign(state.boss, { z:0, action:'stunned', duration:2 })
     const effects = []
     const cue = combatCues(id => effects.push(id))
     for (let i=0; i<36; i++) {
@@ -119,10 +120,10 @@ test('雨巷拉绳后依次响起铺沙、预警、湿滑和撞地声', () => {
   assert.deepEqual(effects, ['sand', 'warning', 'slide', 'slip'])
 })
 
-test('七招各有预警和释放音色，范围技只按施放事件播放，双滑按起滑动作播放', () => {
+test('八招各有预警和释放音色，范围技只按施放事件播放，双滑按起滑动作播放', () => {
   const tells = new Set(), releases = new Set()
-  for (const skill of ['slam', 'curse', 'claws', 'spin', 'jets', 'rush', 'return']) {
-    const state = ['slam', 'curse', 'claws'].includes(skill) ? createBattle() : createAlleyBattle()
+  for (const skill of ['slam', 'curse', 'claws', 'blink', 'spin', 'jets', 'rush', 'return']) {
+    const state = ['slam', 'curse', 'claws', 'blink'].includes(skill) ? createBattle() : createAlleyBattle()
     const effects = []
     const cue = combatCues((id, pan, gain, pitch) => effects.push({ id, pan, gain, pitch }))
     Object.assign(state.boss, { action: 'windup', skill, x: -2 })
@@ -149,8 +150,68 @@ test('七招各有预警和释放音色，范围技只按施放事件播放，�
     cue(structuredClone(state), 0)
     assert.equal(effects.length, count, skill)
   }
-  assert.equal(tells.size, 7)
-  assert.equal(releases.size, 7)
+  assert.equal(tells.size, 8)
+  assert.equal(releases.size, 8)
+})
+
+test('预判扑击提高警音，开始蓄力后不随每帧位置变化重复触发', () => {
+  const state = createBattle()
+  const pitches = []
+  const cue = combatCues((id, pan, level, pitch) => {
+    if (id === 'warning') pitches.push(pitch)
+  })
+  for (const predicted of [false,true]) {
+    state.boss.action='chase'
+    cue(state,0)
+    Object.assign(state.boss,{ action:'windup',predicted })
+    cue(state,0)
+    state.boss.targetX+=1
+    cue(structuredClone(state),0)
+  }
+  assert.equal(pitches.length,2)
+  assert.ok(pitches[1]>pitches[0])
+})
+
+test('蓄力火符延后发射并以爆炸取代命中声，毒箭与毒雾持续伤害不会重复播放打击声', () => {
+  for (const [job,shot] of [['bomoh','kindle'],['ranger','blowpipe'],['healer','seed']]) {
+    const state=createBattle({job})
+    Object.assign(state.boss,{z:0,action:'stunned',duration:7})
+    const sounds=[]
+    const cue=combatCues((id,pan,gain,pitch)=>sounds.push({id,pitch,progress:state.player.progress}))
+    let ticks=0
+    for (let i=0;i<300;i++) {
+      stepBattle(state,{...idle,attack:state.player.combo<3},1/60)
+      ticks+=state.events.filter(e=>e.ability==='venom' || e.ability==='poison').length
+      cue(state,0)
+    }
+    const fire=job==='bomoh'
+    assert.deepEqual(sounds.map(s=>s.id),[shot,'hit',shot,'hit',shot,fire?'burst':'hit'])
+    if (fire) {
+      assert.ok(sounds[4].progress>=.66 && sounds[4].pitch<sounds[0].pitch)
+    } else assert.equal(ticks,3)
+  }
+})
+
+test('超距提示无声，暗影盾拦截声跟随阻挡位置，火符范围爆炸保留另一席的直接命中', () => {
+  const state=createDuoBattle('bomoh','bomoh')
+  const sounds=[]
+  const cue=combatCues((id,pan,gain) => sounds.push({id,pan,gain}))
+  state.events=[
+    {type:'range',seat:0,target:'player'},
+    {type:'block',target:'boss',x:-3,z:1},
+  ]
+  cue(state,0)
+  assert.deepEqual(sounds.map(s=>s.id),['block'])
+  assert.ok(sounds[0].pan<0)
+  sounds.length=0
+  const hit={type:'hit',target:'boss',ability:'fire',seat:0}
+  state.events=[
+    {...hit,seat:1}, hit, {...hit,bossId:1},
+    {...hit,type:'burst',x:3,z:0},
+  ]
+  cue(state,0)
+  assert.deepEqual(sounds.map(s=>s.id),['burst','hit'])
+  assert.ok(sounds[0].pan>0 && sounds[0].gain>sounds[1].gain)
 })
 
 test('同一快照可结算双鬼不同的落点，格挡时降低招式音量且保留回锋声', () => {

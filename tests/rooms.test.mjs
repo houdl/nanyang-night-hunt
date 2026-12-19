@@ -225,6 +225,35 @@ test('两只小鬼先后扑击，各自的伤害、窃能与掉落都同步到�
   }
 })
 
+test('两端看到同一只灵宠俯冲，断线冻结后能继续一次拾取，回能归失主',()=>{
+  const {a,b,tick,peer}=session()
+  a.command('create',{character:{profession:'ranger'}})
+  b.command('join',{code:a.seat.code,character:{profession:'ranger'}})
+  a.command('start')
+  a.command('ready')
+  b.command('ready')
+  for(let i=0;i<240 && !a.state.partner.petTarget;i++){
+    a.input(i,{attack:i===0 || a.state.boss.stolen>0})
+    b.input(i,{attack:i===0 || a.state.twin.stolen>0})
+    tick(3)
+  }
+  assert.equal(a.state.partner.petTarget.key,'twinOrb')
+  assert.deepEqual(a.state,b.state)
+  const {code,token}=b.seat
+  const progress=b.state.partner.petTarget.progress
+  b.disconnect()
+  tick(60)
+  const back=peer()
+  back.command('resume',{code,token})
+  assert.equal(back.state.partner.petTarget.progress,progress)
+  tick(72)
+  assert.deepEqual(a.state,back.state)
+  assert.equal(back.state.partner.petTarget,undefined)
+  assert.equal(a.state.twinOrb,null)
+  const pickups=eventsOf(back).filter(e=>e.type==='pickup'&&e.bossId===1)
+  assert.deepEqual(pickups.map(e=>[e.seat,e.amount]),[[1,RULES.stealAmount]])
+})
+
 test('掉线时冻结所有人，以私有令牌恢复，拒绝在线抢位、重复令牌和离线期间的指令', () => {
   const { a, b, ready, peer, tick, advance } = session()
   ready()

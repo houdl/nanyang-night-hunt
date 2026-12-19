@@ -1,0 +1,55 @@
+#camp-pet { padding:8px 1px; white-space:nowrap; letter-spacing:.02em }
+#camp-pet span { color:#92e1d3; font:600 12px system-ui; border-bottom:1px solid #82cebd77 }
+#camp-pet:hover span { color:#fff6d6 }
+#pet-journal {
+  margin:auto; padding:0; width:min(780px,94vw); max-height:94svh;
+  background:linear-gradient(120deg,#0e2e38,#041723 80%); border:1px solid #d2aa65a8;
+  box-shadow:inset 0 0 0 5px #061923,inset 0 0 0 6px #debd7d30,0 18px 70px #0008;
+  color:#fff1cd;
+}
+#pet-journal::backdrop { background:#000c16ca; backdrop-filter:blur(6px) }
+.journal-close { position:absolute; right:8px; top:8px; z-index:1; width:40px; height:40px; color:var(--gold) }
+.journal-body { display:grid; grid-template-columns:42% 1fr; padding:8px }
+.journal-pet {
+  display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0;
+  background:radial-gradient(ellipse,#2270758c,transparent 68%); border-right:1px solid #e4c5872b;
+}
+#journal-owner,#journal-switch { color:var(--gold); font:14px var(--serif); letter-spacing:.12em }
+#journal-title { font-size:clamp(22px,3vw,30px); margin:9px 0 0; letter-spacing:.1em }
+.journal-model { position:relative; width:100%; height:234px }
+.journal-model canvas { cursor:grab }
+.journal-model canvas:active { cursor:grabbing }
+.journal-gift { font-size:14px; color:#b3e4db }
+#journal-switch { font-size:13px; margin-top:8px; min-height:34px; padding:3px 10px; border:1px solid #eac77850 }
+.journal-lessons { padding:36px 30px 24px }
+.journal-head { display:flex; align-items:center; justify-content:space-between }
+.journal-head h3 { margin:0; font:700 21px var(--serif); letter-spacing:.12em }
+.journal-head strong { font-size:13px; color:#9cdecf }
+#journal-track { display:flex; gap:5px; margin:12px 0 }
+#journal-track i { height:4px; flex:1; background:#72888b47 }
+#journal-track .learned { background:#7fe6c6; box-shadow:0 0 9px #63e8cb4f }
+#journal-list h4 { margin:18px 0 6px; color:var(--gold); font:600 15px var(--serif); letter-spacing:.16em }
+#journal-list p { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid #94e6e21c; font-size:14px; color:#cededd }
+#journal-list b { font-weight:400; color:#90a4ab; text-align:right }
+#journal-list .learned b { color:#9be7ce; font-weight:600 }
+#journal-note { color:#a2bcbd; margin-top:16px; font-size:13px; line-height:1.6 }
+@media(max-width:680px) {
+  .journal-body { grid-template-columns:1fr }
+  .journal-pet { border:0; padding:12px 0 3px }
+  .journal-model { height:136px }
+  .journal-lessons { padding:16px 14px }
+  #journal-list p { font-size:13px; padding:6px 0 }
+  #journal-list h4 { margin:12px 0 4px }
+  #journal-note { margin-top:10px }
+}
+@media(max-height:500px) and (min-width:620px) {
+  .journal-body { grid-template-columns:39% 1fr }
+  .journal-model { height:140px }
+  .journal-pet,.journal-lessons { padding:11px 16px }
+  .journal-head { margin-right:30px }
+  .journal-head h3 { font-size:17px }
+  #journal-track { margin:6px 0 }
+  #journal-list p { font-size:12px; padding:3px 0 }
+  #journal-list h4 { margin:8px 0 2px }
+  #journal-note { font-size:12px; margin-top:9px }
+}

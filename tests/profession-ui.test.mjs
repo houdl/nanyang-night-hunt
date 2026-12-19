@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { professions } from '../src/game/character.ts'
-import { createBattle, KITS, stepBattle } from '../src/game/combat.ts'
-import { actionList, guide, symbols } from '../src/ui/skills.ts'
+import { createBattle, KITS, RULES, stepBattle } from '../src/game/combat.ts'
+import { actionList, guide, rangeHint, symbols } from '../src/ui/skills.ts'
+import { toyolIntent } from '../src/ui/enemies.ts'
 
 test('四职业的技能键位、名称、消耗和冷却对应实战配置，图标各自独立', () => {
   const icons = new Set()
@@ -51,4 +52,60 @@ test('触控提示使用技能名，非剑客不提示格挡或突进，四职�
       assert.doesNotMatch([...Object.values(keys), ...Object.values(touch)].join(''), /回锋|格挡|踏影|突进|连斩/)
     }
   }
+})
+
+test('营地和技能说明区分第三击，射程内和破阵期间不提示靠近', () => {
+  const third = { bomoh: /蓄力/, ranger: /毒.*3 秒/, healer: /3 秒.*毒雾|毒雾.*3 秒/ }
+  for (const { id, description } of professions) {
+    const kit = KITS[id]
+    const [attack, q, e] = actionList(id, kit)
+    if (id !== 'pendekar') {
+      assert.match(description, third[id])
+      assert.match(attack.tip, third[id])
+    }
+    assert.ok(attack.tip.includes(kit.range + ' 米'))
+    assert.equal(q.tip.startsWith(RULES.castRange + ' 米'), id === 'bomoh')
+    assert.equal(e.tip.startsWith(RULES.castRange + ' 米'), id === 'bomoh' || id === 'ranger')
+    const { player, boss } = createBattle({ job: id })
+    boss.z = player.z - kit.range
+    assert.equal(rangeHint(player, boss, 0), '')
+    boss.z -= .01
+    assert.ok(rangeHint(player, boss, 0).includes(kit.range + ' 米'))
+    assert.equal(rangeHint(player, boss, 3), '')
+  }
+})
+
+test('技能超距单独提示，靠近后切回普攻射程，暗影护盾只提示远程穿盾距离', () => {
+  const state = createBattle({ job: 'ranger' })
+  const { player, boss } = state
+  boss.z = player.z - RULES.castRange - 1
+  stepBattle(state, { x: 0, z: 0, dash: true }, 1 / 60)
+  const event = state.events.find(e => e.type === 'range')
+  assert.ok(event)
+  assert.ok(rangeHint(player, boss, 0, event).includes(RULES.castRange + ' 米'))
+  boss.z = player.z - RULES.castRange
+  assert.match(rangeHint(player, boss, 0, event), /吹箭/)
+  boss.ward = 1.5
+  assert.match(rangeHint(player, boss, 0, { type: 'block' }), /被挡.*穿盾/)
+  boss.z = player.z - RULES.attackRange
+  assert.equal(rangeHint(player, boss, 0), '')
+  player.hp = 0
+  boss.z = -6
+  assert.equal(rangeHint(player, boss, 0), '')
+})
+
+test('双鬼闪现、预判预警和剩余时间独立于超距、狂暴、护盾与中毒', () => {
+  const { boss, player } = createBattle({ job: 'healer' })
+  Object.assign(boss, {
+    action: 'windup', skill: 'blink', targetSeat: 1, duration: 1, progress: .4,
+    enraged: true, ward: 1, poison: 2,
+  })
+  assert.match(rangeHint(player, boss, 0), /穿盾/)
+  assert.equal(toyolIntent(boss, true, 0), '闪现偷袭 0.6 秒')
+  delete boss.skill
+  boss.predicted = true
+  assert.equal(toyolIntent(boss, true, 0), '预判队友 0.6 秒')
+  assert.equal(toyolIntent(boss, false, 0), '预判扑击 0.6 秒')
+  boss.action = 'chase'
+  assert.equal(toyolIntent(boss, false, 0), '狂暴追猎')
 })

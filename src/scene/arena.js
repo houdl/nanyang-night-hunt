@@ -4,6 +4,8 @@ import { createShade, createSwordsman, createToyol } from './fighters.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
 import { contactShadow, disposeModel, groundRing, guardShield } from './surfaces.js'
 import { createImpacts } from './impacts.js'
+import { createSpirit } from './spirit.js'
+import { petFor } from '../game/petPlans.ts'
 import { createProfessionEffects, spellColor } from './professionEffects.js'
 import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
@@ -12,6 +14,7 @@ import { ALLEY, RULES, isAreaSkill } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
 const gold = 0xffdb81, jade = 0x68ffec, red = 0xff573f
+const shadowColor = 0xbd74ff
 // 首关双鬼的槽位序号对应战斗状态中的 targetBoss 和事件 bossId。
 const twins = [
   { key:'boss', orb:'orb', variant:'gold', tint:0xffbd4a, danger:red, edge:0xff9470 },
@@ -174,6 +177,11 @@ function bossEffects(scene, style, reduced, alley) {
   const area=createSkillEffects(scene,style,reduced,alley)
   const {mark,halo,shadow}=actorMark(scene,style.tint)
   mark.name=style.key+'Mark'
+  const ward=!alley && guardShield(shadowColor,true)
+  if(ward){
+    ward.name=style.key+'Ward'
+    mark.add(ward)
+  }
   const rage=floor(mark,new T.RingGeometry(.79,.87,32),red,.06)
   const stun=floor(mark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,alley ? 2.25 : 1.89)
   const orb = new T.Group()
@@ -195,11 +203,16 @@ function bossEffects(scene, style, reduced, alley) {
     const alive=b?.hp>0
     telegraph(!pose && alive ? b : null)
     area(!pose && alive ? b : null)
+    if(ward)ward.visible=alive && !pose && b.ward>0
     mark.visible=!!b && size>0 && (!pose || pose.descent>0)
     if(!mark.visible)return
     mark.position.set(b.x,0,b.z)
     halo.visible=alive && (!pose || pose.split>.85)
     const lift=pose?.altitude ?? (alley ? 0 : jumpHeight(b))
+    if(ward && ward.visible){
+      ward.position.y=.94+lift
+      ward.material.uniforms.phase.value=reduced ? .51 : (time*1.22)%1
+    }
     shadow.material.uniforms.strength.value=size/(1+lift*1.9)
     shadow.scale.setScalar(1+lift*.23)
     rage.visible=b.enraged && alive
@@ -228,11 +241,13 @@ function targetMarker(scene,reduced) {
 }
 
 // 场景和相机仅消费战斗状态。画布和 WebGL 生命周期由 createArena 管理。
-export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false) {
+export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false, seat=0) {
   const market = alley ? createAlley(scene,reduced) : createMarket(scene)
   const team = createSwordsman(appearance)
   const trail = alley && createOilTrail(scene)
   const other = partnerOutfit && createSwordsman(partnerOutfit)
+  const spirit=createSpirit(petFor(appearance.job,partnerOutfit?.job,seat))
+  const companion=partnerOutfit && createSpirit(petFor(partnerOutfit.job,appearance.job,1-seat),true)
   const styles = other && !alley ? twins : [single]
   const enemies = styles.map(style=>{
     const model = alley ? createMinyak() : createToyol(style.variant)
@@ -252,10 +267,10 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   let previousTime=0
   const clip = new T.Plane()
   market.props.material.clippingPlanes=[clip]
-  scene.add(team.hero)
+  scene.add(team.hero,spirit.actor)
   if (other) {
     other.hero.name='partner'
-    scene.add(other.hero)
+    scene.add(other.hero,companion.actor)
   }
   const center=new T.Vector3()
   let distance=0, pitch=0
@@ -365,6 +380,13 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
         if (ally && allySword) fx.burst(ally,'draw')
       }
     }
+    if(pose && time>=INTRO.sword && previousTime<INTRO.sword){
+      spirit.reset()
+      companion?.reset()
+    }
+    const inShot=!pose || time<INTRO.arrival
+    spirit.update(inShot ? p : null,ally,camera,time,dt,reduced)
+    companion?.update(inShot ? ally : null,p,camera,time,dt,reduced)
     previousTime=time
     if(renderShades) renderShades(state,time,pose)
     if(showTarget){
@@ -386,10 +408,19 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const boss=enemy && state[enemy.style.key]
     if(spells)spells.event(e,time)
     if(type==='bolt')fx.burst({x,z},'bolt',spellColor.thunder)
+    if(type==='burst')fx.burst({x,z},'bolt',spellColor.fire)
+    if(type==='block')fx.burst({x,z,y:.95+(boss ? jumpHeight(boss) : 0)},'guard',shadowColor)
     if(type==='snare')fx.burst({x,z},'pickup',spellColor.net)
     if(type==='absorb')fx.burst({x,z},'guard',spellColor.shield)
-    if(type==='cast' && boss)fx.burst({x,z},alley?'oil':'land',alley ? 0xe478ff :
-      enemy.style.variant==='violet' ? 0xd570ff : 0xffae48)
+    if(type==='cast' && boss){
+      if(e.skill==='blink' && !reduced && previousTime>0){
+        // 事件在本帧绘制前送达，旧模型的位置仍是闪现起点。
+        const from=enemy.actor.position
+        if(Math.hypot(from.x-x,from.z-z)>.75)fx.burst({x:from.x,y:.76,z:from.z},'shatter',shadowColor)
+      }
+      fx.burst({x,z},alley?'oil':'land',alley ? 0xe478ff :
+        enemy.style.variant==='violet' ? 0xd570ff : 0xffae48)
+    }
     if(type==='sand')fx.burst({x,z},'sand')
     if(type==='slip'){fx.burst({x,z},'sand');magic.breakAt({x,z},time)}
     if(type==='shatter')fx.burst({x,z},'shatter')
@@ -419,6 +450,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     distance=previousTime=0
     fx.reset()
     magic.reset()
+    spirit.reset()
+    companion?.reset()
     if(spells)spells.reset()
     if(trail)trail.reset()
     if(showTarget)showTarget(null)
@@ -436,14 +469,15 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
  * @param {ReturnType<typeof import('../game/character.ts').appearance>} appearance
  * @param {ReturnType<typeof import('../game/character.ts').appearance>} [partnerOutfit]
  * @param {boolean} [alley]
+ * @param {0|1} [seat]
  */
-export function createArena(canvas, appearance, partnerOutfit = undefined, alley=false) {
+export function createArena(canvas, appearance, partnerOutfit = undefined, alley=false,seat=0) {
   const renderer = new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(52,1,.08,140)
   const projected=new T.Vector3()
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-  const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced,alley)
+  const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced,alley,seat)
   renderer.localClippingEnabled=true
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight

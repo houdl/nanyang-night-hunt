@@ -9,6 +9,7 @@ const shapes = {
   claws: { kind:2, outer:S.clawRange },
   spin:  { kind:3, outer:S.spinRadius },
   jets:  { kind:4, outer:S.jetLength },
+  blink: { kind:5, outer:S.blinkRadius },
 }
 
 // 局部 +Z 是施招方向。直接用战斗判定的轮廓建面，镂空部分没有像素和深度。
@@ -83,6 +84,15 @@ function warningMaterial(uniforms) {
           } else if(kind==2) {
             float claw=abs(abs(angle+.22*(r/outerRadius-.5))-.47);
             marks+=line(min(claw,abs(angle+.22*(r/outerRadius-.5)))*r,.049,aa)*smoothstep(.51,1.58,r);
+          } else if(kind==5) {
+            // 瞳孔固定在瞬移落点。弯曲的六道倒钩向内收，外沿和安全边界始终不动。
+            vec2 q=p/outerRadius;
+            float eye=abs(q.y)+1.05*q.x*q.x;
+            float pupil=length(q*vec2(2.25,1.));
+            float hooks=abs(fract(.95493*angle+.21*r+phase*.57)-.5);
+            marks+=line(eye-.272,.019,aa*.42)+line(pupil-.162,.037,aa*.49);
+            marks+=line(r-outerRadius*.614,.026,aa)*.78;
+            marks+=line(edge+.96*hooks-.894,.052,aa)+.63*line(edge+1.36*hooks-.61,.041,aa);
           } else {
             float blade=fract(1.27324*angle-.31*r+phase);
             marks+=smoothstep(.62,1.,blade)*smoothstep(.45,2.,r);
@@ -94,6 +104,7 @@ function warningMaterial(uniforms) {
         float pulse=exp(-6.*abs(scan));
         float ink=clamp(rim+trim+.8*marks+.69*pulse,0.,1.);
         vec3 color=mix(base,tip,ink)+.33*rim+.13*pulse;
+        if(kind==5)color=mix(vec3(.135,.003,.20),color,smoothstep(.0,.64,ink+.25));
         float alpha=max(.29+.17*charge+.19*exp(-4.*edge),ink*.97);
         gl_FragColor=vec4(color,alpha*fade);
         #include <colorspace_fragment>
@@ -165,7 +176,14 @@ function ribbons(uniforms) {
           position.setXYZ(n++,x-side*slope,y+crest*(.18+wave*.36+power*1.2),z)
           continue
         }
-        if(!burst) {
+        if(skill==='blink') {
+          const sweep=burst ? eased : 1-t
+          angle=(i+u*.95)*tau/count+sweep*1.32
+          r=S.blinkRadius*(burst ? .24+.75*eased : .88+.12*u)
+          // 先收成低矮门扉，闪现帧从落点拔起六道向外张开的光刃。
+          h=burst ? .23+(1-eased)*(1.8+1.16*u) : .08+.48*t
+          y+=burst ? .8*t : 0
+        } else if(!burst) {
           const half=skill==='claws' ? S.clawHalf : PI
           angle=((i+u)/3-1)*half
           r=shapes[skill].outer
@@ -195,7 +213,7 @@ function ribbons(uniforms) {
           h=.43+.33*u
         }
         const x=r*sin(angle),z=r*cos(angle)
-        const taper=burst && skill!=='curse' ? .91 : 1
+        const taper=skill==='blink' ? (burst ? 1.52-.52*eased : .96-.48*t) : burst && skill!=='curse' ? .91 : 1
         position.setXYZ(n++,x,y,z)
         position.setXYZ(n++,x*taper,y+h*crest,z*taper)
       }
@@ -217,7 +235,7 @@ export function createSkillEffects(scene,style,reduced,alley) {
     charge:{value:0}, release:{value:-1}, fade:{value:1},
   }
   const material=warningMaterial(uniforms)
-  const zones=alley ? ['spin','jets'] : ['slam','curse','claws']
+  const zones=alley ? ['spin','jets'] : ['slam','curse','claws','blink']
   for(const skill of zones) {
     const zone=new T.Mesh(footprint(skill),material)
     zone.name=skill
@@ -239,8 +257,9 @@ export function createSkillEffects(scene,style,reduced,alley) {
     const landing=slam && b.action==='recover' && b.progress*b.duration<.39
     group.visible=isAreaSkill(skill) && (b.action==='windup' || b.action==='pounce' || landing)
     if(!group.visible) return
-    group.position.set(slam ? b.targetX : b.x,0,slam ? b.targetZ : b.z)
-    group.rotation.y=b.yaw
+    const atTarget=slam || skill==='blink'
+    group.position.set(atTarget ? b.targetX : b.x,0,atTarget ? b.targetZ : b.z)
+    group.rotation.y=skill==='blink' ? 0 : b.yaw
     const burst=landing || (!slam && b.action==='pounce')
     const t=landing ? b.progress*b.duration/.39 : airborne ? .74+.26*b.progress :
       slam ? .74*b.progress : b.progress

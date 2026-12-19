@@ -47,6 +47,7 @@
 .party-players b { margin-left:auto; font:14px system-ui; color:#8edec9 }
 .party-players span { font:14px system-ui; color:#d2e1e1; min-width:4em }
 .party-players strong { color:#ffe2a8 }
+.party-players small { display:inline; font:13px var(--serif); letter-spacing:0; margin:0 }
 @media(max-width:390px) {
   .party-players div { gap:7px; font-size:14px }
   .party-players span,.party-players b,#party-skills { font-size:12px }

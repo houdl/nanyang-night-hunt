@@ -34,6 +34,7 @@ export function fromMySeat(state: Battle, seat: Seat) {
       if (!b) continue
       b.targetSeat = swap(b.targetSeat)
       b.stolenSeat = swap(b.stolenSeat)
+      if (b.poisonSeat!==undefined) b.poisonSeat = swap(b.poisonSeat)
     }
     for (const orb of [state.orb, state.twinOrb]) if (orb) orb.seat = swap(orb.seat)
     for (const effect of [...state.shots,...state.fields]) effect.seat = effect.seat===0 ? 1 : 0
@@ -47,6 +48,7 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
   if (fraction >= 1 || previous === next) return next
   const k = Math.max(0, fraction)
   function blend<T extends {x:number, z:number, yaw:number, action:string, progress:number}>(from:T, to:T) {
+    if ('skill' in to && to.skill==='blink' && from.action==='windup' && to.action!=='windup') return to
     const angle = to.yaw - from.yaw
     return {
       ...to,
@@ -56,10 +58,18 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
         ? from.progress+(to.progress-from.progress)*k : to.progress,
     }
   }
+  function blendPlayer(from:Battle['player'],to:Battle['player']) {
+    const p=blend(from,to)
+    const a=from.petTarget, b=to.petTarget
+    if(a && b && a.key===b.key && a.x===b.x && a.z===b.z && b.progress>=a.progress) {
+      p.petTarget={...b,progress:a.progress+(b.progress-a.progress)*k}
+    }
+    return p
+  }
   return {
     ...next,
-    player:blend(previous.player,next.player),
-    partner:previous.partner && next.partner ? blend(previous.partner,next.partner) : next.partner,
+    player:blendPlayer(previous.player,next.player),
+    partner:previous.partner && next.partner ? blendPlayer(previous.partner,next.partner) : next.partner,
     boss:blend(previous.boss,next.boss),
     twin:previous.twin && next.twin ? blend(previous.twin,next.twin) : next.twin,
     shots:next.shots.map(shot=>{

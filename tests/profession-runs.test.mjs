@@ -8,6 +8,21 @@ import {
 const jobs=Object.keys(KITS)
 const idle={x:0, z:0}
 
+test('游侠只绕圈按住 J 时，两个方向都会被小鬼预判截击',()=>{
+  for(const direction of [1,-1]) {
+    const s=createBattle({job:'ranger',opening:true})
+    let hits=0, blink=false
+    for(let i=0;i<60*60 && s.status==='playing';i++){
+      const p=s.player,angle=Math.atan2(p.x,p.z)
+      stepBattle(s,{x:direction*Math.cos(angle),z:-direction*Math.sin(angle),attack:true},1/60)
+      if(s.events.some(e=>e.type==='cast' && e.skill==='blink')) blink=true
+      if(s.events.some(e=>e.type==='hit' && e.target==='player')) hits++
+    }
+    assert.ok(blink && hits>=3)
+    assert.equal(s.status,'lost')
+  }
+})
+
 // 只使用普通玩家能发出的指令，全程不修改血量、位置、冷却或敌人状态。
 function controls(state,p) {
   const b=bosses(state)[p.targetBoss ?? 0]

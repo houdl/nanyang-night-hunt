@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { createSwordsman } from './fighters.js'
+import { createSpirit } from './spirit.js'
 import { contactShadow, disposeModel } from './surfaces.js'
 import { drawLake } from './lake.js'
 
@@ -52,7 +53,7 @@ export function preview(canvas, lake) {
 
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
   const idle={ action:'idle', progress:0 }
-  let figure, job, visible=false, frame=0, last=0, revealAt=null, angle=-.23
+  let figure, spirit, job, visible=false, frame=0, last=0, revealAt=null, angle=-.23
   function render(now=performance.now()) {
     if(!figure || !visible) return
     if(revealAt!==null){
@@ -63,6 +64,7 @@ export function preview(canvas, lake) {
     shade.rotation.z=angle
     figure.hero.rotation.y=angle
     figure.update(idle,reduceMotion.matches ? 0 : now/1000)
+    spirit.preview(now/1000,reduceMotion.matches,camera.right)
     renderer.render(scene,camera)
     last=now
   }
@@ -109,7 +111,15 @@ export function preview(canvas, lake) {
       scene.remove(figure.hero)
       disposeModel(figure.hero)
     }
-    if(job!==config.job) revealAt=performance.now()
+    if(!spirit || job!==config.job) {
+      if(spirit) {
+        scene.remove(spirit.actor)
+        disposeModel(spirit.actor)
+      }
+      spirit=createSpirit(config.job)
+      scene.add(spirit.actor)
+      revealAt=performance.now()
+    }
     job=config.job
     figure=createSwordsman(config,false)
     scene.add(figure.hero)

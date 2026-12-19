@@ -24,19 +24,29 @@
     <div class="track"><i id="ally-bar"></i></div>
     <small id="battle-code"></small>
   </div>
+  <div id="pet-guide" role="note" aria-label="灵宠战斗提示" hidden>
+    <strong><span id="pet-name"></span> <span id="pet-ai" hidden></span></strong>
+    <p id="pet-text"></p>
+  </div>
   <div id="enemy" aria-label="敌方状态">
     <section class="foe">
       <div class="enemy-title"><span class="rage" hidden>狂暴</span><strong>小鬼</strong> <em>TOYOL</em><span class="boss-txt"></span></div>
       <div class="track"><i class="boss-hp"></i></div>
       <div class="track poise"><i class="stagger"></i></div>
       <p class="intent"></p>
-      <p class="debuff" hidden></p>
+      <p class="debuff" hidden>
+        <span class="shadow" hidden></span><span class="marked" hidden></span>
+        <span class="poison" hidden></span><span class="slowed" hidden>减速</span>
+      </p>
     </section>
   </div>
   <div id="battle-tools">
     <button id="pause" aria-label="暂停" title="暂停 / P / Esc"><svg viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="3"/></svg></button>
   </div>
-  <div class="location"><span id="stage-no">壹</span><b id="stage-name">村口夜市</b> <time id="timer">00:00</time></div>
+  <div class="location">
+    <span id="stage-no">壹</span><b id="stage-name">村口夜市</b> <time id="timer">00:00</time>
+    <p id="reach" role="status"></p>
+  </div>
   <div id="hint" role="status"></div>
   <div class="desktop-guide"><kbd>W A S D</kbd> 移动 <b>·</b> <kbd>← →</kbd> 视角 <b>·</b> <kbd>P</kbd> <span id="pause-label">暂停</span></div>
   <div id="stick" aria-label="移动摇杆"><i></i></div>
@@ -63,6 +73,7 @@
     <h2 id="result"></h2>
     <div class="divider"><i></i></div>
     <p id="result-note"></p>
+    <p id="pet-lessons" hidden></p>
     <div id="pause-skills" hidden></div>
     <p id="record"></p>
     <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>

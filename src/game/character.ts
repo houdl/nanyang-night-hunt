@@ -2,11 +2,11 @@ export const professions = [
   { id: 'pendekar', name: '马来剑客', title: 'Pendekar', role: '近战', cloth: 0,
     description: '挥动马来短剑，格挡后迅速反击，突进斩破敌人的防守。' },
   { id: 'bomoh', name: '南洋咒师', title: 'Bomoh', role: '控场', cloth: 3,
-    description: '以火符和阵法牵制敌人，引落雷霆，重创阵中的目标。' },
+    description: '第三道火符蓄力爆开。布阵减速，引雷重创敌群。' },
   { id: 'ranger', name: '婆罗洲游侠', title: 'Borneo Ranger', role: '远程', cloth: 1,
-    description: '从林间射出吹箭，布下藤网拦截猎物，为队友标记弱点。' },
+    description: '第三发吹箭附毒 3 秒。撒网拦截，为队友标记弱点。' },
   { id: 'healer', name: '娘惹药师', title: 'Nyonya Herbalist', role: '支援', cloth: 4,
-    description: '调制热带草药，唤起疗愈薄雾，用叶盾护住身边的队友。' },
+    description: '第三枚草药弹留下 3 秒毒雾。以药雾疗伤，叶盾护身。' },
 ] as const
 
 export const palettes = {

@@ -5,10 +5,11 @@ import type { Ability } from '../game/roles'
 export type PlayEffect = (id:Effect,pan?:number,level?:number,pitch?:number)=>void
 
 type Layer = [sound:Effect, level:number, pitch:number]
-const abilitySounds:Record<Ability,Layer> = {
+const abilitySounds:Record<Ability,Layer|null> = {
   fire:['kindle',1,1], dart:['blowpipe',1,1], herb:['seed',1,1],
   bind:['summon',.44,1.43], thunder:['kindle',1.1,.58], net:['vines',1,1],
   seeker:['blowpipe',1.28,.74], mist:['bloom',1,1], shield:['ward',1,1],
+  poison:null, venom:null,
 }
 
 // 起手保留统一的预警鼓点，用较轻的材质声提示招式。释放声按落点定位。
@@ -16,6 +17,7 @@ const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
   slam:   {pitch:.8,   cue:['summon',.18,1.23], release:[['heavy',.48,.74], ['dodge',.23,1.33]]},
   curse:  {pitch:1.21, cue:['steal',.30,.74],  release:[['break',.39,.71]]},
   claws:  {pitch:1.09, cue:['cackle',.25,1.23], release:[['slash',.82,.69], ['dash',.21,1.31]]},
+  blink:  {pitch:1.43, cue:['vanish',.56,1], release:[['blink',.89,1]]},
   spin:   {pitch:.94,  cue:['slash',.34,.75],  release:[['dash',.51,.72], ['slash',.41,1.42]]},
   jets:   {pitch:.84,  cue:['splash',.28,.74], release:[['splash',.82,1.13]]},
   rush:   {pitch:1.08, cue:['slide',.26,1.4],  release:[['slide',.78,.98], ['dash',.23,1.12]]},
@@ -57,7 +59,7 @@ export function combatCues(play:PlayEffect) {
       const gain=b.targetSeat===1 ? .54 : 1
       if (b.action==='windup') {
         const sound=b.skill && skills[b.skill]
-        play('warning',pan(b),gain,sound?.pitch ?? (b.stealing?1.15:1))
+        play('warning',pan(b),gain,sound?.pitch ?? (b.predicted ? 1.31 : b.stealing ? 1.15 : 1))
         if (sound) layer(sound.cue,pan(b),gain)
       }
       // 滑行在起滑时出声。范围招只听 cast，重砸的跳起与落地相隔约 440 毫秒。
@@ -85,23 +87,32 @@ export function combatCues(play:PlayEffect) {
       const actor=e.seat===1 && partner ? partner : player
       const gain=e.seat===1 ? .53 : 1
       const side=pan(victim)
-      const at=e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : pan(actor)
+      const at=e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : e.target==='boss' ? side : pan(actor)
       switch (e.type) {
-        case 'ability':
-          if (e.ability) layer(abilitySounds[e.ability],at,gain)
+        case 'ability': {
+          const sound=e.ability && abilitySounds[e.ability]
+          if (e.ability==='fire' && actor.charged) play('kindle',at,1.14*gain,.74)
+          else if (sound) layer(sound,at,gain)
           if (e.ability==='seeker') play('ward',at,.46*gain,1.4)
           break
+        }
+        case 'block': play('block',at,gain); break
+        case 'burst': play('burst',at,gain); break
         case 'bolt': play('lightning',at,gain); break
         case 'snare': play('vines',at,.82,.67); break
         case 'heal': play('bloom',at,.34*gain,1.28); break
         case 'absorb': play('ward',at,gain,.8); break
         case 'cast':
-          if (e.skill) release(e.skill, e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : side, gain)
+          if (e.skill) release(e.skill,at,gain)
           break
         case 'hit':
           if (e.target==='player') play('hurt',pan(actor),gain)
           else if(e.ability) {
-            if (e.ability!=='bind' && e.ability!=='thunder') play('hit',side,.6*gain,e.ability==='dart'?1.36:.96)
+            // 持续毒伤和地面法术不叠打击声。蓄力火符炸中多只小鬼也只响一次爆炸。
+            if (e.ability==='fire' && events.some(other=>other.type==='burst' && other.seat===e.seat)) break
+            if (e.ability==='fire' || e.ability==='herb' || e.ability==='dart' || e.ability==='seeker') {
+              play('hit',side,.6*gain,e.ability==='dart'?1.36:.96)
+            }
           } else {
             const heavy=actor.action==='counter' || actor.action==='dash' || actor.combo===3 || !victim.hp
             play(heavy?'heavy':'hit',side,gain)

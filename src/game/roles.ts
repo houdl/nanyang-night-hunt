@@ -7,10 +7,12 @@ type Kit = {
 }
 export const KITS: Record<Profession,Kit> = {
   pendekar: {attack:'连斩', q:'回锋', e:'踏影', range:2.45, qCd:3, eCd:3.5, qCost:20, eCost:30},
-  bomoh:    {attack:'火符', q:'缚阵', e:'引雷', range:9, qCd:6, eCd:5, qCost:20, eCost:30},
-  ranger:   {attack:'吹箭', q:'藤网', e:'追踪箭', range:11, qCd:6, eCd:7, qCost:20, eCost:25},
-  healer:   {attack:'草药弹', q:'回春雾', e:'叶盾', range:9, qCd:7, eCd:8, qCost:25, eCost:30},
+  bomoh:    {attack:'火符', q:'缚阵', e:'引雷', range:6, qCd:6, eCd:5, qCost:20, eCost:30},
+  ranger:   {attack:'吹箭', q:'藤网', e:'追踪箭', range:7, qCd:6, eCd:7, qCost:20, eCost:25},
+  healer:   {attack:'草药弹', q:'回春雾', e:'叶盾', range:5, qCd:7, eCd:8, qCost:25, eCost:30},
 }
+export const CHARGE = {release:.66, radius:2.65, duration:.72} as const
+const shadeRange=6.5
 const companions: Record<Profession,Profession> = {
   pendekar:'healer', healer:'pendekar', bomoh:'ranger', ranger:'bomoh',
 }
@@ -19,12 +21,12 @@ export const companionFor = (job:Profession) => companions[job]
 type Seat = 0 | 1
 type Point = {x:number,z:number}
 type ShotKind = 'dart' | 'fire' | 'herb' | 'seeker'
-type FieldKind = 'bind' | 'thunder' | 'net' | 'mist'
-export type Ability = ShotKind | FieldKind | 'shield'
+type FieldKind = 'bind' | 'thunder' | 'net' | 'mist' | 'venom'
+export type Ability = ShotKind | FieldKind | 'shield' | 'poison'
 type Owned = Point & { id:number, seat:Seat, duration:number }
 export type Shot = Owned & {
   kind:ShotKind, fromX:number, fromZ:number, progress:number, combo:number,
-  bossId:Seat, shadeId?:number
+  bossId:Seat, shadeId?:number, charged?:boolean
 }
 export type Field = Owned & {
   kind:FieldKind, radius:number, remaining:number, pulse:number
@@ -36,9 +38,9 @@ type Effects = {
 }
 
 const attacks = {
-  bomoh:  {kind:'fire', duration:.48, damage:[11,12,17], stagger:5},
-  ranger: {kind:'dart', duration:.32, damage:[7,8,12], stagger:3},
-  healer: {kind:'herb', duration:.5, damage:[11,12,16], stagger:4},
+  bomoh:  {kind:'fire', duration:.48, damage:[10,11,23], stagger:5},
+  ranger: {kind:'dart', duration:.32, damage:[6,7,8], stagger:3},
+  healer: {kind:'herb', duration:.5, damage:[9,10,10], stagger:4},
 } as const
 export const rangedDuration = (job:Exclude<Profession,'pendekar'>) => attacks[job].duration
 const fields = {
@@ -46,6 +48,7 @@ const fields = {
   thunder: {radius:3.35, duration:.75, interval:0},
   net:     {radius:1.85, duration:4.5, interval:0},
   mist:    {radius:4.6, duration:4, interval:1},
+  venom:   {radius:2.3, duration:3, interval:1},
 }
 const gap = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.z-b.z)
 const seatOf = (s:Battle,p:Player):Seat => p===s.player ? 0 : 1
@@ -72,7 +75,7 @@ export function cast(s:Battle,p:Player,b:Boss,fx:Effects) {
   if(basic || (job==='ranger' && p.action==='castE')) {
     const shade=basic ? nearestShade(s,p) : undefined
     const target=shade ?? b, distance=gap(target,p)
-    if(basic && distance>KITS[job].range) return
+    if(basic && distance>(shade ? Math.max(shadeRange,KITS[job].range) : KITS[job].range)) return
     const kind=basic ? attacks[job].kind : 'seeker'
     p.yaw=Math.atan2(target.x-p.x,target.z-p.z)
     const shot:Shot={
@@ -81,6 +84,7 @@ export function cast(s:Battle,p:Player,b:Boss,fx:Effects) {
       combo:p.combo, bossId:b===s.twin ? 1 : 0,
     }
     if(shade) shot.shadeId=shade.id
+    if(p.charged && basic) shot.charged=true
     s.shots.push(shot)
     signal(kind,p)
     return
@@ -105,6 +109,44 @@ export function cast(s:Battle,p:Player,b:Boss,fx:Effects) {
   signal(kind,at)
 }
 
+// 穿盾距离以发射点为准。格挡发生在命中前，挡下的弹体不回能、不施加标记或毒伤。
+function blocked(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
+  if(!b.ward || Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)<=KITS.pendekar.range) return false
+  fx.emit(s,p,{type:'block',target:'boss',x:b.x,z:b.z,ability:shot.kind},b)
+  return true
+}
+
+function hitBasic(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
+  if(p.job==='pendekar') return
+  const spec=attacks[p.job]
+  const damage=spec.damage[shot.combo-1]
+  fx.hurt(s,p,b,damage,spec.stagger,shot.kind)
+  if(shot.charged) {
+    fx.emit(s,p,{type:'burst',ability:'fire',target:'boss',x:b.x,z:b.z},b)
+    const other=b===s.twin ? s.boss : s.twin
+    if(other?.hp && gap(b,other)<=CHARGE.radius && !blocked(s,p,other,shot,fx))
+      fx.hurt(s,p,other,damage,spec.stagger,'fire')
+  } else if(shot.combo===3 && shot.kind==='dart' && b.hp) {
+    if(!b.poison) b.poisonTick=1
+    b.poison=3
+    b.poisonSeat=shot.seat
+  } else if(shot.combo===3 && shot.kind==='herb' && s.status==='playing') {
+    const {duration,radius}=fields.venom
+    s.fields.push({kind:'venom',id:s.nextId++,seat:shot.seat,x:b.x,z:b.z,duration,radius,remaining:duration,pulse:1})
+  }
+  // 同一只小鬼在短时间内连续挨远射才开盾，失衡与逃跑时仍可追击。
+  if(!s.alley && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' &&
+     Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)>3.5) {
+    b.rangedHits++
+    b.hitWindow=2
+    if(b.rangedHits>=4) {
+      b.ward=1.6
+      b.wardCd=7
+      b.rangedHits=0
+    }
+  }
+}
+
 function resolveShots(s:Battle,fx:Effects) {
   for(const shot of s.shots) {
     const p=owner(s,shot.seat)
@@ -113,7 +155,13 @@ function resolveShots(s:Battle,fx:Effects) {
     if(!target || target.action==='dead') { shot.progress=1; continue }
     shot.x=shot.fromX+(target.x-shot.fromX)*shot.progress
     shot.z=shot.fromZ+(target.z-shot.fromZ)*shot.progress
+    if(shot.shadeId===undefined && shot.kind!=='seeker' &&
+       Math.hypot(shot.x-shot.fromX,shot.z-shot.fromZ)>KITS[p.job].range+1e-9) {
+      shot.progress=1
+      continue
+    }
     if(shot.progress<1) continue
+    if(shot.shadeId===undefined && blocked(s,p,boss,shot,fx)) continue
     if(shot.kind==='seeker') {
       fx.hurt(s,p,boss,31,12,'seeker')
       if(boss.hp) boss.mark=5
@@ -121,10 +169,7 @@ function resolveShots(s:Battle,fx:Effects) {
       if(p.hp) p.energy=Math.min(p.maxEnergy,p.energy+6)
       if(shot.shadeId!==undefined) {
         fx.shatter(s,p,.6,target)
-      } else if(p.job!=='pendekar') {
-        const spec=attacks[p.job]
-        fx.hurt(s,p,boss,spec.damage[shot.combo-1],spec.stagger,shot.kind)
-      }
+      } else hitBasic(s,p,boss,shot,fx)
     }
     if(s.status!=='playing') return
   }
@@ -151,6 +196,7 @@ function tickField(s:Battle,f:Field,enemies:Boss[],fx:Effects) {
     if(!b.hp || !inside(b)) continue
     if(f.kind==='thunder') fx.hurt(s,caster,b,58,28,'thunder')
     if(f.kind==='bind') fx.hurt(s,caster,b,4,2,'bind')
+    if(f.kind==='venom') fx.hurt(s,caster,b,4,0,'venom')
   }
 }
 
@@ -161,6 +207,14 @@ export function advanceAbilityTimers(s:Battle,dt:number,enemies:Boss[]) {
   for(const b of enemies) {
     b.mark=spendTime(b.mark,dt)
     b.slow=spendTime(b.slow,dt)
+    b.ward=spendTime(b.ward,dt)
+    b.wardCd=spendTime(b.wardCd,dt)
+    b.hitWindow=spendTime(b.hitWindow,dt)
+    if(!b.hitWindow) b.rangedHits=0
+    if(b.poison) {
+      b.poison=spendTime(b.poison,dt)
+      b.poisonTick=spendTime(b.poisonTick,dt)
+    }
   }
   for(const p of [s.player,s.partner]) {
     if(!p?.shieldTime) continue
@@ -170,6 +224,16 @@ export function advanceAbilityTimers(s:Battle,dt:number,enemies:Boss[]) {
 }
 
 export function resolveAbilities(s:Battle,enemies:Boss[],fx:Effects) {
+  // 先结算上一次毒伤，再让本帧命中的第三箭刷新时长。连续命中不会推迟下一跳。
+  for(const b of enemies) {
+    if(b.poisonSeat===undefined) continue
+    if(b.hp && !b.poisonTick) {
+      fx.hurt(s,owner(s,b.poisonSeat),b,3,0,'poison')
+      b.poisonTick=1
+    }
+    if(!b.hp || !b.poison) delete b.poisonSeat
+    if(s.status!=='playing') return
+  }
   resolveShots(s,fx)
   if(s.status!=='playing') return
   for(const f of s.fields) {

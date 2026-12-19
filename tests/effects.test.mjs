@@ -85,7 +85,7 @@ test('首关退出时共享骨骼和实例缓冲各释放一次', () => {
     if (node.isSkinnedMesh) skeletons.add(node.skeleton)
     if (node.isInstancedMesh) node.addEventListener('dispose',()=>calls.push(node))
   })
-  assert.equal(skeletons.size,5)
+  assert.equal(skeletons.size,6) // 剑客、马来虎、小鬼和三道幻影
   for (const skeleton of skeletons) {
     skeleton.computeBoneTexture()
     skeleton.boneTexture.addEventListener('dispose',()=>calls.push(skeleton))

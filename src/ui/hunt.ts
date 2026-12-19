@@ -4,13 +4,15 @@ import type { Battle, BattleEvent, Player } from '../game/combat'
 import { tweenBattle } from '../game/duo'
 import type { Party } from '../game/duo'
 import { cleared, markCleared, recordWin, type Stage } from '../game/progress'
+import { createPetGuide } from '../game/pet'
+import { petFor, petNames, petSpecies } from '../game/petPlans'
 import { appearance, defaultCharacter, getProfession, palettes } from '../game/character'
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
 import { prologue } from './prologue'
 import { enemyBars, skillNames, twinNames } from './enemies'
 import { controls } from './controls'
-import { actionList, guide, symbols } from './skills'
+import { actionList, guide, rangeHint, symbols } from './skills'
 import layout from './hunt.html?raw'
 
 const clock = (seconds: number) => [Math.floor(seconds/60),Math.floor(seconds%60)]
@@ -43,12 +45,13 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const field = root.querySelector('canvas')!
   const hud = byId('hud'), curtain = byId('curtain')
   const hint = byId('hint')
+  const reach = byId('reach')
   const impact = byId('impact')
   const numbers = byId('numbers')
   const pace = 1 / 60
   let arena: ReturnType<typeof createArena>
   try {
-    arena = createArena(field, outfit, allyOutfit, alley)
+    arena = createArena(field, outfit, allyOutfit, alley, party?.seat)
   } catch (error) {
     root.remove()
     throw error
@@ -84,7 +87,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     button.querySelector('span')!.textContent=name
     button.querySelector('path')!.setAttribute('d',icon)
     button.setAttribute('aria-label',name)
-    const extra=cost ? cost+' 能量 · 冷却 '+cd+' 秒' : '攻击距离 '+kit.range+' 米 · 按住 J 或鼠标左键，命中回能'
+    const extra=cost ? cost+' 能量 · 冷却 '+cd+' 秒' : '按住 J 或鼠标左键，命中回能'
     button.title=name+' · '+tip+' · '+extra
     const row=document.createElement('div')
     row.innerHTML='<kbd>'+key+'</kbd><b>'+name+'</b><span>'+tip+'</span>'
@@ -101,6 +104,13 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   let state = duo?.first ?? fresh()
   const sequence = prologue(root, sound, skip,job,alley,!!state.twin)
+  const petKind=petFor(job,allyOutfit?.job,party?.seat)
+  const petGuide = createPetGuide({pet:petKind,onLearn:showLessons})
+  petGuide.prepare(state)
+  const pet = byId('pet-guide'), petText = byId('pet-text'), petAI = byId('pet-ai')
+  pet.dataset.pet=petKind
+  byId('pet-name').textContent=petNames[petKind]
+  pet.title=petSpecies[petKind]+' · '+petNames[petKind]
   const burst = byId('burst-label')
   const lead = actionButton(tips.melee?'dash':'attack')
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
@@ -121,6 +131,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   let slowUntil=0
   let paused = false, last = performance.now(), frame = 0
   let elapsed = 0, endTime = 0, lag = 0, message = '', until = 0
+  let reachEvent:BattleEvent|undefined, reachUntil=0
   let best: number | null = null
 
   const health = byId('health'), energy = byId('energy')
@@ -152,7 +163,14 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   function attackHint(p:Player,b:Battle['boss']) {
     const ready=available(p)
-    if (Math.hypot(p.x-b.x,p.z-b.z)>kit.range) {
+    const gap=Math.hypot(p.x-b.x,p.z-b.z)
+    if (b.ward && !tips.melee && gap>RULES.attackRange) {
+      if (job==='bomoh' && gap<=RULES.castRange && (ready.q || ready.e)) {
+        return (ready.q?tips.q:tips.e)+'可穿透暗影盾'
+      }
+      return '暗影盾挡弹，贴近或等盾消散'
+    }
+    if (gap>kit.range) {
       if (tips.melee && ready.e) return tips.pressure
       return '靠近目标，'+tips.hold
     }
@@ -221,6 +239,14 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const target=(!p.hp && state.partner ? state.partner : p).targetBoss ?? 0
     const b=foes[target]
     showEnemies(foes,target,state.shades.length)
+    set(reach,phase==='active' ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
+    if (phase==='active' && p.hp && (!party || online())) {
+      const {text,online:viaAI,remembered}=petGuide.read(state,touch)
+      set(petText,text)
+      set(petAI,remembered?'已掌握':'AI 新领悟')
+      petAI.toggleAttribute('hidden',!viaAI&&!remembered)
+      pet.toggleAttribute('hidden',!text)
+    } else if (!pet.hidden) pet.hidden=true
     if (state.partner) {
       const mate=state.partner
       life(mate,allyHp,allyShield)
@@ -253,9 +279,12 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     else if (ready) text=tips.melee ? tips.opening+'，'+tips.hold : tips.opening
     else if (formation) text=tips.melee ? tips.opening+'　·　'+tips.dodge : tips.opening
     else if (danger?.skill==='slam') text=touch?'闪出落点，躲开重砸':'按空格闪出落点，躲开重砸'
+    else if (danger?.skill==='blink') text=touch?'闪现偷袭，走出红圈或闪避':'闪现偷袭，出圈或按空格'
     else if (danger?.skill==='claws') text=tips.melee && available(p).q ? '绕到背后，或用'+tips.q+'挡爪' : '绕到背后，避开挥爪'
     else if (danger?.skill==='curse') text='外环吸能，贴近小鬼或退到圈外'
-    else if (incoming) {
+    else if (incoming?.predicted || (!state.twin && loading && !b.skill && b.predicted)) {
+      text='预判扑击，立即改向避开红线'
+    } else if (incoming) {
       const name=twinNames[foes.indexOf(incoming)]
       text=name+(incoming.stealing?'要窃能':'扑向你')+'，'+defend(p)
     }
@@ -269,7 +298,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     else if (flee) text=tips.melee && available(p).e ? tips.e+'追击，夺回能量' : '追上小鬼，'+tips.hold+'夺回能量'
     else if (state.orb || state.twinOrb) text=state.twin?'靠近能量球，帮失主回能':'靠近青色能量球，拾回能量'
     else if (until>state.time) text=message
-    else if (weak) text=attackHint(p,b)
+    else if (weak || b.ward) text=attackHint(p,b)
     else if (state.twin && foes.some(enemy=>!enemy.hp)) text='合力击败'+twinNames[target]+'小鬼'
     else if (b.action==='recover' || (!tips.melee && b.action==='chase')) text=attackHint(p,b)
     set(hint,phase==='ending'?'':text)
@@ -303,6 +332,10 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
     const aid=type==='heal' || type==='absorb'
     if (ally && type!=='rage' && target!=='boss' && !aid) return
+    if (!ally && (type==='range' || type==='block')) {
+      reachEvent=event
+      reachUntil=state.time+1.1
+    }
     if (type==='hit' && target==='player') {
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
     }
@@ -316,7 +349,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if (type==='pickup') notice('能量已追回')
     if (type==='rage') {
       const who=state.twin?twinNames[event.bossId ?? 0]:'小鬼'
-      notice((alley?'油鬼仔':who)+'狂暴，出招加快')
+      notice(alley?'油鬼仔狂暴，出招加快':who+'狂暴，追击加快')
     }
     if (type==='energy' && !ally) notice('能量不足，'+tips.hold+'回能')
     if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||aid) {
@@ -366,7 +399,14 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
   }
   window.addEventListener('keydown',shortcut,true)
+  function showLessons() {
+    const lessons=byId('pet-lessons')
+    lessons.hidden=!petGuide.learned.length
+    lessons.textContent=petNames[petKind]+' · 本局新领悟\n'+petGuide.learned.join('\n')
+  }
   function dialog(isPause: boolean) {
+    if(!isPause) petGuide.cancel()
+    showLessons()
     burst.hidden=true
     const win=state.status==='won'
     curtain.hidden=false
@@ -421,7 +461,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     sound.scene(place,'ready')
     state=previous=next
     received=performance.now()
-    slowUntil=lag=elapsed=until=0
+    slowUntil=lag=elapsed=until=reachUntil=0
+    reachEvent=undefined
+    petGuide.reset()
+    petGuide.prepare(next)
+    pet.hidden=true
     numbers.replaceChildren()
     controller.reset()
     controller.recenter()
@@ -461,6 +505,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       party.ended=undefined
     }
     sequence.hide()
+    petGuide.dispose()
     controller.dispose()
     arena.dispose()
     camp.querySelector('header')!.append(tools)

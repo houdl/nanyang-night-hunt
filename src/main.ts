@@ -5,6 +5,7 @@ import { cleared, type Stage } from './game/progress'
 import { setupRoute } from './ui/route'
 import { actionList, symbols } from './ui/skills'
 import { KITS } from './game/combat'
+import { petJournal } from './ui/petJournal'
 import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
 import type { Appearance, Profession } from './game/character'
@@ -21,6 +22,7 @@ if (!viewer) {
 let saved: string | null = null
 try { saved = localStorage.getItem(saveKey) } catch { /* 禁用存储时仍可预览 */ }
 const character = restore(saved)
+const journal=petJournal(el('camp-pet') as HTMLButtonElement)
 
 function selectJob(id: Profession) {
   if (character.profession === id) return
@@ -64,8 +66,9 @@ function refresh() {
   const job = getProfession(character.profession)
   el('english').textContent = job.title
   el('name').textContent = job.name
-  el('description').textContent = job.description
+  el('description').textContent = (job.id==='pendekar'?'':'射程 '+KITS[job.id].range+' 米。')+job.description
   el('role').textContent = job.role
+  journal.update(job.id)
   el('camp-skills').innerHTML = actionList(job.id,KITS[job.id]).map(skill =>
     `<span title="${skill.tip}"><kbd>${skill.key}</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="${skill.icon}"/></svg>${skill.name}</span>`
   ).join('')
@@ -154,7 +157,7 @@ window.addEventListener('keydown', e => {
     sound.click()
     return
   }
-  if (camp.hidden || coop.dialog.open) return
+  if (camp.hidden || coop.dialog.open || journal.dialog.open) return
   if (e.code==='KeyG' && !e.repeat) {
     e.preventDefault()
     route.trigger.click()

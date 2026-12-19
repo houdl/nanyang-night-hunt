@@ -4,6 +4,7 @@ const seconds = {
   guard: .56, break: .65, steal: .47, pickup: .44, summon: .96,
   cackle: .74, slide: .76, sand: .64, slip: .52, warning: .45, rage: .88, splash: .58,
   kindle:.33, blowpipe:.21, seed:.29, vines:.48, lightning:.84, bloom:.69, ward:.65,
+  vanish:.56, blink:.39, block:.32, burst:.57,
 } as const
 export type Effect = keyof typeof seconds
 
@@ -98,6 +99,37 @@ export function foley(id: Effect, rate: number): Float32Array {
   }
 
   switch (id) {
+    case 'vanish':
+      // 闪现前的吸气和上行泛音，在落点爆发前短暂收静。
+      noise(0,.49,.7,310,2440,.78,3)
+      for (const hz of [244,367]) {
+        add(.018,.51,(t,u) => .36*sin(Math.PI*u)**2*sin(tau*hz*t*(1+.82*u)))
+      }
+      break
+    case 'blink':
+      thump(0,.28,.84,109)
+      noise(0,.14,.9,3700,430,.08,1.75)
+      ring(.009,.31,.53,733,470)
+      ring(.024,.36,.38,487,240)
+      noise(.042,.32,.58,940,185)
+      break
+    case 'block':
+      // 暗影盾弹开投射物时闷响下沉，区别于剑客格挡的金属高音。
+      noise(0,.104,.69,2260,570)
+      ring(0,.31,.83,196,128)
+      ring(.004,.25,.44,313,163)
+      ring(.01,.22,.29,758,312)
+      noise(.016,.28,.39,830,182,.13,3)
+      break
+    case 'burst':
+      // 火符起爆后留一截燃烧的噼啪声。
+      thump(0,.48,1,73)
+      noise(.004,.39,1.25,1140,170,.1,1.2)
+      noise(.028,.46,.67,425,109,.08)
+      for (let i=0;i<19;i++) {
+        noise(.04+random()*.45,.024+.047*random(),.19+.23*random(),1760+random()*2480,670)
+      }
+      break
     case 'kindle':
       noise(0,.3,1,430,1610,.17,1.5)
       noise(.04,.28,.43,2300,450,.1)

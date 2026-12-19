@@ -1,6 +1,7 @@
 import { appearance, getProfession, professions } from '../game/character'
 import type { Character, Profession } from '../game/character'
 import { KITS } from '../game/combat'
+import { petFor, petNames } from '../game/petPlans'
 import { symbols } from './skills'
 import type { Stage } from '../game/progress'
 import type { Battle } from '../game/combat'
@@ -123,7 +124,14 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
       const member = room.characters[i]
       node.querySelector('i')!.style.backgroundColor = member ? appearance(member).cloth : 'transparent'
       node.querySelector('span')!.textContent = (i===0?'房主':'队友')+(i===seat?' · 我':'')
-      node.querySelector('strong')!.textContent = member ? getProfession(member.profession).name : ''
+      const role=node.querySelector('strong')!
+      role.textContent = member ? getProfession(member.profession).name : ''
+      if(member){
+        const kind=petFor(member.profession,room.characters[1-i]?.profession,i)
+        const pet=document.createElement('small')
+        pet.textContent=' · '+petNames[kind]
+        role.append(pet)
+      }
       node.querySelector('b')!.textContent = !member ? '等待加入' : room.connected[i] ? '已入席' : '重连中'
     })
     const invite = byId('invite-info')

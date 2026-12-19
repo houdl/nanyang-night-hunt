@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Matrix4, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { appearance, defaultCharacter } from '../src/game/character.ts'
-import { createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { CHARGE, createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { INTRO } from '../src/scene/opening.js'
 import { createProfessionEffects } from '../src/scene/professionEffects.js'
@@ -101,13 +101,14 @@ test('两席的火符、药弹、吹箭和追踪箭离手后独立寻踪，命�
       return {kind,id:seat,seat,fromX:x,fromZ:4,x,z:4,progress:0}
     })
     fx.update(state,0)
-    const centers=slots(sparks).filter(i=>params(sparks,i)===sprite.orb && sparks.geometry.attributes.params.getY(i)===1)
-    assert.equal(centers.length,2)
-    for(const [i,slot] of centers.entries())assert.ok(position(sparks,slot).equals(models[i].bladeTip.position))
+    const centers=()=>slots(sparks).filter(i=>params(sparks,i)===sprite.orb && sparks.geometry.attributes.params.getY(i)===1)
+    assert.equal(centers().length,2)
+    for(const [i,slot] of centers().entries())assert.ok(position(sparks,slot).equals(models[i].bladeTip.position))
     for(const model of models)model.bladeTip.position.set(8,3,2)
     for(const s of state.shots)Object.assign(s,{progress:.5,x:s.x+.5,z:1})
     fx.update(state,.1)
-    for(const [i,slot] of centers.entries()){
+    assert.equal(centers().length,2)
+    for(const [i,slot] of centers().entries()){
       const point=position(sparks,slot)
       assert.equal(point.x,state.shots[i].x)
       assert.equal(point.z,.5)
@@ -124,6 +125,60 @@ test('两席的火符、药弹、吹箭和追踪箭离手后独立寻踪，命�
   fx.update(state,.3)
   assert.ok(!sparks.visible)
   disposeModel(scene)
+})
+
+test('咒师蓄力压杖与真实释放时刻同步，爆发环使用战斗半径并及时消散',t=>{
+  const {view,state,draw,get}=fixture(t,'bomoh','pendekar')
+  const sparks=get('allySparks')
+  Object.assign(state.player,{action:'attack',charged:true,combo:3,progress:.4})
+  draw(.1)
+  const raised=position(sparks)
+  assert.ok(slots(sparks).some(i=>params(sparks,i)===sprite.charm))
+  state.player.progress=CHARGE.release
+  draw(.3)
+  const pushed=position(sparks)
+  assert.ok(pushed.z<raised.z-.6 && pushed.y<raised.y-.5)
+  state.player.action='idle'
+  view.event({type:'burst',x:2,z:-2,ability:'fire',target:'boss'},state,1)
+  draw(1)
+  assert.ok(get('impactRays').visible)
+  const matrix=new Matrix4()
+  sparks.getMatrixAt(0,matrix)
+  const start=position(sparks).sub(new Vector3().setFromMatrixColumn(matrix,1))
+  assert.ok(Math.abs(Math.hypot(start.x-2,start.z+2)-CHARGE.radius)<1e-6)
+  draw(1.5)
+  assert.equal(sparks.visible,false)
+})
+
+test('毒箭和中毒目标可辨认，毒雾与回春雾使用不同图案，多团共存且减少动画时保持静止',()=>{
+  for(const reduced of [true,false]){
+    const scene=new Scene(),state=createDuoBattle('ranger','healer')
+    const fx=createProfessionEffects(scene,null,null,reduced,()=>0)
+    const sparks=scene.getObjectByName('allySparks'), ground=scene.getObjectByName('allyFields')
+    const bubbles=()=>slots(sparks).filter(i=>params(sparks,i)===sprite.bubble)
+    state.shots=[{id:1,kind:'dart',combo:3,seat:0,fromX:1,fromZ:2,x:1,z:1,progress:.2}]
+    fx.update(state,0)
+    assert.ok(bubbles().length>0)
+    state.shots=[]
+    state.twin.poison=3
+    fx.update(state,.1)
+    assert.ok(bubbles().length>0)
+    for(const slot of bubbles())assert.ok(Math.abs(position(sparks,slot).x-state.twin.x)<.61)
+    const before=sparks.instanceMatrix.array.slice()
+    fx.update(state,.2)
+    if(reduced)assert.deepEqual(before,sparks.instanceMatrix.array)
+    state.twin.poison=0
+    state.fields=Array.from({length:5},(_,id)=>({id,kind:id ? 'venom' : 'mist',x:id,z:1,
+      duration:3,remaining:2,radius:id ? 2.3 : 4.6}))
+    fx.update(state,.3)
+    assert.equal(ground.count,5)
+    assert.notEqual(params(ground,0),params(ground,1))
+    assert.equal(bubbles().length>0,!reduced)
+    assert.ok(ground.geometry.attributes.params.array.every(Number.isFinite))
+    fx.reset()
+    assert.ok(!ground.visible && !sparks.visible)
+    disposeModel(scene)
+  }
 })
 
 test('重连快照直接恢复地阵、减速和护盾，减少动态时不重播事件，退出释放三批实例',()=>{

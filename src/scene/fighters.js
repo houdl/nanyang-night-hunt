@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { CHARGE } from '../game/roles.ts'
 import { heroParts } from './hero.js'
 import { assembleOutfit, makeBones, ribbonAnchors, waveRibbons } from './skinning.js'
 
@@ -293,12 +294,13 @@ function plantFeet(j) {
 }
 
 // 远程职业共用施法节拍。换重心、抬手、施放、余震分开，便于短连招与开场共用。
-function castPose(j, job, { action, combo, progress: t }) {
+function castPose(j, job, { action, combo, charged, progress: t }) {
   const opening = action === 'draw', q = action === 'castQ', e = action === 'castE'
-  const impact = opening ? .42 : .4
-  const finish = opening ? .73 : .55
+  const gather = job==='bomoh' && action==='attack' && charged
+  const impact = opening ? .42 : gather ? CHARGE.release : .4
+  const finish = opening ? .73 : gather ? impact+.12 : .55
   const hold = smooth(t,0,.2)*(1-smooth(t,finish,1))
-  const extend = smooth(t,.17,impact)
+  const extend = smooth(t,gather ? impact-.23 : .17,impact)
   const prep = hold*(1-extend), fire = hold*extend
   const recoil = smooth(t,impact,impact+.12)*(1-smooth(t,finish,.94))
   const settle = opening ? smooth(t,impact,.7) : 0
@@ -332,6 +334,7 @@ function castPose(j, job, { action, combo, progress: t }) {
       aimBlade(j, .38*prep, -.09-.34*prep+(opening ? .47-.38*settle : -.08)*fire, .19+.91*prep+.12*fire)
     } else {
       // 三击依次斜推、平推、压杖，宝石朝向锁定目标。
+      if(gather)j.body.rotation.x-=.18*prep
       j.body.rotation.z = -.15*side*prep-.06*strong*fire
       right(-.9+.41*extend, .54+.14*side-.1*extend+.48*strong, .35+.48*extend)
       left(.4+.53*extend,.43-.41*extend,.51-.65*extend)
@@ -532,7 +535,7 @@ function landToyol(j, t) {
   j.bag.rotation.x = -.54*air + .47*bend + .27*sin(t*37)*reach
 }
 
-// 三招共用屈膝动作。进度来自战斗状态，只用时间驱动饰品和轻微颤动。
+// 技能共用屈膝动作。进度来自战斗状态，只用时间驱动饰品和轻微颤动。
 function toyolSkill(j, {skill, action, progress:t}, time) {
   const windup=action==='windup', active=action==='pounce'
   const weight=windup ? smooth(t,0,.72) : active ? 1 : 1-smooth(t,.22,.94)
@@ -557,6 +560,20 @@ function toyolSkill(j, {skill, action, progress:t}, time) {
     j.legL.rotation.y=.38*leap
     j.legR.rotation.x=j.legL.rotation.x=1.16*leap
     j.kneeR.rotation.x=j.kneeL.rotation.x=.93*leap
+  } else if(skill==='blink') {
+    // 闪现前俯身抱臂藏住胸口，现身时张爪，收势时保留屈膝。
+    const spread=windup ? 0 : active ? 1-smooth(t,.13,1)*.68 : .32*weight
+    const hide=windup ? weight : 0
+    bend=.87*hide+.44*spread
+    j.body.rotation.x+=.64*hide+.24*spread
+    j.head.rotation.x-=.32*hide+.15*spread
+    for(const side of [-1,1]){
+      const arm=side<0 ? j.armR : j.armL
+      const elbow=side<0 ? j.elbowR : j.elbowL
+      arm.rotation.set(-.82*weight,-side*.17*hide,side*1.18*spread)
+      elbow.rotation.set(-.34*weight,-side*1.3*hide,0)
+    }
+    j.bag.rotation.x=.52*hide-.43*spread
   } else if (skill==='curse') {
     // 双掌由头顶分向两侧，随后对拢，能量随双手回收到胸前。
     const cast=windup ? smooth(t,.84,1)*.54 : active ? .54+.46*smooth(t,0,.32) : weight
@@ -619,7 +636,7 @@ function animateToyol(eyes, loot, j, state, time, fall, recoil) {
   j.body.rotation.x = .095
   j.head.rotation.x = -.074+.035*cos(time*4)
   if ((action==='windup' || action==='pounce' || action==='recover') &&
-    (state.skill==='slam' || state.skill==='curse' || state.skill==='claws')) {
+    (state.skill==='slam' || state.skill==='curse' || state.skill==='claws' || state.skill==='blink')) {
     toyolSkill(j,state,time)
     if (state.skill==='curse') loot.emissiveIntensity+=.99*roar
   } else if (action === 'arrival') {

@@ -71,9 +71,10 @@ export function groundRing(radius, color) {
   return ring
 }
 
-export function guardShield(color) {
-  const shield = new T.Mesh(new T.SphereGeometry(1.23,32,20),new T.ShaderMaterial({
-    transparent:true, depthWrite:false, blending:T.AdditiveBlending,
+export function guardShield(color,shadow=false) {
+  const shield = new T.Mesh(new T.SphereGeometry(shadow ? 1.05 : 1.23,32,20),new T.ShaderMaterial({
+    transparent:true, depthWrite:false, blending:shadow ? T.NormalBlending : T.AdditiveBlending,
+    defines:shadow ? { SHADOW_WARD:1 } : {},
     uniforms:{ tint:{value:new T.Color(color)}, phase:{value:0} },
     vertexShader: `
       varying vec3 eye, norm;
@@ -93,12 +94,23 @@ export function guardShield(color) {
       void main() {
         float edge = pow(1.-max(0.,dot(normalize(eye),normalize(norm))), 2.3);
         float scan = exp(-34.*abs(coord.y-phase));
-        vec2 tile = fract(coord*vec2(16.,7.))-.5;
-        float motif = 1.-smoothstep(.0,.043,abs(abs(tile.x)+abs(tile.y)-.45));
-        float glow = .046+.96*edge+.24*scan+motif*(.065+.58*scan+.42*edge);
-        gl_FragColor = vec4(tint+vec3(.12),glow);
+        #ifdef SHADOW_WARD
+          // 暗影护盾用交错的月牙纹和深色薄膜，中央保留小鬼的面部与动作。
+          float arc=sin(coord.x*31.41593+coord.y*6.);
+          float band=abs(coord.y-.5)-.146-.063*arc;
+          float rune=exp(-122.*abs(band));
+          float light=clamp(edge+.85*rune+.26*scan,.0,1.);
+          vec3 skin=mix(vec3(.028,.003,.082),tint,light)+vec3(.32,.18,.42)*edge;
+          gl_FragColor=vec4(skin,.16+.79*light);
+          #include <colorspace_fragment>
+        #else
+          vec2 tile = fract(coord*vec2(16.,7.))-.5;
+          float motif = 1.-smoothstep(.0,.043,abs(abs(tile.x)+abs(tile.y)-.45));
+          float glow = .046+.96*edge+.24*scan+motif*(.065+.58*scan+.42*edge);
+          gl_FragColor = vec4(tint+vec3(.12),glow);
+        #endif
       }`,
   }))
-  shield.position.y = 1.08
+  shield.position.y = shadow ? .94 : 1.08
   return shield
 }

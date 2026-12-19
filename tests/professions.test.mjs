@@ -120,6 +120,7 @@ test('油鬼仔先撞沙则藤网保留至过期，跃砸穿过藤网仍在落�
 test('追踪箭本身不吃新标记增伤，队友对同一只小鬼的伤害在五秒内提高 25%',()=>{
   const s=stationary(createDuoBattle('ranger','bomoh'))
   s.partner.x=-3
+  s.partner.z=2
   run(s,1,e)
   const hits=run(s,32).filter(h=>h.type==='hit')
   assert.deepEqual(hits.map(h=>[h.bossId,h.ability,h.amount]),[[0,'seeker',31]])
@@ -199,6 +200,7 @@ const ranged=['bomoh','ranger','healer']
 
 test('草药弹在 0.5 秒普攻的 40% 处离手，从下一帧开始飞行',()=>{
   const s=stationary(createBattle({job:'healer'}))
+  s.boss.z=0
   run(s,11,attack)
   assert.equal(s.shots.length,0)
   run(s,1)

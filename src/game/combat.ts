@@ -1,11 +1,11 @@
 import type { Profession } from './character'
-import { advanceAbilityTimers, resolveAbilities, cast, KITS, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
-export { KITS, companionFor } from './roles.ts'
+import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
+export { CHARGE, KITS, companionFor } from './roles.ts'
 
 // 单人和双人战斗共用判定。每帧只依赖输入和可序列化状态，由调用方固定以 1/60 秒推进。
 export const ARENA_RADIUS = 11
 export const RULES = {
-  speed: 5.8, attackRange: KITS.pendekar.range, attackEnergy: 6,
+  speed: 5.8, attackRange: KITS.pendekar.range, attackEnergy: 6, castRange: 7.5,
   dodgeCd: 1.25, dodgeTime: .36, dodgeDistance: 3.3,
   counterCd: KITS.pendekar.qCd, counterCost: KITS.pendekar.qCost, guardTime: .65,
   dashCd: KITS.pendekar.eCd, dashCost: KITS.pendekar.eCost, dashRange: 6, dashTime: .3,
@@ -27,12 +27,13 @@ export const ALLEY = {
 // 预警、命中判定和伙伴走位共用同一套尺寸。扇形角度为中线到边缘的弧度。
 export const SKILLS = {
   slamRadius: 2.55, curseInner: 2.35, curseOuter: 6.4, clawRange: 4.35, clawHalf: Math.PI/3,
-  spinRadius: 3.75, jetLength: 13, jetOffset: 3.35, jetWidth: 1.6,
+  spinRadius: 3.75, jetLength: 13, jetOffset: 3.35, jetWidth: 1.6, blinkRadius: 2.5,
 } as const
-type AreaSkill = 'slam' | 'curse' | 'claws' | 'spin' | 'jets'
+type AreaSkill = 'slam' | 'curse' | 'claws' | 'spin' | 'jets' | 'blink'
 export type BossSkill = AreaSkill | 'rush' | 'return'
 
 const areaMoves = {
+  blink: { windup: .95, release: .32, damage: 22, recover: .92 },
   slam:  { windup: 1.05, release: .44, damage: 21, recover: 1.18 },
   claws: { windup: 1.12, release: .38, damage: 17, recover: .9 },
   curse: { windup: 1.55, release: .46, damage: 12, recover: .88 },
@@ -54,6 +55,8 @@ type Actor = Point & {
 }
 export type Player = Actor & {
   job: Profession, shield:number, shieldTime:number
+  charged?:boolean
+  petTarget?:Point & {progress:number, key:'orb'|'twinOrb'}
   followUp?: 'counter' | 'dash'
   action: 'idle' | 'run' | 'attack' | 'dodge' | 'guard' | 'counter' | 'dash' | 'castQ' | 'castE' | 'hurt' | 'dead'
   energy: number, maxEnergy: number, combo: number, comboUntil: number, struck: boolean
@@ -62,6 +65,9 @@ export type Player = Actor & {
 }
 export type Boss = Actor & {
   mark:number, slow:number
+  poison:number, poisonTick:number, poisonSeat?:Seat
+  ward:number, wardCd:number, rangedHits:number, hitWindow:number
+  separation:number, blinkCd:number, predicted?:boolean
   action: 'chase' | 'windup' | 'pounce' | 'flee' | 'recover' | 'stunned' | 'dead'
   skill?: BossSkill
   launch?: Point
@@ -80,7 +86,7 @@ export type BattleInput = Point & {
 export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
     | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain'
-    | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt'
+    | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
   skill?: AreaSkill
   ability?: Ability
   target: 'player' | 'boss'
@@ -120,6 +126,7 @@ export function createBattle({ opening = false, job = 'pendekar' }: {opening?:bo
     },
     boss: {
       x: 0, z: -3, yaw: 0, hp: 520, maxHp: 520, stagger: 0, maxStagger: 100, mark:0, slow:0,
+      poison:0, poisonTick:0, ward:0, wardCd:0, rangedHits:0, hitWindow:0, separation:0, blinkCd:0,
       action: 'chase', progress: 0, duration: 1, targetX: 0, targetZ: 4,
       enraged: false, stealing: false, stolen: 0, dodged: false, attacks: 0,
     },
@@ -241,6 +248,9 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     pose(b, 'recover', 1)
   }
   if (!b.hp) {
+    b.ward=b.poison=0
+    delete b.poisonSeat
+    delete b.predicted
     delete b.skill
     delete b.launch
     pose(b, 'dead')
@@ -260,6 +270,8 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   if (weak) return
   b.stagger = Math.min(b.maxStagger, b.stagger + stagger)
   if (b.stagger === b.maxStagger) {
+    b.ward=0
+    delete b.predicted
     b.stealing = false
     delete b.skill
     delete b.launch
@@ -281,7 +293,8 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
 
   // 闪避和技能可取消普攻。定身格挡、受击和翻滚中不接受新的动作。
   const moving = !!(input.x || input.z)
-  const facing = heading(p, aim(state, p))
+  const target = aim(state,p)
+  const facing = heading(p,target)
   if (input.dodge && !p.dodgeCd) {
     p.yaw = moving ? Math.atan2(input.x, input.z) : facing + Math.PI / 2
     p.dodgeCd = RULES.dodgeCd
@@ -292,7 +305,9 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
   if (guard || (input.dash && !p.dashCd)) {
     const kit = KITS[p.job]
     const cost = guard ? kit.qCost : kit.eCost
-    if (p.energy >= cost) {
+    if ((p.job==='bomoh' || (p.job==='ranger' && !guard)) && distance(p,target)>RULES.castRange) {
+      emit(state,p,{type:'range',target:'player',amount:RULES.castRange})
+    } else if (p.energy >= cost) {
       p.energy -= cost
       p.yaw = facing
       p.struck = false
@@ -306,13 +321,13 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
         else pose(p,'castE',.54)
       }
       return
-    }
-    emit(state, p, { type: 'energy', target: 'player', amount: cost })
+    } else emit(state, p, { type: 'energy', target: 'player', amount: cost })
   }
   if (p.action === 'attack') return
   if (input.attack) {
     p.combo = state.time <= p.comboUntil ? p.combo % 3 + 1 : 1
-    const duration = p.job==='pendekar' ? combo[p.combo - 1].duration : rangedDuration(p.job)
+    p.charged=p.job==='bomoh' && p.combo===3 && !state.shades.length
+    const duration = p.job==='pendekar' ? combo[p.combo - 1].duration : p.charged ? CHARGE.duration : rangedDuration(p.job)
     p.comboUntil = state.time + duration + .4
     p.struck = false
     pose(p, 'attack', duration)
@@ -327,6 +342,15 @@ function preparePlayer(state: Battle, p: Player, input: BattleInput, dt: number)
   p.counterCd = cooldown(p.counterCd, dt)
   p.dashCd = cooldown(p.dashCd, dt)
   chooseAction(state, p, input)
+  if(p.action!=='attack') delete p.charged
+}
+
+function moveSpeed(p:Player,b:Boss) {
+  if(p.action==='run') return RULES.speed
+  if(p.action!=='attack') return 0
+  if(p.charged) return RULES.speed*.38
+  if(distance(p,b)<=RULES.attackRange) return RULES.speed*.5
+  return RULES.speed*(p.job==='pendekar' ? 1 : p.job==='ranger' ? .82 : .7)
 }
 
 function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) {
@@ -339,14 +363,14 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
   }
   if (p.action === 'hurt') return
   if (p.action === 'run' || p.action === 'attack') {
-    const speed = p.action === 'attack' && distance(p, b) <= RULES.attackRange ? .5 : 1
     const strength = Math.min(1, Math.hypot(input.x, input.z))
-    move(p, Math.atan2(input.x, input.z), strength * speed * RULES.speed * dt)
+    move(p, Math.atan2(input.x, input.z), strength * moveSpeed(p,b) * dt)
   }
   p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p, b)
 
   if (p.job!=='pendekar' && (p.action==='attack' || p.action==='castQ' || p.action==='castE')) {
-    if(!p.struck && p.progress>=.4-1e-9) {
+    const release=p.action==='attack' && p.charged ? CHARGE.release : .4
+    if(!p.struck && p.progress>=release-1e-9) {
       p.struck=true
       cast(state,p,b,abilityEffects)
     }
@@ -376,6 +400,7 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
 
 // 从小鬼身边挑选最远的可达落点，避免它偷到能量后直冲场地边界卡住。
 function startFlight(state: Battle, p: Player, b: Boss) {
+  b.ward=0
   const ally = p === state.player ? state.partner : state.player
   let best = 0
   for (let i = 0; i < 12; i++) {
@@ -394,6 +419,8 @@ function startFlight(state: Battle, p: Player, b: Boss) {
 }
 
 function endBattle(state: Battle, result: 'won' | 'lost') {
+  delete state.player.petTarget
+  if(state.partner) delete state.partner.petTarget
   state.status = result
   state.shades.length = state.shots.length = state.fields.length = 0
 }
@@ -523,6 +550,7 @@ function updateShades(state: Battle) {
 
 // 双鬼分头追击，剩下最后一只或对战油鬼仔时轮流追击两人。
 function resumeChase(state: Battle, b = state.boss) {
+  delete b.predicted
   delete b.skill
   delete b.launch
   const { player, partner } = state
@@ -547,6 +575,7 @@ export function inSkillArea(b: Boss, p: Point): boolean {
   const dx = p.x - b.x, dz = p.z - b.z
   const r = Math.hypot(dx, dz)
   switch (b.skill) {
+    case 'blink': return Math.hypot(p.x-b.targetX,p.z-b.targetZ)<=SKILLS.blinkRadius
     case 'slam': return Math.hypot(p.x - b.targetX, p.z - b.targetZ) <= SKILLS.slamRadius
     case 'curse': return r >= SKILLS.curseInner && r <= SKILLS.curseOuter
     case 'spin': return r <= SKILLS.spinRadius
@@ -604,6 +633,10 @@ function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
   if (b.action === 'windup') {
     if (b.progress === 1) {
       pose(b, 'pounce', move.release)
+      if (skill==='blink') {
+        b.x=b.targetX
+        b.z=b.targetZ
+      }
       if (skill !== 'slam') castArea(state, b, target, skill)
     }
     return true
@@ -661,6 +694,8 @@ function firstNet(state:Battle,b:Boss,toX:number,toZ:number) {
 }
 
 function snare(state:Battle,b:Boss,net:Field) {
+  b.ward=0
+  delete b.predicted
   state.fields.splice(state.fields.indexOf(net),1)
   const p=net.seat===1 ? state.partner! : state.player
   b.stealing=false
@@ -821,12 +856,26 @@ const soloMoves = ['slam', 'claws', 'curse', null] as const
 const goldMoves = ['slam', 'claws', null] as const
 const violetMoves = ['curse', null, 'slam'] as const
 
-function updateBoss(state: Battle, b: Boss, dt: number) {
+// 只用起手这一帧的移动估算落点。预警一旦出现就固定，让玩家能反向走位骗招。
+function anticipate(b:Boss,p:Player,input:BattleInput,seconds:number) {
+  const speed=moveSpeed(p,b)*Math.min(1,Math.hypot(input.x,input.z))
+  const target={x:p.x,z:p.z}
+  move(target,Math.atan2(input.x,input.z),Math.min(5.5,speed*seconds))
+  return target
+}
+
+function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, second?:BattleInput) {
   const { player, partner } = state
   if (partner && b.action === 'chase' && (!partner.hp || !player.hp)) {
     b.targetSeat = player.hp ? 0 : 1
   }
   const p = b.targetSeat === 1 && partner ? partner : player
+  const input=p===partner && second ? second : first
+  b.blinkCd=cooldown(b.blinkCd,dt)
+  // 追不上持续拉开距离的玩家时插入闪现。失衡或偷到能量逃跑时不会攒偷袭。
+  if (b.action==='stunned' || b.action==='flee' || !b.attacks) b.separation=0
+  else if(distance(b,p)>4.2 && (p.job!=='pendekar'||input.x||input.z)) b.separation=Math.min(1.4,b.separation+dt)
+  else b.separation=cooldown(b.separation,dt*2)
   const previous = b.progress
   if (b.slow && (b.action==='chase' || b.action==='flee' || (b.action==='pounce' && !b.skill))) dt *= .55
   advance(b, dt)
@@ -835,6 +884,16 @@ function updateBoss(state: Battle, b: Boss, dt: number) {
   switch (b.action) {
     case 'chase': {
       b.yaw = heading(b, p)
+      if(!b.blinkCd && b.separation>=1.4 && distance(b,p)>4.2) {
+        windArea(state,b,p,'blink')
+        const at=anticipate(b,p,input,b.duration)
+        b.targetX=at.x
+        b.targetZ=at.z
+        b.yaw=heading(b,at)
+        b.blinkCd=6.5
+        b.separation=0
+        break
+      }
       const moves = !state.twin ? soloMoves : b === state.twin ? violetMoves : goldMoves
       const skill = b.attacks < 2 ? null : moves[(b.attacks - 2) % moves.length]
       const reach = skill === 'slam' ? 8 : skill === 'claws' ? 3.55 : skill === 'curse' ? 5.7 : 4.4
@@ -844,7 +903,7 @@ function updateBoss(state: Battle, b: Boss, dt: number) {
         break
       }
       if (distance(b, p) > reach) {
-        move(b, b.yaw, (b.enraged ? 4.9 : 3.25) * dt)
+        move(b, b.yaw, (b.enraged ? 6.3 : 3.25) * dt)
         if (b.progress === 1) b.progress = 0
         break
       }
@@ -856,12 +915,17 @@ function updateBoss(state: Battle, b: Boss, dt: number) {
       // 蓄力起点即锁定整条扑击路线，玩家侧移后绝不重定向。
       b.dodged = p.action === 'dodge'
       b.stealing = b.attacks > 1 && !state[orbKey(state, b)]
-      const target = { x: p.x, z: p.z }
+      const delay = b === state.twin && b.attacks === 1 ? RULES.twinDelay : 0
+      const duration=(b.enraged ? .72 : b.attacks <= 2 ? 1.45 : RULES.windupTime) + delay
+      const target=b.attacks>1 ? anticipate(b,p,input,duration+.18) : {x:p.x,z:p.z}
+      if(distance(target,p)>.5) {
+        b.predicted=true
+        b.yaw=heading(b,target)
+      }
       move(target, b.yaw, 1.25)
       b.targetX = target.x
       b.targetZ = target.z
-      const delay = b === state.twin && b.attacks === 1 ? RULES.twinDelay : 0
-      pose(b, 'windup', (b.enraged ? .72 : b.attacks <= 2 ? 1.45 : RULES.windupTime) + delay)
+      pose(b, 'windup', duration)
       break
     }
     case 'windup':
@@ -945,14 +1009,14 @@ function resolvePositions(state: Battle, enemies: Boss[]) {
   }
 }
 
-function pickup(state: Battle, b: Boss) {
+function pickup(state: Battle, b: Boss, pet?:Player) {
   const { player, partner } = state
   const key = orbKey(state, b)
   const orb = state[key]
   if (!orb || state.time < orb.readyAt) return
   // 队友可代捡，能量仍归失主。失主已倒下时则交给生还者。
   const collector = player.hp && distance(player, orb) < 1.5 ? player :
-    partner?.hp && distance(partner, orb) < 1.5 ? partner : null
+    partner?.hp && distance(partner, orb) < 1.5 ? partner : pet
   if (!collector) return
   const owner = orb.seat === 1 ? partner : player
   const p = owner?.hp ? owner : collector
@@ -960,6 +1024,30 @@ function pickup(state: Battle, b: Boss) {
   p.energy += amount
   state[key] = null
   emit(state, p, { type: 'pickup', target: 'player', amount }, b)
+}
+
+// 每只灵宠只追自己的球。玩家和队友手动拾取优先，回收在同一模拟中只结算一次。
+function fetchOrb(state:Battle,p:Player,dt:number) {
+  if(!p.hp){ delete p.petTarget; return }
+  const seat=p===state.player ? 0 : 1
+  let target=p.petTarget
+  if(target && !state[target.key]) delete p.petTarget
+  if(!p.petTarget) {
+    for(const key of ['orb','twinOrb'] as const) {
+      const orb=state[key]
+      if(orb && (orb.seat??0)===seat && state.time>=orb.readyAt && distance(p,orb)<=3.2) {
+        p.petTarget={key,x:orb.x,z:orb.z,progress:0}
+        break
+      }
+    }
+  }
+  target=p.petTarget
+  if(!target) return
+  target.progress+=dt/.55
+  if(target.progress>=1-1e-9) {
+    pickup(state,target.key==='orb'?state.boss:state.twin!,p)
+    delete p.petTarget
+  }
 }
 
 function step(state: Battle, first: BattleInput, second: BattleInput | undefined, dt: number) {
@@ -981,12 +1069,16 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (state.shades.length) updateShades(state)
   else if (state.alley) updateOilGhost(state, dt)
   else for (const b of enemies) {
-    if (b.hp && state.status === 'playing') updateBoss(state, b, dt)
+    if (b.hp && state.status === 'playing') updateBoss(state, b, dt, first, second)
   }
   if (state.status !== 'playing') return
 
   resolvePositions(state, enemies)
   for (const b of enemies) pickup(state, b)
+  if(state.orb || state.twinOrb || player.petTarget || partner?.petTarget) {
+    fetchOrb(state,player,dt)
+    if(partner) fetchOrb(state,partner,dt)
+  }
   if (state.twin) {
     if (player.hp) aim(state, player)
     if (partner?.hp) aim(state, partner)

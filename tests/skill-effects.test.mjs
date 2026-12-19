@@ -28,6 +28,7 @@ test('预警网格与战斗判定一致，包括空心环、扇形两边、三�
   const radial=r=>[polar(r-.01,.74),polar(r+.01,.74)]
   const probes={
     slam:[[0,0],...radial(S.slamRadius)],
+    blink:[[0,0],...radial(S.blinkRadius)],
     curse:[[0,0],...radial(S.curseInner),...radial(S.curseOuter)],
     claws:[[0,-2],[0,2],...radial(S.clawRange),...[-1,1].flatMap(sign=>
       [polar(3,sign*(S.clawHalf-.01)),polar(3,sign*(S.clawHalf+.01))])],
@@ -48,8 +49,9 @@ test('预警网格与战斗判定一致，包括空心环、扇形两边、三�
       const zone=scene.getObjectByName(skill)
       assert.ok(zone.visible && zone.parent.visible)
       for (const [u,v] of samples) {
-        const x=(skill==='slam'?b.targetX:b.x)+Math.cos(b.yaw)*u+Math.sin(b.yaw)*v
-        const z=(skill==='slam'?b.targetZ:b.z)+Math.cos(b.yaw)*v-Math.sin(b.yaw)*u
+        const point=skill==='slam' || skill==='blink'
+        const x=(point?b.targetX:b.x)+Math.cos(b.yaw)*u+Math.sin(b.yaw)*v
+        const z=(point?b.targetZ:b.z)+Math.cos(b.yaw)*v-Math.sin(b.yaw)*u
         ray.ray.origin.set(x,2,z)
         const visible=ray.intersectObject(zone,false).length>0
         assert.equal(visible,inSkillArea(b,{x,z}),[skill,u,v].join(' '))
@@ -57,6 +59,43 @@ test('预警网格与战斗判定一致，包括空心环、扇形两边、三�
     }
     disposeModel(scene)
   }
+})
+
+test('闪现眼纹固定在落点，原地消散并在目标处现身，暗影护盾独立于队伍职业',t=>{
+  const {state,view,draw,get}=setup(t)
+  const b=state.twin, zone=get('twinSkill'), ward=get('twinWard')
+  Object.assign(b,{skill:'blink',action:'windup',targetX:2,targetZ:4,progress:.28,ward:1})
+  draw()
+  assert.ok(ward.visible && !get('bossWard').visible)
+  assert.ok(!get('twinWarning').visible && zone.visible && zone.getObjectByName('blink').visible)
+  const material=zone.getObjectByName('blink').material
+  assert.equal(material.uniforms.outerRadius.value,S.blinkRadius)
+  assert.equal(material.uniforms.release.value,-1)
+  assert.deepEqual(zone.position.toArray(),[2,0,4])
+  b.x+=1
+  b.yaw+=.4
+  b.progress=.91
+  draw()
+  assert.deepEqual(zone.position.toArray(),[2,0,4])
+  const ribbon=zone.getObjectByName('ribbons').geometry.attributes.position
+  const windup=ribbon.array.slice()
+  Object.assign(b,{action:'pounce',x:2,z:4,progress:.05})
+  view.event({type:'cast',skill:'blink',bossId:1,x:2,z:4},state,1)
+  draw()
+  assert.ok(get('impactRays').count>=24)
+  assert.equal(material.uniforms.release.value,.05)
+  assert.notDeepEqual(ribbon.array,windup)
+  assert.ok(ribbon.array.every(Number.isFinite))
+  b.action='recover'
+  draw()
+  assert.ok(!zone.visible)
+  view.reset()
+  view.event({type:'block',bossId:1,x:2,z:4},state,2)
+  draw()
+  assert.ok(get('impactRays').visible && ward.visible)
+  b.ward=0
+  draw()
+  assert.ok(!ward.visible)
 })
 
 test('双鬼蓄力各自着色，跃砸落地才爆发，近身起跳不裁掉锁定标记',t=>{
