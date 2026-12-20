@@ -30,6 +30,7 @@
 #map-enemy { font:700 22px var(--serif); margin:0 0 14px; letter-spacing:.1em }
 #map-enemy em { color:var(--gold); font:14px Georgia,serif; text-transform:uppercase; margin-left:4px }
 #map-brief { font-size:clamp(14px,1.1vw,20px); line-height:1.95; color:#d2dfe0; min-height:6em; letter-spacing:.06em }
+#map-aid:not(:empty) { display:block; margin-top:.45em; font-size:max(13px,.92em); line-height:1.6; letter-spacing:.03em; color:#f8dca3 }
 #map-team { color:var(--gold); font:600 clamp(14px,1.14vw,19px) var(--serif); margin-top:12px }
 .map-record { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:2px 0 5px; min-height:40px }
 #map-status { color:#88e4d6; font-size:14px }

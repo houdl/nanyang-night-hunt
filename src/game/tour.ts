@@ -1,3 +1,4 @@
+import { carryAidWounds } from './aid.ts'
 import type { Battle } from './combat'
 import type { AgentUsage } from './agentUsage'
 
@@ -16,6 +17,7 @@ function plus(a:Contribution,b:Contribution):Contribution {
 
 // 换关才归档上一关。再战丢弃本关的统计，同一份开局快照可多次使用。
 export function startTourStage(state:Battle,previous?:Battle,advance=false) {
+  if(previous)carryAidWounds(state,previous,advance)
   const prev=previous?.tour
   const tour:Tour={
     times:prev?.times.slice()??[],players:prev ? [...prev.players] : [empty(),empty()],

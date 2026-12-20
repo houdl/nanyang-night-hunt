@@ -43,7 +43,7 @@ const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
 export function combatCues(play:PlayEffect) {
   const swings = ['', '']
   const threats = ['', '']
-  let stiltTime=-1
+  let lastEventTime=-1,guestStart=-1,aidWarning=-1,aidImpact=-1
   return (state:Battle, yaw:number) => {
     const {player,partner,boss,twin}=state
     const listener=player.hp ? player : partner ?? player
@@ -117,9 +117,26 @@ export function combatCues(play:PlayEffect) {
       if (twin) enemy(twin,1)
     }
 
-    if(state.stilts) {
-      if(state.time===stiltTime)return
-      stiltTime=state.time
+    if(state.stilts || state.aid?.called) {
+      if(state.time===lastEventTime)return
+      lastEventTime=state.time
+    }
+    // 援军与主将独立发声。用模拟时间辨认同一次蓄力，快照重发不会重复预警。
+    const guest=state.aid?.guest
+    if(guest) {
+      const c=guest.cast,dragon=state.aid!.stage===3
+      if(guest.start!==guestStart) {
+        guestStart=guest.start
+        if(state.time-guest.start<.25)play('summon',pan(guest),.75,dragon?.7:1.24)
+      }
+      if(c && !c.resolved && c.at!==aidWarning) {
+        aidWarning=c.at
+        play('warning',pan(c),c.seat===0?.85:.54,dragon?.66:1.32)
+      }
+      if(c?.resolved && c.at!==aidImpact) {
+        aidImpact=c.at
+        play(dragon?'splash':'steal',pan(c),.76,dragon?.7:.85)
+      }
     }
     const events=partner && state.events.length>1
       ? [...state.events].sort((a,b)=>(a.seat ?? 0)-(b.seat ?? 0)) : state.events

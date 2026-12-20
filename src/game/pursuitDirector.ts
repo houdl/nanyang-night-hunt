@@ -1,19 +1,23 @@
 import { requestChoice, type ModelCall } from './agentUsage.ts'
 import type { Battle, Boss, Player } from './combat.ts'
+import type { HauntMove } from './haunt.ts'
 import type { PursuitQuestion as Question } from './pursuit.ts'
 
 export type PursuitObservation={
-  stage:1, job:Player['job'], decision:Question['kind'],
-  toyolHp:number, hp:number, allyHp:number|null, gap:number, playerGap:number,
-  wounds:number, hurt:number, move:'idle'|'pounce'|'blink'|'slam'|'claws'|'curse'
-}
+  job:Player['job'], hp:number, allyHp:number|null, gap:number, playerGap:number, hurt:number
+} & (
+  {stage:1,decision:Question['kind'],toyolHp:number,wounds:number,move:'idle'|'pounce'|'blink'|'slam'|'claws'|'curse'} |
+  {stage:2|3,decision:'call'|'answer',bossHp:number,weak:boolean,move:'idle'|'slide'|'jets'|'spin'|'rush'|'return'|HauntMove}
+)
 export const requestPursuitOrder=requestChoice<PursuitObservation>('/api/boss/pursuit')
 
 const percent=(actor:Boss|Player)=>Math.ceil(100*actor.hp/actor.maxHp)
 const caller=(s:Battle,q:Question)=>q.bossId===0?s.boss:s.twin
+// 联战雨巷保留夜市战报和旧伤。本关只受理油鬼仔自己提出的新问题。
+const encounter=(s:Battle)=>s.lake ? undefined : s.alley || s.stilts ? s.aid : s.pursuit
 
 export function localPursuitChoice(s:Battle,q:Question):boolean {
-  // 猎人已经濒危时，油鬼仔可拒绝冒险，小鬼也会选择留下补刀。
+  // 猎人已经濒危时，援军可拒绝冒险，小鬼也会选择留下补刀。
   const strongest=Math.max(percent(s.player),s.partner ? percent(s.partner) : 0)
   if(q.kind==='call')return strongest>0
   return strongest>20
@@ -23,14 +27,21 @@ function snapshot(s:Battle,b:Boss,q:Question,hurt:number):PursuitObservation {
   const target=s.partner?.hp && (b.targetSeat===1 || !s.player.hp) ? s.partner : s.player
   const other=target===s.player ? s.partner : s.player
   const skill=b.skill
-  const move=b.action!=='windup' && b.action!=='pounce' ? 'idle' :
-    skill==='blink' || skill==='slam' || skill==='claws' || skill==='curse' ? skill : 'pounce'
-  return {
-    stage:1,job:target.job,decision:q.kind,toyolHp:percent(b),hp:percent(target),
+  const attacking=b.action==='windup' || b.action==='pounce'
+  const common={
+    job:target.job,hp:percent(target),hurt,
     allyHp:other ? percent(other) : null,gap:Math.round(Math.hypot(b.x-target.x,b.z-target.z)),
     playerGap:other?.hp ? Math.round(Math.hypot(other.x-target.x,other.z-target.z)) : 0,
-    wounds:s.pursuit!.wounds,hurt,move,
   }
+  if(s.aid && q.kind!=='escape') {
+    const move=s.stilts ? s.stilts.cast?.move??'idle' : !attacking ? 'idle' :
+      skill==='jets' || skill==='spin' || skill==='rush' || skill==='return' ? skill : 'slide'
+    const weak=s.stilts ? s.stilts.phase==='exposed' : b.action==='stunned' || b.action==='recover'
+    return {...common,stage:s.aid.stage,decision:q.kind,bossHp:percent(b),weak,move}
+  }
+  const move=!attacking ? 'idle' :
+    skill==='blink' || skill==='slam' || skill==='claws' || skill==='curse' ? skill : 'pounce'
+  return {...common,stage:1,decision:q.kind,toyolHp:percent(b),wounds:s.pursuit!.wounds,move}
 }
 
 // 只回答战斗规则提出的问题。请求不推进模拟，也不直接召唤援军或改变首领血量。
@@ -52,7 +63,7 @@ export function pursuitDirector(plan?:ModelCall<PursuitObservation>) {
     const call=new AbortController()
     pending={question:q,call}
     const current=()=>!call.signal.aborted && battle===s && s.status==='playing' &&
-      s.pursuit?.question===q && q.answer===undefined && caller(s,q)===b && b.hp>0
+      encounter(s)?.question===q && q.answer===undefined && caller(s,q)===b && b.hp>0
     const fallback=()=>{
       if(current()) {
         q.answer=localPursuitChoice(s,q)
@@ -79,7 +90,8 @@ export function pursuitDirector(plan?:ModelCall<PursuitObservation>) {
 
   function observe(s:Battle) {
     if(s!==battle)reset()
-    if(!s.pursuit || s.alley || s.status!=='playing') {
+    const run=encounter(s)
+    if(!run || s.status!=='playing') {
       if(battle)reset()
       return
     }
@@ -92,14 +104,14 @@ export function pursuitDirector(plan?:ModelCall<PursuitObservation>) {
           hits.push({time:s.time,id:e.bossId??0,amount:e.amount})
       }
     }
-    const q=s.pursuit.question
+    const q=run.question
     const b=q && caller(s,q)
     if(pending) {
       if(pending.question===q && q.answer===undefined && b?.hp && s.time<q.until)return
       pending.call.abort()
       pending=undefined
     }
-    if(!q || q.answer!==undefined || !b?.hp)return
+    if(!q || q.answer!==undefined || !b?.hp || (s.aid && (q.kind==='escape' || q.bossId!==0)))return
     if(plan && s.time<q.until)void ask(s,b,q,plan)
     else {
       q.answer=localPursuitChoice(s,q)

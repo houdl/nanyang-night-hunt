@@ -11,6 +11,7 @@ import { pursuitDirector, requestPursuitOrder } from '../game/pursuitDirector'
 import { dragonPhaseNames } from '../game/bossTactics'
 import { bossLabel, hauntFeedback } from '../game/battleLog'
 import { pursuitFirstCleared, pursuitHint, pursuitResult, pursuitTime } from './pursuitHud'
+import { aidResult } from './aidHud'
 import { allyDirector, type AllyObservation } from '../game/allyDirector'
 import { createAgentHud } from './agentHud'
 import { allyOrder } from './allyHud'
@@ -157,7 +158,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const sequence = prologue(root, sound, skip,job,alley,!!state.twin,stilts,lake)
   let meter=(state.agentUsage??=agentUsage())
   const agents=createAgentHud(root,state,party?.seat)
-  if(!party && state.pursuit?.log.length)agents.observe(state)
+  if(!party && (state.pursuit?.log.length || state.entryWounds))agents.observe(state)
   const petKind=agents.kind
   const report=byId('tour-report')
   function refreshUsage() {
@@ -175,7 +176,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     petLedger(kindOfPet(state,state.partner),state.partner.job),plan) : undefined
   const bossBrain=party ? undefined : bossDirector(
     metered(()=>meter.boss,requestChoice<BossObservation>('/api/boss/order'),refreshUsage))
-  const pursuitBrain=linked && !party && !alley ? pursuitDirector(
+  const pursuitBrain=!party && (state.aid || (linked && !alley)) ? pursuitDirector(
     metered(()=>meter.boss,requestPursuitOrder,refreshUsage)) : undefined
   const petGuide=createPetGuide({
     pet:petKind,onLearn:showLessons,
@@ -604,6 +605,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       byId('record').textContent=alley?'夜市 '+clock(state.pursuit!.firstTime??0)+'　雨巷 '+clock(state.time)+
         '　合计 '+pursuitTime(state).toFixed(1)+' 秒':'联战用时 '+state.time.toFixed(1)+' 秒'
     }
+    const woundNote=aidResult(state)
+    if(!isPause && !closed && woundNote)byId('result-note').append(woundNote)
     byId(isPause?'resume':!nextStage.hidden?'next-stage':'retry').focus()
   }
   function continuePlay(){
@@ -642,7 +645,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     bossBrain?.reset()
     pursuitBrain?.reset()
     agents.reset()
-    if(!party && state.pursuit?.log.length)agents.observe(state)
+    if(!party && (state.pursuit?.log.length || state.entryWounds))agents.observe(state)
     meter=(next.agentUsage??=agentUsage())
     petGuide.prepare(next)
     numbers.replaceChildren()

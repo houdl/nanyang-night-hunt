@@ -14,6 +14,7 @@ import { createPenanggal } from './penanggal.js'
 import { createChini, lakeCamera } from './chini.js'
 import { createNaga } from './naga.js'
 import { createMinyak, createOilEffects } from './minyak.js'
+import { aidEffects } from './aid.js'
 import { ALLEY, RULES, SKILLS, isAreaSkill, isMinyak } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
@@ -313,6 +314,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const selfFx = playerEffects(scene)
   const allyFx = other && playerEffects(scene,true)
   const fx = createImpacts(scene,reduced)
+  const aid = (alley || stilts) && aidEffects(scene,fx,reduced)
   const renderShades = !alley && !stilts && !lake && shadeActors(scene,reduced)
   const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
   const allySword = (partnerOutfit?.job ?? 'pendekar')==='pendekar' ? other : null
@@ -332,6 +334,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const formation=state.shades.length>0
     const others=live.filter(actor=>actor!==b)
     if(partner)others.push(partner)
+    if(state.aid?.guest)others.push(state.aid.guest)
     if(stilts && state.stilts.phase!=='exposed') {
       const {body,lamp,cast}=state.stilts
       others.push(body,lamp)
@@ -529,6 +532,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     selfFx(p,pose,time,camera)
     if(allyFx)allyFx(ally,pose,time,camera)
     if(stilts)enemies[0].mark(state,camera,time,pose)
+    if(aid)aid(state)
     if(spells)spells.update(state,time,pose)
     fx.update(dt)
     magic.update(state,time,intro,pose)
@@ -596,6 +600,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     distance=previousTime=0
     departedAt=finaleAt=undefined
     fx.reset()
+    if(aid)aid()
     magic.reset()
     spirit.reset()
     companion?.reset()

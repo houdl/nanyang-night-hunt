@@ -649,6 +649,7 @@ test('雨巷普通房和联战房均可双确认接连打到高脚屋和珍尼�
     b.command('ready')
     playTogether(a,b,tick)
     assert.equal(a.state.status,'won')
+    const stiltWounds=a.state.aid.wounds
     const round=a.room.round
     const {code,token}=b.seat
     b.disconnect()
@@ -673,6 +674,8 @@ test('雨巷普通房和联战房均可双确认接连打到高脚屋和珍尼�
     assert.equal(a.state.time,0)
     assert.equal(a.state.boss.kind,'penanggal')
     assert.equal(a.state.stilts.cycle,1)
+    assert.equal(a.state.boss.hp,a.state.boss.maxHp-stiltWounds)
+    assert.equal(a.state.stilts.hpFloor,a.state.boss.hp-STILTS.huntLimit)
     a.command('ready',{round})
     back.command('ready')
     assert.equal(a.room.phase,'intro')
@@ -683,6 +686,9 @@ test('雨巷普通房和联战房均可双确认接连打到高脚屋和珍尼�
     assert.equal(a.room.phase,'active')
     playTogether(a,back,tick)
     assert.equal(a.state.status,'won')
+    const dragonWounds=a.state.aid.wounds
+    assert.ok(dragonWounds>0)
+    assert.equal(a.state.aid.guest,undefined)
     const throughStilts=[...a.state.tour.times,a.state.time]
     assert.equal(throughStilts.length,pursuit?3:2)
     const toLake=a.room.round
@@ -699,6 +705,9 @@ test('雨巷普通房和联战房均可双确认接连打到高脚屋和珍尼�
     assert.equal(a.state.stilts,undefined)
     assert.equal(a.state.boss.kind,'naga')
     assert.equal(a.state.lake.phase,'hunt')
+    assert.equal(a.state.entryWounds,dragonWounds)
+    assert.equal(a.state.boss.hp,a.state.boss.maxHp-dragonWounds)
+    assert.equal(a.state.aid,undefined)
     const start=a.state
     assert.deepEqual(back.state,start)
     a.command('ready')
@@ -709,7 +718,7 @@ test('雨巷普通房和联战房均可双确认接连打到高脚屋和珍尼�
     assert.equal(a.state.lake.combined,undefined)
     assert.deepEqual(a.state.lake.ready,[false,false])
     assert.deepEqual(a.state.tour.current.map(row=>row.assists),[0,0])
-    assert.equal(a.state.tour.current.reduce((sum,row)=>sum+row.damage+row.pet,0),a.state.boss.maxHp)
+    assert.equal(a.state.tour.current.reduce((sum,row)=>sum+row.damage+row.pet,0),start.boss.hp)
     assert.deepEqual(a.state.tour.times,throughStilts)
     assert.deepEqual(a.state,back.state)
     for(const p of [a,back])p.command('next')
@@ -1341,4 +1350,54 @@ test('同职业两席的服务器分别观测出击，客户端不能指定伤�
   assert.deepEqual(a.state,b.state)
   assert.ok(!eventsOf(a).some(e=>e.amount===999))
   a.command('leave')
+})
+
+test('两端共用一份援军预警和模型用量，第三关中途重连不重发，终关不求援',async()=>{
+  for(const stage of [2,3,4]) {
+    const calls=[]
+    const planner=async()=>undefined
+    planner.pursuit=async(o,signal,report)=>{
+      calls.push([o.stage,o.decision])
+      report({source:'model',input:5,output:2,total:7})
+      return 1
+    }
+    const {a,b,tick,peer}=session(undefined,planner)
+    a.command('create',{stage,character:{profession:'pendekar'}})
+    b.command('join',{code:a.seat.code,character:{profession:'ranger'}})
+    a.command('start')
+    a.command('ready')
+    b.command('ready')
+    let mate=b,seen=false
+    for(let i=0;i<2000 && a.room.phase!=='settled';i++) {
+      a.input(i,allyInput(a.state,0))
+      mate.input(i,allyInput(mate.state,1))
+      tick(3)
+      if(a.state.aid?.question)await new Promise(resolve=>setImmediate(resolve))
+      const c=a.state.aid?.guest?.cast
+      if(!c || seen)continue
+      seen=true
+      assert.deepEqual(a.state.aid,mate.state.aid)
+      assert.equal(a.state.agentUsage.boss.total,14)
+      assert.equal(a.state.agentUsage.boss.pending,0)
+      if(stage===3) {
+        const before=structuredClone(a.state.aid)
+        const {code,token}=mate.seat
+        mate.disconnect()
+        tick(120)
+        mate=peer()
+        mate.command('resume',{code,token})
+        assert.deepEqual(mate.state.aid,before)
+      }
+    }
+    assert.equal(seen,stage!==4)
+    assert.deepEqual(calls,stage===4 ? [] : [[stage,'call'],[stage,'answer']])
+    assert.equal(a.state.status,'won')
+    assert.deepEqual(mate.state,a.state)
+    if(stage===4)assert.equal(a.state.aid,undefined)
+    else {
+      assert.ok(a.state.aid.wounds>0)
+      assert.equal(a.state.aid.guest,undefined)
+      assert.equal(a.state.agentUsage.boss.total,14)
+    }
+  }
 })

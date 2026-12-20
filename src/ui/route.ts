@@ -3,6 +3,7 @@ import { nightRoute as route } from '../game/nightRoute'
 import { KITS, companionFor } from '../game/combat'
 import { getProfession, type Character } from '../game/character'
 import { guide } from './skills'
+import { aidBrief } from './aidHud'
 import { cleared, previousStage, readBest, type Stage } from '../game/progress'
 import './route.css'
 
@@ -21,7 +22,7 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
     <section id="stage-info" aria-live="polite">
       <p id="map-meta"></p><h2 id="map-name"></h2>
       <div class="map-band"><i></i></div>
-      <h3 id="map-enemy"></h3><p id="map-brief"></p>
+      <h3 id="map-enemy"></h3><p id="map-brief"><span></span><span id="map-aid"></span></p>
       <p id="map-team"></p>
       <div class="map-record"><p id="map-status"></p>
         <button id="map-single" title="只挑战夜市，记录个人最佳用时。小鬼不会求援或逃往雨巷。">单关计时</button>
@@ -66,7 +67,8 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
       3:(touch?'点按灯架':'按 F 点灯')+'。普攻救队友，背对飞头避开凝视，合体后集火。',
       4:'巨龙剩一成血时进入最终狂暴，可继续攻击或'+(touch?'点按合击。':'按 F 合击。'),
     }
-    get('map-brief').textContent=brief+instructions[stage]
+    get('map-brief').firstElementChild!.textContent=brief+instructions[stage]
+    get('map-aid').textContent=stage===2 || stage===3 ? aidBrief(stage) : ''
     get('map-team').textContent=getProfession(job).name+(stage===1?'　·　独行':'　＋　AI '+getProfession(companionFor(job)).name)
     const best=readBest(stage)
     get('map-status').textContent=practice?['','首关','第二关','第三关'][gate]+'通关后解锁战绩，现可演练':

@@ -8,6 +8,7 @@ import { bossTactics, hauntNames, stiltMoves, dragonNames, dragonPhaseNames, dra
 import { ALLEY, ARENA_RADIUS } from '../src/game/combat.ts'
 import { LAKE } from '../src/game/lake.ts'
 import { PURSUIT } from '../src/game/pursuit.ts'
+import { AID, aidName, aidCap } from '../src/game/aid.ts'
 import { AGENT_CONFIG } from '../src/game/agentConfig.ts'
 
 // 三项配置整体读取。项目里明确留空时停用模型，避免误用旧文件中的凭据。
@@ -32,6 +33,8 @@ const oilFlags=['sand','oily','rage']
 const allyMetrics=['gap','mateGap','ropeCd','hits','hurt','slips']
 const allyFlags=['sand','weak','rage','targeted']
 const pursuitFields=['stage','job','decision','toyolHp','hp','allyHp','gap','playerGap','wounds','hurt','move']
+const aidFields=['stage','job','decision','bossHp','hp','allyHp','gap','playerGap','weak','hurt','move']
+const pursuitKeys=input=>input.stage===1?pursuitFields:aidFields
 const pursuitChoices={
   call:['独自作战','向油鬼仔求援'],
   answer:['拒绝支援','到夜市支援小鬼'],
@@ -142,18 +145,33 @@ function validAlly(input) {
 }
 
 function validPursuit(input) {
-  if(!input || input.stage!==1 || Object.keys(input).length!==pursuitFields.length ||
-    !pursuitFields.every(k=>Object.hasOwn(input,k)))return false
-  const {job,decision,toyolHp,hp,allyHp,gap,playerGap,wounds,hurt,move}=input
+  if(!input || ![1,2,3].includes(input.stage))return false
+  const fields=pursuitKeys(input)
+  if(Object.keys(input).length!==fields.length || !fields.every(k=>Object.hasOwn(input,k)))return false
+  const {stage,job,decision,toyolHp,hp,allyHp,gap,playerGap,wounds,hurt,move,bossHp,weak}=input
   const within=(n,max)=>Number.isInteger(n) && n>=0 && n<=max
-  return professions.some(p=>p.id===job) && typeof decision==='string' && Object.hasOwn(pursuitChoices,decision) &&
+  if(!professions.some(p=>p.id===job) || !within(hp,100) || !hp || !within(hurt,999) ||
+    !(allyHp===null || within(allyHp,100)) || (!allyHp && playerGap!==0) ||
+    !within(gap,ARENA_RADIUS*2) || !within(playerGap,ARENA_RADIUS*2))return false
+  if(stage===1)return typeof decision==='string' && Object.hasOwn(pursuitChoices,decision) &&
     within(toyolHp,100) && toyolHp>0 && (decision==='escape')===(toyolHp<=PURSUIT.escapeHp*100) &&
-    within(hp,100) && hp>0 && (allyHp===null || within(allyHp,100)) &&
-    within(gap,ARENA_RADIUS*2) && within(playerGap,ARENA_RADIUS*2) && (allyHp>0 || playerGap===0) &&
-    within(wounds,ALLEY.bossHp*PURSUIT.injuryCap) && within(hurt,999) && (move==='idle' || twinMove(move))
+    within(wounds,ALLEY.bossHp*PURSUIT.injuryCap) && (move==='idle' || twinMove(move))
+  return (decision==='call' || decision==='answer') && within(bossHp,100) && bossHp>0 &&
+    typeof weak==='boolean' && (stage===2 ? allyMoves.includes(move) : move==='idle' || hauntMove(move))
 }
 
 function pursuitPrompt(o) {
+  if(o.stage!==1) {
+    const host=o.stage===2?'油鬼仔':'飞头降',guest=aidName(o.stage)
+    const choices=o.decision==='call' ? ['独自作战','向'+guest+'求援'] : ['拒绝支援','支援'+host]
+    const names=o.stage===2?skillNames:hauntNames
+    return {
+      主将:{名称:host,生命百分比:o.bossHp,近四秒受伤:o.hurt,当前招式:names[o.move]??null,露出破绽:o.weak},
+      猎人:{目标生命百分比:o.hp,另一个玩家生命百分比:o.allyHp,目标距离米:o.gap,玩家间距米:o.playerGap},
+      援军:{名称:guest,招式:o.stage===2?'定点血咒':'直线潮息',助战秒数上限:AID.duration,下关伤势上限:aidCap(o.stage)},
+      choices:choices.map((text,id)=>({id,text})),
+    }
+  }
   return {
     夜市战况:{小鬼生命百分比:o.toyolHp,小鬼近四秒受伤:o.hurt,小鬼当前招式:skillNames[o.move]??null,
       目标生命百分比:o.hp,另一个玩家生命百分比:o.allyHp,目标距离米:o.gap,玩家间距米:o.playerGap,
@@ -284,7 +302,13 @@ async function choose(model,encounter,send) {
   let context,task
   if(encounter.decision) {
     context=pursuitPrompt(encounter)
-    task={
+    if(stage!==1) {
+      const host=context.主将.名称, guest=context.援军.名称
+      task=encounter.decision==='call'
+        ? '你是'+host+'。结合近四秒受伤、当前破绽和玩家实力，决定是否向'+guest+'求援。只有一次机会，对方可以拒绝。'
+        : '你是'+guest+'。收到'+host+'的求援，结合战况和下关的风险独立决定是否支援。'
+      task+='助战时主将实际扣血的 50% 会额外反噬援军并带入下一关，最多损失援军最大生命的 '+(AID.injuryCap*100)+'%。'
+    } else task={
       call:'你是村口夜市最后一只小鬼。结合近四秒受伤和玩家实力，决定是否向油鬼仔求援。只有一次机会，油鬼仔可以拒绝。',
       answer:'你是油鬼仔。收到小鬼求援，独立决定是否拒绝。最多支援'+PURSUIT.assistance+'秒，只用直线滑行。受伤会带到雨巷，兼顾小鬼面临的压力和保留自身战力。',
       escape:'你是村口夜市最后一只小鬼。选择死战或逃到雨巷与油鬼仔会合。逃跑需要'+PURSUIT.escapeTime+'秒且可被失衡打断，追来的玩家可恢复最大生命的'+(PURSUIT.heal*100)+'%。',
@@ -312,7 +336,7 @@ async function choose(model,encounter,send) {
     if(encounter.phase!==undefined)task+='对频繁后撤的玩家优先封路，连续落空时换用更可能命中的组合。'
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
   }
-  const actor=encounter.decision==='answer' ? {boss:'油鬼仔'} :
+  const actor=encounter.decision==='answer' ? {boss:stage===1?'油鬼仔':aidName(stage)} :
     encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
   const format=encounter.decision ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
     '请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'
@@ -379,7 +403,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     return run(id,input,60000,signal,onUsage)
   }
   plan.pursuit=(input,signal,onUsage)=>{
-    const id=validPursuit(input) && ['pursuit',...pursuitFields.map(k=>input[k])].join('/')
+    const id=validPursuit(input) && ['pursuit',...pursuitKeys(input).map(k=>input[k])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.boss=(input,signal,onUsage)=>{

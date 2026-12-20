@@ -7,7 +7,7 @@ export const PURSUIT={
 } as const
 
 export type PursuitDecision='call'|'answer'|'escape'
-export type PursuitEntry={stage:1|2,time:number,name:string,result:string,detail:string}
+export type PursuitEntry={stage:1|2|3,time:number,name:string,result:string,detail:string}
 export type PursuitQuestion={
   kind:PursuitDecision,bossId:0|1,until:number,answer?:boolean,source?:'model'|'cache'|'local'
 }
@@ -67,6 +67,14 @@ function summon(s:Battle,id:0|1,createOil:()=>Boss) {
 
 const sources={model:'模型',cache:'缓存',local:'本地'}
 
+// 同一模拟时钟裁决各关的模型回执，超时或断网只采用本地选择。
+export function pursuitAnswer(s:Battle,q:PursuitQuestion) {
+  if(q.answer===undefined && s.time+1e-9<q.until)return
+  if(q.answer!==undefined && s.time<=q.until+1e-9)
+    return {yes:q.answer,source:sources[q.source??'local']}
+  return {yes:localPursuitChoice(s,q),source:sources.local}
+}
+
 // 所有招式、持续伤害和灵宠命中结算完再确定逃脱。同帧击杀或失衡优先。
 export function updatePursuit(s:Battle,createOil:()=>Boss) {
   const run=s.pursuit
@@ -88,10 +96,9 @@ export function updatePursuit(s:Battle,createOil:()=>Boss) {
     // 求援回复抵达时若已进入逃跑阶段，旧决定作废。
     if(q.bossId!==id || (q.kind==='escape')!==low)delete run.question
     else {
-      if(q.answer===undefined && s.time+1e-9<q.until)return
-      const valid=q.answer!==undefined && s.time<=q.until+1e-9
-      const yes=valid?q.answer:localPursuitChoice(s,q)
-      const source=sources[valid && q.source ? q.source : 'local']
+      const decision=pursuitAnswer(s,q)
+      if(!decision)return
+      const {yes,source}=decision
       delete run.question
       if(q.kind==='call') {
         pursuitLog(s,'小鬼',yes?'请求支援':'独自迎战',source+' · 每趟只可求援一次')

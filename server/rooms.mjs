@@ -128,7 +128,7 @@ function begin(room, time, nextStage=false) {
   room.prompts=new AbortController()
   room.hint=room.planner && metered(()=>meter.hint,room.planner,changed)
   room.bossDirector=room.planner?.boss && bossDirector(metered(()=>meter.boss,room.planner.boss,changed))
-  room.pursuitDirector=room.pursuit && room.stage===1 ? pursuitDirector(
+  room.pursuitDirector=room.state.aid || (room.pursuit && room.stage===1) ? pursuitDirector(
     room.planner?.pursuit && metered(()=>meter.boss,room.planner.pursuit,changed)) : undefined
   const choosePet=room.orderPet && metered(()=>meter.pet,room.orderPet,changed)
   const chooseAlly=room.planner?.ally && metered(()=>meter.ally,room.planner.ally,changed)

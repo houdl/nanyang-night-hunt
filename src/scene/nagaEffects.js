@@ -6,7 +6,7 @@ import { nagaRitual } from './nagaRitual.js'
 
 // 一个实例批次承载预警蓄力、火焰、闪电、旋涡和合击光束。
 // 光芯以世界空间线段为中心向视平面展开，让竖直、横向与斜向的光线宽度一致。
-function rays(group) {
+export function rays(group,capacity=384) {
   const mesh=new T.InstancedMesh(new T.PlaneGeometry(),new T.ShaderMaterial({
     transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
     vertexShader:`
@@ -33,7 +33,7 @@ function rays(group) {
         float flame=exp(-4.*d)*(1.-smoothstep(.71,1.,d));
         gl_FragColor=vec4(tint*(hot+flame)+.87*hot*max(tint.x,tint.y),1.-smoothstep(.72,1.,abs(v.y)));
       }`,
-  }),384)
+  }),capacity)
   mesh.material.forceSinglePass=true
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   mesh.frustumCulled=false

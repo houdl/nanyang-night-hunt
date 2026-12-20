@@ -52,14 +52,14 @@ export function battleLog() {
   const pet:LogEntry[]=[],boss:LogEntry[]=[]
   const allies:PetTrack[]=[],foes:BossTrack[]=[]
   let lastStiltPhase='',lastStiltCycle=0
-  let revision=0,lastTime=-1,pursuitCount=0,offset=0
+  let revision=0,lastTime=-1,pursuitCount=0,aidCount=0,offset=0
 
   function reset() {
     pet.length=boss.length=allies.length=foes.length=0
     lastTime=-1
     lastStiltPhase=''
     lastStiltCycle=0
-    pursuitCount=offset=0
+    pursuitCount=aidCount=offset=0
     revision++
   }
   function add(list:LogEntry[],time:number,name:string,result:string,detail:string) {
@@ -314,19 +314,26 @@ export function battleLog() {
   function observe(s:Battle) {
     if(s.time<lastTime)reset()
     if(s.time===lastTime && s.status!=='playing')return
-    const events=s.time===lastTime ? [] : s.events
-    lastTime=s.time
+    // 援军命中、格挡和闪避由独立的求援记录结算，不归到同时进行的主将招式上。
+    const events=s.time===lastTime ? [] : s.events.some(e=>e.aid) ? s.events.filter(e=>!e.aid) : s.events
     offset=s.pursuit?.firstTime??0
+    if(lastTime<0 && s.entryWounds)
+      add(boss,0,bossLabel(s,s.boss),'−'+s.entryWounds,'上关助战受伤 · 带伤入场')
+    lastTime=s.time
     watchPet(s,s.player,0,events)
     if(s.partner)watchPet(s,s.partner,1,events)
     watchBoss(s,s.boss,0,events)
     if(s.twin)watchBoss(s,s.twin,1,events)
-    // 房间快照包含整份联战决定，按已消费的条数补齐，重连和重复帧不重记。
-    const log=s.pursuit?.log
-    if(log && pursuitCount<log.length) {
-      while(pursuitCount<log.length) {
+    // 雨巷可能同时携带夜市联战记录和本关的求援记录，各自补齐，重连与重复快照不重记。
+    const log=s.pursuit?.log,aid=s.aid?.log
+    if(pursuitCount<(log?.length??0) || aidCount<(aid?.length??0)) {
+      while(log && pursuitCount<log.length) {
         const e=log[pursuitCount++]
         add(boss,e.time-(e.stage===1?offset:0),e.name,e.result,e.detail)
+      }
+      while(aid && aidCount<aid.length) {
+        const e=aid[aidCount++]
+        add(boss,e.time,e.name,e.result,e.detail)
       }
       // 重连时同时收到本关当前招式和更早的夜市决定。
       boss.sort((a,b)=>b.time-a.time)

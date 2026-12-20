@@ -298,7 +298,7 @@ function ignis() {
 
 // 沿视线推算猎人从脚踝到头顶的胶囊轮廓。只切掉挡在身前的部分，
 // 两人叠站时取两道轮廓的并集。内部完全透明，边缘用抗锯齿采样渐隐。
-function revealHunters(actor) {
+export function revealHunters(actor) {
   const hunters=[new T.Vector3(),new T.Vector3()]
   // 时间、蓄力、狂暴和退场进度共用一组参数。脱落边缘沿分节脊椎后退。
   const pulse=new T.Vector4()
@@ -380,11 +380,8 @@ function revealHunters(actor) {
   }
 }
 
-export function createNaga(root,reduced=false,seat=0) {
-  const actor=new T.Group(),head=skull(),jaw=lowerJaw(),body=coils()
-  actor.name='naga'
-  const shadow=contactShadow(8,.013)
-  const mask=mist(),gaze=ignis()
+export function createNagaHead() {
+  const head=skull(),jaw=lowerJaw()
   const eyes=new T.MeshBasicMaterial({color:0xffea67})
   const pupils=new T.MeshBasicMaterial({color:0x270627})
   const whiskers=[]
@@ -402,7 +399,17 @@ export function createNaga(root,reduced=false,seat=0) {
   }
   const hinge={x:0,y:-.385,z:.328}
   jaw.position.copy(hinge)
-  head.add(jaw,gaze)
+  head.add(jaw)
+  return {head,jaw,whiskers,eyes}
+}
+
+export function createNaga(root,reduced=false,seat=0) {
+  const actor=new T.Group(),body=coils()
+  const {head,jaw,whiskers,eyes}=createNagaHead()
+  actor.name='naga'
+  const shadow=contactShadow(8,.013)
+  const mask=mist(),gaze=ignis()
+  head.add(gaze)
   actor.add(head,body.segments,mask)
   root.add(shadow,actor)
   const plates=head.children[0].material

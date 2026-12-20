@@ -120,6 +120,8 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
     if(event.target==='boss') v.hits++
     else {
       v.hurt++
+      // 援军也能造成玩家受伤，但不能替主将的连招或妖术增加命中次数。
+      if(event.aid)continue
       if(!event.flood && t.selectedMove!==undefined && !t.hit) {
         t.history[2*t.selectedMove+1]++
         t.hit=true

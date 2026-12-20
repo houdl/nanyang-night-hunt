@@ -258,11 +258,16 @@ function soulFlame() {
   return mesh
 }
 
+export function createPenanggalHead() {
+  const head=mask(),silk=streamers()
+  head.model.add(silk.mesh)
+  return {...head,silkMotion:silk.update}
+}
+
 export function createPenanggal(root,reduced=false) {
-  const actor=new T.Group(),head=mask(),silk=streamers(),body=robe(),lamp=lantern()
+  const actor=new T.Group(),head=createPenanggalHead(),body=robe(),lamp=lantern()
   actor.name='penanggal'
   actor.add(head.model)
-  head.model.add(silk.mesh)
   const halo=groundRing(STILTS.reach,gold),shade=contactShadow(2.65,.013)
   const moon=moonSeal(),flame=soulFlame()
   const ring=groundRing(.762,0xbe8cff)
@@ -315,7 +320,7 @@ export function createPenanggal(root,reduced=false) {
     head.fire.emissive.setHex(attached || ritual || move==='thread' ? 0xff296a : b.enraged ? 0xff656a : jade)
     head.fire.emissiveIntensity=.91+charge*2.66+.264*sin(t*4)
     head.silk.emissive.setRGB(hit*.41+charge*.13,.021,.042+charge*.17)
-    silk.update(t,(1-joined)*(returning ? .97 : .63+strike*.26),.13*sin(t*2.61)+strike*.49)
+    head.silkMotion(t,(1-joined)*(returning ? .97 : .63+strike*.26),.13*sin(t*2.61)+strike*.49)
     const legs=walker??s.body
     const stride=walker && active ? sin(t*10.63):0
     body.model.position.set(legs.x,.081*Math.abs(stride),legs.z)

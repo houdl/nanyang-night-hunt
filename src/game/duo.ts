@@ -52,6 +52,8 @@ export function fromMySeat(state: Battle, seat: Seat) {
     state.player = state.partner
     state.partner = host
     const swap = (id?: Seat) => id === undefined ? undefined : id === 0 ? 1 : 0
+    const guestCast=state.aid?.guest?.cast
+    if(guestCast)guestCast.seat=swap(guestCast.seat)!
     if (state.stilts) {
       state.stilts.marked=swap(state.stilts.marked)!
       const cast=state.stilts.cast

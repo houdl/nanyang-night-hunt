@@ -1,3 +1,5 @@
+import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
+import { aidOpening, dismissAid, inAidArea, reflectAid, updateAid, type AidState } from './aid.ts'
 import type { Profession } from './character'
 import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
 import { beginHaunt, ritualDue, stepHaunt, hauntFocus, boundByThread, hitHaunt, type HauntMove } from './haunt.ts'
@@ -13,7 +15,7 @@ export { isMinyak } from './pursuit.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
 
 // 单人和双人战斗共用判定。每帧只依赖输入和可序列化状态，由调用方固定以 1/60 秒推进。
-export const ARENA_RADIUS = 11
+export { ARENA_RADIUS }
 export const RULES = {
   speed: 5.8, attackRange: KITS.pendekar.range, attackEnergy: 6, castRange: 7.5,
   dodgeCd: 1.25, dodgeTime: .36, dodgeDistance: 3.3,
@@ -127,6 +129,7 @@ export type BattleEvent = {
   hauntMove?:HauntMove
   dragonMove?: DragonMove
   flood?: boolean
+  aid?:true
   petMove?:PetMove, petSource?:PetSource, petFirst?:boolean, petFollow?:PetMove
   skill?: AreaSkill
   ability?: Ability
@@ -142,6 +145,8 @@ export type Battle = {
   shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost' | 'escaped', player: Player, partner?: Player, boss: Boss
   pursuit?:PursuitState
+  aid?:AidState
+  entryWounds?:number
   stilts?:StiltState
   lake?:LakeState
   shades: Shade[], shattered: number
@@ -213,6 +218,7 @@ export function createDuoBattle(job:Profession='pendekar', partnerJob:Profession
 
 export function createAlleyBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
   const state = pair(false, ALLEY.bossHp, job, partner)
+  state.aid=aidOpening(2)
   state.alley = { sand: 0, cooldown: 0, ropeX: 0, hits: 0 }
   pose(state.boss, 'chase', .35)
   return state
@@ -223,7 +229,7 @@ export function createStiltBattle(job:Profession='pendekar', partner:Profession=
   const stilts=stiltOpening()
   Object.assign(state.boss,stilts.body,{kind:'penanggal', targetSeat:stilts.marked})
   pose(state.boss,'chase',.96)
-  return {...state,stilts}
+  return {...state,stilts,aid:aidOpening(3)}
 }
 
 export function createLakeBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
@@ -412,6 +418,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   }
   if(lake && !amount)return
   b.hp -= amount
+  if(state.aid?.guest && b===state.boss)reflectAid(state,amount)
   const event:BattleEvent = {type:'hit', target:'boss', amount}
   if(ability) event.ability=ability
   if(pet) Object.assign(event,{petMove:pet.move,petSource:pet.source,petFirst:!pet.hit,x:b.x,z:b.z})
@@ -638,6 +645,7 @@ function startFlight(state: Battle, p: Player, b: Boss) {
 }
 
 function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
+  dismissAid(state)
   if(state.pursuit) {
     delete state.pursuit.question
     withdraw(state)
@@ -663,24 +671,24 @@ function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
   state.shades.length = state.shots.length = state.fields.length = 0
 }
 
-function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, terrain?:Pick<BattleEvent,'flood'>) {
+function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, origin?:Pick<BattleEvent,'flood'|'aid'>) {
   if (p.shield>0) {
     const absorbed = Math.min(p.shield, damage)
     p.shield -= absorbed
     if (!p.shield) p.shieldTime=0
     damage -= absorbed
-    emit(state,p,{type:'absorb',target:'player',amount:absorbed,x:p.x,z:p.z,...terrain},source)
+    emit(state,p,{type:'absorb',target:'player',amount:absorbed,x:p.x,z:p.z,...origin},source)
     if (!damage) return
   }
   const amount = Math.min(p.hp, damage)
   p.hp -= amount
-  emit(state, p, { type: 'hit', target: 'player', amount,...terrain }, source)
+  emit(state, p, { type: 'hit', target: 'player', amount,...origin }, source)
   if (p.hp === 0) {
     pose(p, 'dead')
     if (state.player.hp || state.partner?.hp) return
     endBattle(state, 'lost')
     emit(state, p, { type: 'lost', target: 'player' }, source)
-  } else pose(p, 'hurt', .28)
+  } else if(!origin?.aid)pose(p, 'hurt', .28) // 援军不能用硬直打断点灯、救援和反击。
 }
 
 function parry(state: Battle, p: Player, source?: Boss) {
@@ -1059,6 +1067,14 @@ function collapseShore(state:Battle) {
   emit(state,state.player,{type:'collapse',target:'boss',x:d*Math.cos(angle),z:d*Math.sin(angle)},state.boss)
 }
 
+function applyAidHit(state:Battle,p:Player,damage:number) {
+  if(p.action==='dodge')emit(state,p,{type:'evade',target:'player',aid:true})
+  else if(p.action==='guard') {
+    pose(p,'counter',.45)
+    emit(state,p,{type:'guard',target:'player',aid:true})
+  } else hurtPlayer(state,p,damage,undefined,{aid:true})
+}
+
 function applyDragonHit(state:Battle,p:Player,damage:number) {
   if(p.action==='dodge')emit(state,p,{type:'evade',target:'player'},state.boss)
   else if(p.action==='guard')parry(state,p,state.boss)
@@ -1266,9 +1282,7 @@ export function sandProtects(state: Battle, player: Player): boolean {
 function aimSlide(b: Boss, p: Player) {
   b.yaw = heading(b, p)
   const dx = Math.sin(b.yaw), dz = Math.cos(b.yaw)
-  const dot = b.x*dx + b.z*dz
-  const wall = Math.sqrt(Math.max(0, dot*dot + ARENA_RADIUS**2 - b.x*b.x - b.z*b.z)) - dot
-  const length = Math.min(Math.max(0, wall), Math.max(8, distance(b, p) + 2.8))
+  const length = Math.min(distanceToEdge(b,dx,dz), Math.max(8, distance(b, p) + 2.8))
   b.targetX = b.x + dx*length
   b.targetZ = b.z + dz*length
   if (b.skill !== 'rush') return
@@ -1942,6 +1956,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   state.time += dt
   const { player, partner } = state
   if(state.pursuit?.assistUntil && state.time+1e-9>=state.pursuit.assistUntil)withdraw(state)
+  if(state.aid?.guest && state.time+1e-9>=state.aid.guest.until)dismissAid(state)
   const enemies = bosses(state)
   advanceAbilityTimers(state,dt,enemies)
   if (state.alley) updateSand(state, first, second, dt)
@@ -1988,6 +2003,10 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   stepPet(state,player,enemies,dt,petEffects)
   if(partner && state.status==='playing') stepPet(state,partner,enemies,dt,petEffects)
   if(state.status!=='playing') return
+  if(state.aid) {
+    updateAid(state,applyAidHit)
+    if(state.status!=='playing')return
+  }
   if(state.pursuit && !state.alley) {
     updatePursuit(state,reinforcement)
     if(state.pursuit.escaped) {
@@ -2015,6 +2034,12 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   const p = seat === 0 ? state.player : state.partner
   const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
   if (!p?.hp || state.status !== 'playing') return keys
+  const aidCast=state.aid?.guest?.cast
+  if(aidCast && !aidCast.resolved && aidCast.hitAt-state.time<.24 &&
+      !p.dodgeCd && inAidArea(state,p) && !boundByThread(state,p)) {
+    keys.dodge=true
+    return keys
+  }
   if(state.lake)return lakeAlly(state,seat,p,keys,tactic)
   if(state.stilts)return stiltAlly(state,seat,p,keys,tactic)
   if (!alley) return keys
