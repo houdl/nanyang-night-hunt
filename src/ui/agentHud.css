@@ -81,3 +81,44 @@
 @media (max-height:350px) and (min-width:611px) {
   .agent-feed li:first-child span { display:none }
 }
+
+/* 托管时把配合建议放在队友血条下，保留中央的首领预警和躲避提示。 */
+#ally-order {
+  display:none; grid-template-columns:1fr auto; align-items:center;
+  padding:3px 7px; margin-top:3px; color:#fff0cc; white-space:nowrap;
+  background:linear-gradient(90deg,#241907d9,#081621b8);
+  border-left:2px solid var(--gold); font:500 12px/1.4 system-ui;
+}
+#ally-order b { color:var(--gold) }
+#ally-task.active { color:#8df7db }
+#ally-source,#ally-tokens { text-align:right; color:#e1e9ec }
+#ally.managed #ally-order { display:grid }
+#ally.managed ~ .agent-feed { top:calc(var(--top) + 184px) }
+@media (max-width:940px),(max-height:560px) {
+  #ally-order { font-size:11px; padding:1px 4px; margin-top:0 }
+  #ally.managed ~ .agent-feed { top:calc(var(--top) + 134px) }
+}
+@media (max-width:610px) {
+  #ally.managed ~ #enemy { top:calc(var(--top) + 115px) }
+  #ally.managed ~ .agent-feed { top:calc(var(--top) + 218px) }
+}
+@media (min-width:611px) and (max-height:400px) {
+  #ally.managed .track { display:none }
+  #ally.managed ~ .agent-feed { top:calc(var(--top) + 114px) }
+  #ally.managed ~ .agent-feed li:nth-child(n+3) { display:none }
+}
+@media (max-height:366px),(max-width:610px) and (max-height:610px) {
+  #ally.managed ~ .agent-feed li:nth-child(n+2),
+  #ally.managed ~ .agent-feed li span { display:none }
+  #ally.managed ~ #stick { width:74px }
+}
+/* 小屏横握时保留三列，避免托管接手或退出时移动操作区。 */
+@media (min-width:540px) and (max-width:610px) and (max-height:480px) {
+  .alley .vitals,.alley #ally { width:29vw }
+  .alley #ally ~ #enemy { top:var(--top); width:34vw }
+  .alley #ally ~ .agent-feed { top:calc(var(--top) + 114px); width:28vw }
+  .alley #hint { left:40%; bottom:4%; max-width:38vw; font-size:11px; padding-inline:3px }
+  .alley #actions { display:flex; gap:10px }
+  .alley #actions i { width:42px }
+  .alley #actions [data-action=attack] i { width:50px }
+}

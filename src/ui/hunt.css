@@ -275,6 +275,8 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 .alley .enemy-title em { font-size:clamp(10px,1vw,14px); letter-spacing:.09em }
 .alley .location b { font-weight:inherit }
 .alley .intent.warning { color:#ffbc87 }
+#hint.oil { white-space:pre-line; line-height:1.5 }
+#hint.oil::first-line { color:#e4ccff }
 #curtain button:disabled { opacity:.62 }
 #curtain #retry:not(.primary) { color:var(--gold); margin-top:8px }
 @media(max-width:860px) {

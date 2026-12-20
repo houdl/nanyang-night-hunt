@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three'
 import { appearance, defaultCharacter } from '../src/game/character.ts'
-import { ALLEY, RULES, SKILLS as S, createDuoBattle, createAlleyBattle, inSkillArea } from '../src/game/combat.ts'
+import { ALLEY, RULES, SKILLS as S, createDuoBattle, createAlleyBattle, inOil, inSkillArea } from '../src/game/combat.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { createSkillEffects } from '../src/scene/skillEffects.js'
 import { disposeModel } from '../src/scene/surfaces.js'
@@ -97,6 +97,8 @@ test('正面金弧跟随小鬼朝向，双鬼分别抬臂，减弱动态时保�
 
 test('闪现眼纹固定在落点，原地消散并在目标处现身，暗影护盾独立于队伍职业',t=>{
   const {state,view,draw,get}=setup(t)
+  assert.equal(get('oilPools'),undefined)
+  assert.equal(get('oilFeint'),undefined)
   const b=state.twin, zone=get('twinSkill'), ward=get('twinWard')
   Object.assign(b,{skill:'blink',action:'windup',targetX:2,targetZ:4,progress:.28,ward:1})
   draw()
@@ -131,6 +133,76 @@ test('闪现眼纹固定在落点，原地消散并在目标处现身，暗影�
   b.ward=0
   draw()
   assert.ok(!ward.visible)
+})
+
+test('减速区与判定同心同径，按战斗时间消退，减弱动态时保留边界和计时',t=>{
+  for (const reduced of [false,true]) {
+    const {state,view,draw,get}=setup(t,true,reduced)
+    const pools=get('oilPools'), trail=get('oilTrail')
+    const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0))
+    assert.equal(pools.instanceMatrix.count,ALLEY.maxPools)
+    assert.ok(trail.renderOrder<pools.renderOrder && pools.renderOrder<get('bossWarning').renderOrder)
+    state.time=7
+    state.alley.pools=[-5,0,5].map((x,i)=>({x,z:2,until:state.time+ALLEY.poolTime*(1-i/4)}))
+    draw()
+    assert.ok(pools.visible && pools.count===3)
+    assert.equal(pools.material.uniforms.clock.value,reduced?0:1)
+    for (const [i,pool] of state.alley.pools.entries()) {
+      assert.equal(pools.geometry.attributes.flow.getX(i),1-i/4)
+      for (const offset of [-.01,.01]) {
+        const point={x:pool.x+ALLEY.poolRadius+offset,z:pool.z}
+        ray.ray.origin.set(point.x,2,point.z)
+        assert.equal(ray.intersectObject(pools,false).length>0,inOil(state,point))
+      }
+    }
+    state.time=state.alley.pools[2].until
+    draw()
+    assert.equal(pools.count,2)
+    assert.equal(pools.geometry.attributes.flow.getX(0),.5)
+    const saved=state.alley.pools
+    delete state.alley.pools
+    draw()
+    assert.ok(!pools.visible && pools.count===0)
+    state.alley.pools=saved
+    draw()
+    assert.ok(pools.visible)
+    view.reset()
+    assert.ok(!pools.visible && pools.count===0)
+  }
+})
+
+test('蓝影随去程同步滑行，只给本体画伤害预警，回程、受阻和重置时撤去虚影',t=>{
+  const {state,view,draw,get}=setup(t,true)
+  const b=state.boss, echo=get('oilFeint'), real=get('orangMinyak')
+  const path={x:3,z:-4,targetX:3,targetZ:6}
+  Object.assign(b,{x:0,z:-4,targetX:0,targetZ:6,yaw:0,action:'windup',skill:'rush',progress:.8,feint:path})
+  draw()
+  assert.ok(echo.visible)
+  assert.deepEqual(echo.position.toArray(),[3,0,-4])
+  assert.ok(!echo.getObjectByName('direction') && get('bossWarning').visible)
+  const glass=echo.children.find(node=>node.isMesh)
+  assert.ok(glass.material.transparent && glass.material.opacity<.5 && !glass.material.depthWrite)
+  assert.equal(glass.geometry,real.getObjectByName('oil').geometry)
+  for (const progress of [.2,.5,.9]) {
+    Object.assign(b,{action:'pounce',progress,z:-4+10*progress})
+    draw()
+    assert.equal(echo.rotation.y,0)
+    assert.deepEqual(echo.position.toArray(),[3,0,b.z])
+    assert.deepEqual(get('bossWarning').position.toArray(),[0,0,b.z])
+    const vertex=mesh=>mesh.localToWorld(mesh.getVertexPosition(3,new Vector3()))
+    const delta=vertex(glass).sub(vertex(real.getObjectByName('oil')))
+    assert.ok(delta.distanceTo(new Vector3(3,0,0))<1e-5)
+  }
+  for (const [action,skill] of [['windup','return'],['recover','rush'],['stunned','rush']]) {
+    Object.assign(b,{action,skill})
+    draw()
+    assert.ok(!echo.visible)
+  }
+  b.action='windup'
+  draw()
+  assert.ok(echo.visible)
+  view.reset()
+  assert.ok(!echo.visible)
 })
 
 test('双鬼蓄力各自着色，跃砸落地才爆发，近身起跳不裁掉锁定标记',t=>{

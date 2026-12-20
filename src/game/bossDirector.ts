@@ -1,5 +1,5 @@
 import type { Profession } from './character.ts'
-import { ARENA_RADIUS, type Battle, type Boss, type Player } from './combat.ts'
+import { ARENA_RADIUS, inOil, type Battle, type Boss, type Player } from './combat.ts'
 import { ambushMoves, bossTactics, queueBossPlan, toyolEmpowered } from './bossTactics.ts'
 
 type TeamView={
@@ -27,17 +27,20 @@ export type BossObservation = {
   job:Profession, gap:number, travel:number,
   dodges:number, hits:number, attacks:number, hurt:number,
   history:number[]
-} & ({stage:2} | {stage:1,phase:0|1|2,misses:number,retreats:number,intercepts:number,team?:TeamView})
+} & (
+  {stage:2,side:number,approach:number,slips:number,sand:boolean,oily:boolean,rage:boolean} |
+  {stage:1,phase:0|1|2,misses:number,retreats:number,intercepts:number,team?:TeamView}
+)
 type Plan = (observation:BossObservation, signal:AbortSignal)=>Promise<number|undefined>
 const cap = (n:number)=>Math.min(99,Math.max(0,Math.round(n)))
 
 function sample(p:Player) {
-  return {x:p.x,z:p.z,dodge:p.dodgeCd,travel:0,dodges:0,hits:0,hurt:0}
+  return {x:p.x,z:p.z,dodge:p.dodgeCd,travel:0,side:0,approach:0,dodges:0,hits:0,hurt:0}
 }
 function windowStats(s:Battle,b:Boss) {
   return {
     start:s.time, attacks:0, previous:b.attacks, charging:b.action==='windup',
-    seats:[sample(s.player),s.partner && sample(s.partner)],
+    bx:b.x,bz:b.z,slips:0,seats:[sample(s.player),s.partner && sample(s.partner)],
   }
 }
 
@@ -55,18 +58,29 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
   const {stats}=t
   // 闪现、合击与反制重砸不推进普通轮换计数，折返的回程则和去程算同一招。
   stats.attacks+=b.attacks-stats.previous
-  if(b.action==='windup' && !stats.charging && (b.skill==='blink' || b.toyol?.response))stats.attacks++
+  if(b.action==='windup' && !stats.charging && (b.oilCounter || b.skill==='blink' || b.toyol?.response))stats.attacks++
   stats.previous=b.attacks
   stats.charging=b.action==='windup'
   for(const [seat,v] of stats.seats.entries()) {
     const p=seat===0 ? s.player : s.partner
     if(!p || !v) continue
-    v.travel+=Math.hypot(p.x-v.x,p.z-v.z)
+    const dx=p.x-v.x,dz=p.z-v.z
+    v.travel+=Math.hypot(dx,dz)
+    if(s.alley) {
+      // 用上一帧玩家到首领的轴拆分玩家位移，首领滑近或换目标都不会虚增靠近米数。
+      const x=stats.bx-v.x,z=stats.bz-v.z,gap=Math.hypot(x,z)
+      if(gap>0) {
+        v.side+=Math.abs(dx*z-dz*x)/gap
+        v.approach+=Math.max(0,dx*x+dz*z)/gap
+      }
+    }
     if(p.dodgeCd>v.dodge)v.dodges++
     v.x=p.x
     v.z=p.z
     v.dodge=p.dodgeCd
   }
+  stats.bx=b.x
+  stats.bz=b.z
 
   const combo=b.plan
   if(combo && combo.step!==t.step) {
@@ -77,7 +91,10 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
       t.hit=false
     }
   }
+  // 狂暴三连和站桩反制由本地发起。受击仍记入战况，单独归属命中记录。
+  if(b.frenzy || b.oilCounter)t.active=false
   for(const event of s.events) {
+    if(event.type==='slip')stats.slips++
     if(event.type!=='hit' || (event.bossId??0)!==id || event.petMove)continue
     const v=stats.seats[event.seat??0]
     if(!v)continue
@@ -139,7 +156,7 @@ export function bossDirector(plan:Plan) {
     const {stats}=t
     if(t.pending && s.time-stats.start>14)t.pending.abort()
     if(t.pending || t.requests>=(s.alley ? 2 : 4) || s.time-stats.start<(t.requests ? 9 : 2))return
-    if(b.plan && (b.plan.step<2 || t.active))return
+    if(b.frenzy || b.oilCounter || (b.plan && (b.plan.step<2 || t.active)))return
 
     // 前两次沿用原节奏。此后只在上次采样后强化、狂暴或新触发截击时再问。
     // 等待中的多个变化合并为一次，截击期间的建议排在本地反制动作之后。
@@ -151,14 +168,17 @@ export function bossDirector(plan:Plan) {
     const p=seat===0 ? s.player : s.partner
     const v=stats.seats[seat]
     const attacks=stats.attacks
-    if(!p?.hp || !v || !(attacks || v.hits || v.hurt))return
+    if(!p?.hp || !v || !(attacks || v.hits || v.hurt || stats.slips))return
     const team=teamView(s,id)
+    const travel=cap(v.travel)
     const data:BossObservation={
-      ...(s.alley ? {stage:2} : {stage:1,phase,intercepts:cap(intercepts),
+      ...(s.alley ? {stage:2,side:Math.min(travel,cap(v.side)),approach:Math.min(travel,cap(v.approach)),
+        slips:cap(stats.slips),sand:s.alley.sand>0,oily:inOil(s,p),rage:b.enraged} :
+        {stage:1,phase,intercepts:cap(intercepts),
         ...(team ? {team} : {}),
         misses:cap(b.toyol?.misses??0),retreats:cap(b.toyol?.retreats??0)}),
       job:p.job, gap:cap(Math.hypot(p.x-b.x,p.z-b.z)),
-      travel:cap(v.travel), dodges:cap(v.dodges), hits:cap(v.hits),
+      travel, dodges:cap(v.dodges), hits:cap(v.hits),
       attacks:cap(attacks), hurt:cap(v.hurt), history:t.history.map(cap),
     }
     t.requests++

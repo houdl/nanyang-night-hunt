@@ -9,7 +9,7 @@ import { petFor } from '../game/petPlans.ts'
 import { createProfessionEffects, spellColor } from './professionEffects.js'
 import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
-import { createMinyak, createOilTrail } from './minyak.js'
+import { createMinyak, createOilEffects } from './minyak.js'
 import { ALLEY, RULES, SKILLS, isAreaSkill } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
@@ -254,17 +254,17 @@ function targetMarker(scene,reduced) {
 export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false, seat=0) {
   const market = alley ? createAlley(scene,reduced) : createMarket(scene)
   const team = createSwordsman(appearance)
-  const trail = alley && createOilTrail(scene)
   const other = partnerOutfit && createSwordsman(partnerOutfit)
   const spirit=createSpirit(petFor(appearance.job,partnerOutfit?.job,seat))
   const companion=partnerOutfit && createSpirit(petFor(partnerOutfit.job,appearance.job,1-seat),true)
   const styles = other && !alley ? twins : [single]
   const enemies = styles.map(style=>{
-    const model = alley ? createMinyak() : createToyol(style.variant)
+    const model = alley ? createMinyak(reduced) : createToyol(style.variant)
     if(!alley)model.actor.name=style.key+'Toyol'
     scene.add(model.actor)
     return { ...model, style, fx:bossEffects(scene,style,reduced,alley), defeatedAt:null }
   })
+  const oil = alley && createOilEffects(scene,enemies[0].actor,reduced)
   const showTarget = enemies.length>1 && targetMarker(scene,reduced)
   const selfFx = playerEffects(scene)
   const allyFx = other && playerEffects(scene,true)
@@ -376,7 +376,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       const motion=pose ? {...boss,action:'arrival',progress:pose.descent} :
         idle && boss.hp>0 ? {...boss,action:'idle'} : boss
       if(size>0)enemy.update(motion,time)
-      if(trail)trail.update(motion,time)
+      if(oil)oil.update(motion,time,state)
     }
     if (other) other.hero.visible=!!ally
     if (ally) {
@@ -488,7 +488,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     spirit.reset()
     companion?.reset()
     if(spells)spells.reset()
-    if(trail)trail.reset()
+    if(oil)oil.reset()
     if(showTarget)showTarget(null)
     for(const enemy of enemies){
       enemy.defeatedAt=null

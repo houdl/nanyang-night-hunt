@@ -1,4 +1,4 @@
-import { inGuardArc, inSkillArea, type Battle } from './combat.ts'
+import { inGuardArc, inOil, inSkillArea, sandProtects, type Battle } from './combat.ts'
 import type { Profession } from './character'
 import { memories, clues } from './petMemory.ts'
 import { requestChoice } from './agentUsage.ts'
@@ -9,6 +9,25 @@ const silence={text:'',online:false}
 const local=(text:string):Reply=>({text,online:false})
 
 export const requestHint=requestChoice<Encounter>('/api/pet')
+
+// 机关与滑行路线由当前帧决定，不能等模型回复，也不写进跨局战术册。
+function alleyWarning(state:Battle) {
+  const {boss:b,player:p}=state
+  if(sandProtects(state,p))return '沙地能截住它，准备集火！'
+  if(b.feint)return '蓝影无伤，盯住红线！'
+  const active=b.action==='windup' || b.action==='pounce'
+  if(active && b.skill==='return')return b.targetSeat===1?'回冲瞄准队友，避开橙线！':'回冲已锁线，快侧移！'
+  if(active && b.oilCounter && b.targetSeat===0) {
+    return b.action==='windup' && inSkillArea(b,p)?'它识破了站桩，快横移！':'边走边打，别让它盯上！'
+  }
+  if(b.frenzy===1)return b.action==='windup'?'截停滑行能打断连击':'它要接旋刃，快拉开！'
+  if(b.frenzy===2 && b.action!=='windup')return '还有三道油浪！'
+  if(b.action==='windup' && inSkillArea(b,p)) {
+    if(b.skill==='spin')return '离它远点，快出圈！'
+    if(b.skill==='jets')return '往两道油浪之间躲！'
+  }
+  if(inOil(state,p))return p.dodgeCd?'离开油污就能恢复':'闪避不受油污影响！'
+}
 
 // 每个本机玩家独立维护一个助手。即时预警和捡球优先，不在模拟或绘制循环中等待网络。
 type GuideOptions={
@@ -76,7 +95,8 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
   function read(state:Battle,touch:boolean):Reply {
     const {player:p,time}=state
     if(!p.hp || state.status!=='playing' || state.shades.length || !time) return silence
-    if(time<nextRead) return visible
+    const warning=state.alley && alleyWarning(state)
+    if(time<nextRead) return warning?local(warning):visible
     nextRead=time+.1
     const b=p.targetBoss===1 && state.twin ? state.twin : state.boss
     const parry=!state.alley && p.job==='pendekar' && b.action==='windup' && !b.skill
@@ -91,7 +111,7 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
     else if(b.action==='flee') visible=local('击中小鬼，夺回能量')
     else if(b.action==='stunned') visible=local('趁失衡，集火！')
     else visible=time<until ? reply : silence
-    return visible
+    return warning?local(warning):visible
   }
   return {read, prepare, reset, cancel, dispose:reset, learned}
 }

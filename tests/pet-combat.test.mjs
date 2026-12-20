@@ -118,6 +118,60 @@ test('同职两端按实际灵宠出招，交换视角保留招式、目标与�
   assert.equal(s.player.petAttack.move,'dive')
 })
 
+test('同一目标上双宠接招，相邻首次命中相隔约 0.3 秒，各自只获取一次经验',()=>{
+  const s=close(createAlleyBattle('pendekar','pendekar'))
+  const events=run(s,118,attack,undefined,attack)
+  const [lead,follow]=casts(events)
+  assert.equal(lead.petMove,'claw')
+  assert.equal(follow.petMove,'gale')
+  assert.equal(follow.petFollow,lead.petMove)
+  const first=hits(events).filter(e=>e.petFirst)
+  assert.deepEqual(first.map(e=>e.seat),[0,1])
+  assert.ok(Math.abs(first[1].time-first[0].time-.3)<=1/60)
+  assert.deepEqual(hits(events).map(e=>e.amount),[3,3,6])
+  assert.deepEqual(s.player.petStats,{casts:1,hits:1,agent:0})
+  assert.deepEqual(s.partner.petStats,s.player.petStats)
+})
+
+test('接招尊重队友自己的模型选招，主人未命中、倒地、目标不同时不强行联动',()=>{
+  const s=close(createAlleyBattle('pendekar','healer'))
+  s.partner.petOrder={move:'ram',source:'agent',until:6}
+  const opening=run(s,20,attack,undefined,attack)
+  assert.equal(casts(opening)[1].petFollow,'claw')
+  assert.equal(s.partner.petAttack.move,'ram')
+  assert.ok(s.partner.petAttack.wait>0)
+  s.partner.hp=0
+  assert.equal(hits(run(s,100)).some(e=>e.seat===1),false)
+  const lone=close(createAlleyBattle('ranger','healer'))
+  assert.equal(casts(run(lone,100,attack)).length,1)
+  const split=close(createDuoBattle('ranger','ranger'))
+  const duo=casts(run(split,100,attack,undefined,attack))
+  assert.equal(duo.length,2)
+  assert.ok(duo.every(e=>!e.petFollow))
+})
+
+test('两席宠物摘要共享另一只的待发招式、同一目标和队友战术，独立记账',async()=>{
+  const s=close(createAlleyBattle('pendekar','healer'))
+  const calls=[]
+  const directors=['pendekar','healer'].map((job,i)=>petDirector(i,petLedger(job,job),async obs=>{
+    calls.push(obs)
+    return 2
+  }))
+  const observe=()=>directors.forEach(d=>d.observe(s))
+  run(s,125,attack,observe,attack)
+  s.player.petOrder={move:'pounce',source:'memory',until:8}
+  s.partner.petOrder={move:'ram',source:'memory',until:8}
+  s.partner.allyTactic={choice:1,active:true,source:'model',until:8}
+  run(s,36,attack,observe,attack)
+  await flush()
+  assert.deepEqual(calls.map(o=>o.team),[
+    {kind:'healer',move:'ram',same:true,tactic:1},
+    {kind:'pendekar',move:'pounce',same:true,tactic:1},
+  ])
+  assert.equal(s.player.petOrder.move,'roar')
+  assert.equal(s.partner.petOrder.move,'thorns')
+})
+
 test('同职联机的两个浏览器按各自席位记录实战经验，双方宠物各算一次',()=>{
   const s=close(createDuoBattle('ranger','ranger'))
   const store=new Map()

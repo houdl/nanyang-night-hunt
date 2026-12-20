@@ -4,6 +4,7 @@ import { battleLog, type LogEntry } from '../game/battleLog'
 import { type AgentUsage, type UsageBucket, usageSummary } from '../game/agentUsage'
 import { twinNames } from '../game/bossTactics'
 import { bossPhase, bossStrategy } from './enemies'
+import { allyTokens } from './allyHud'
 import { petNames, petSpecies } from '../game/petPlans'
 import { petSkills } from '../game/petCombat'
 import './agentHud.css'
@@ -119,7 +120,9 @@ export function createAgentHud(root:HTMLElement,kind:Profession,initial:Battle,c
   history.ontoggle=populate
   function review(meter:AgentUsage) {
     const usage=usageSummary(meter)
-    const stats=[scope+' '+usage.total+' tokens','输入 '+usage.input,'输出 '+usage.output]
+    const stats=[scope+' '+usage.total+' tokens']
+    if(initial.alley && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
+    stats.push('输入 '+usage.input,'输出 '+usage.output)
     if(usage.cache)stats.push('缓存 '+usage.cache+' 次')
     if(usage.pending)stats.push('等待 '+usage.pending+' 项')
     if(usage.partial)stats.push('部分用量未返回')

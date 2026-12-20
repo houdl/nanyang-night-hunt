@@ -139,6 +139,79 @@ test('小鬼阶段变化会追加询问，至少间隔九秒且最多四次，�
   }
 })
 
+test('油鬼仔分席投影走位，换目标与首领滑行不计入玩家主动靠近，只传汇总状态',async()=>{
+  const s=createAlleyBattle('ranger','healer'), b=s.boss, calls=[]
+  const d=bossDirector(async o=>{calls.push(o)})
+  Object.assign(s.partner,{x:0,z:8})
+  Object.assign(b,{x:0,z:0})
+  d.observe(s)
+  s.time=.5
+  s.player.x+=8
+  s.partner.z-=3
+  b.attacks++
+  s.events=[{type:'slip',target:'boss',seat:0}]
+  d.observe(s)
+  s.time=1
+  s.partner.x+=4
+  s.events=[hit('boss',1)]
+  d.observe(s)
+  s.time=2
+  s.events=[]
+  Object.assign(b,{x:4,z:2,targetSeat:1})
+  s.alley.pools=[{x:4,z:5,until:4}]
+  d.observe(s)
+  await flush()
+  assert.deepEqual(calls,[{stage:2,job:'healer',gap:3,travel:7,dodges:0,hits:1,attacks:1,hurt:0,
+    history:empty,side:4,approach:3,slips:1,sand:false,oily:true,rage:false}])
+  s.time=11
+  s.alley.sand=2
+  s.partner.z+=1
+  b.attacks++
+  d.observe(s)
+  assert.deepEqual(calls[1],{...calls[0],gap:4,travel:1,hits:0,side:0,approach:0,slips:0,sand:true,oily:false})
+})
+
+test('油鬼仔狂暴三连只计入实际起手与受击，复盘等待收招，断网仍保留两次上限',async()=>{
+  const s=createAlleyBattle(), b=s.boss, calls=[]
+  const d=bossDirector(async o=>{
+    calls.push(o)
+    if(calls.length===1)return 2
+    throw Error('offline')
+  })
+  engage(d,s)
+  await flush()
+  function frame(time,action,events=[]) {
+    s.time=time
+    s.events=events
+    b.action=action
+    if(action==='windup')b.attacks++
+    d.observe(s)
+  }
+  b.plan.step=1
+  frame(3,'windup')
+  frame(4,'recover')
+  b.plan.step=2
+  frame(6,'windup')
+  frame(8,'recover')
+  b.enraged=true
+  for(let i=1;i<=3;i++){
+    b.frenzy=i
+    frame(7+2*i,'windup')
+    frame(8+2*i,'recover',[hit('player')])
+  }
+  assert.equal(calls.length,1)
+  delete b.frenzy
+  frame(15,'chase')
+  await flush()
+  assert.equal(calls[1].rage,true)
+  assert.equal(calls[1].attacks,5)
+  assert.equal(calls[1].hurt,3)
+  assert.deepEqual(calls[1].history,[0,0,0,0,1,0])
+  assert.deepEqual(b.plan,{choice:2,step:2})
+  frame(25,'windup')
+  assert.equal(calls.length,2)
+})
+
 test('截击不占用模型连招步数或命中。新截击触发额外询问，冷却中的变化合并',async()=>{
   const s=createBattle(), b=s.boss, calls=[]
   const d=bossDirector(async o=>{calls.push(o);return calls.length===1 ? 1 : undefined})

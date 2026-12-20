@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Box3, Matrix4, Scene, Vector3 } from 'three'
-import { createMinyak, createOilTrail } from '../src/scene/minyak.js'
+import { createMinyak, createOilEffects, createOilTrail } from '../src/scene/minyak.js'
 import { disposeModel } from '../src/scene/surfaces.js'
 
 const idle = { action:'idle', x:0, z:0, yaw:0, hp:1000, progress:0 }
@@ -74,6 +74,49 @@ test('受击、狂暴、阵亡与重新开局会切换表情和油光', () => {
   assert.ok(bounds(actor).max.y>2.25)
   assert.equal(fire.emissive.getHex(),normal)
   disposeModel(actor)
+})
+
+test('油膜区分减伤和破绽，狂暴三段的眼焰逐段变化，减弱动态时冻结反光',()=>{
+  const {actor,update}=createMinyak(true)
+  const oil=actor.getObjectByName('oil').material
+  const fire=actor.getObjectByName('ember').material
+  const shader={uniforms:{},fragmentShader:'#include <opaque_fragment>'}
+  oil.onBeforeCompile(shader)
+  const {oilClock,oilStrength}=shader.uniforms
+  const colors=new Set()
+  for (const frenzy of [1,2,3]) {
+    update({...idle,action:'windup',enraged:true,frenzy},frenzy)
+    colors.add(fire.emissive.getHex())
+    assert.ok(oilStrength.value>0)
+    assert.equal(oilClock.value,0)
+  }
+  assert.equal(colors.size,3)
+  update({...idle,hp:95},4)
+  assert.ok(oil.emissive.b>oil.emissive.r)
+  update({...idle,hp:85,action:'recover'},5)
+  assert.ok(oil.emissive.b<oil.emissive.r && oilStrength.value===0)
+  update({...idle,hp:85,action:'stunned'},6)
+  assert.equal(oilStrength.value,0)
+  disposeModel(actor)
+})
+
+test('倒影复用本体几何，退出雨巷同步释放骨骼纹理、倒影材质和油污实例',()=>{
+  const scene=new Scene()
+  const {actor}=createMinyak()
+  scene.add(actor)
+  const effects=createOilEffects(scene,actor,true)
+  const echo=scene.getObjectByName('oilFeint'), pools=scene.getObjectByName('oilPools')
+  const glass=echo.children.find(node=>node.isMesh)
+  const resources=[glass.geometry,glass.material,pools,pools.material,pools.geometry]
+  let disposed=0
+  for (const item of resources) item.addEventListener('dispose',()=>disposed++)
+  glass.skeleton.computeBoneTexture()
+  effects.update({...idle,action:'pounce'},1,{time:0})
+  assert.equal(scene.getObjectByName('oilTrail').material.uniforms.clock.value,0)
+  assert.equal(scene.getObjectByName('oilWake').visible,false)
+  disposeModel(scene)
+  assert.equal(disposed,resources.length)
+  assert.equal(glass.skeleton.boneTexture,null)
 })
 
 test('油迹按路程补间并留在原位，掠影先消散，重试清空两批实例', () => {

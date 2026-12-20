@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { battleLog } from '../src/game/battleLog.ts'
 import { queueBossPlan } from '../src/game/bossTactics.ts'
-import { createBattle,createDuoBattle,createAlleyBattle,stepDuoBattle,bosses } from '../src/game/combat.ts'
+import { ALLEY,createBattle,createDuoBattle,createAlleyBattle,stepDuoBattle,bosses } from '../src/game/combat.ts'
 import { fromMySeat } from '../src/game/duo.ts'
 
 const idle={x:0,z:0},attack={...idle,attack:true}
@@ -66,6 +66,20 @@ test('联机按三个模拟步合一帧，客机同职业双宠能区分施法�
   assert.match(other.detail,/队友的翠哨.*本地.*金瞳 −6/)
   assert.equal(own.result,'−6')
   assert.equal(other.result,'−6')
+})
+
+test('双宠接招在两端显示真实招式和归属，战报不额外计算一次出击',()=>{
+  const logs=[battleLog(),battleLog()], s=close(createAlleyBattle())
+  for(let i=0;i<110;i++) {
+    stepDuoBattle(s,[attack,attack],1/60)
+    logs.forEach((log,seat)=>log.observe(fromMySeat(structuredClone(s),seat)))
+  }
+  for(const [seat,log] of logs.entries()) {
+    assert.equal(log.pet.length,2)
+    const follow=log.pet.find(e=>e.name==='季风旋')
+    assert.match(follow.detail,seat ? /你的翠哨.*接赤焰的焰爪连撕.*XP/ : /队友的翠哨.*接赤焰的焰爪连撕.*XP/)
+    assert.equal(follow.result,'−6')
+  }
 })
 
 test('过期未执行、被护盾拦挡、中断和落空均不计命中经验',()=>{
@@ -234,9 +248,55 @@ test('折返滑行的去程和回程合为一次，随后同名滑行属于本�
   const rows=log.boss.filter(e=>e.name==='折返滑行')
   assert.equal(rows.length,2)
   assert.match(rows[1].detail,/油鬼仔.*AI 油浪折返 2\/2.*你 −48/)
+  assert.match(rows[1].detail,/蓝影佯攻.*留下油污.*回冲锁定你/)
+  assert.equal(rows[1].detail.match(/留下油污/g).length,1)
   assert.equal(rows[1].result,'−48')
   assert.match(rows[0].detail,/本地.*队友 −48/)
+  assert.match(rows[0].detail,/回冲锁定队友/)
   assert.ok(!log.boss.some(e=>e.name==='回身反冲'))
+})
+
+test('站桩反制与紧接着的同名 AI 油浪分开计伤，客机显示正确的站桩目标',()=>{
+  const s=createAlleyBattle('ranger','pendekar'),b=s.boss
+  const log=battleLog(),guest=battleLog()
+  queueBossPlan(s,b,1)
+  log.observe(s)
+  for(let i=0;i<600 && !b.oilCounter;i++)tick(s,log,attack)
+  assert.ok(b.oilCounter)
+  assert.equal(b.plan.step,0)
+  assert.equal(log.executingAI(0),false)
+  guest.observe(fromMySeat(structuredClone(s),1))
+  assert.match(guest.boss[0].detail,/本地反制.*站桩.*锁定队友/)
+  until(s,log,()=>b.plan.step===1)
+  const [ai,counter]=log.boss
+  assert.equal(counter.name,'三重油浪')
+  assert.match(counter.detail,/本地反制.*站桩.*锁定你/)
+  assert.equal(counter.result,'−'+ALLEY.counterDamage)
+  assert.equal(ai.name,counter.name)
+  assert.equal(ai.result,'起手')
+  assert.match(ai.detail,/AI 油浪折返 1\/2/)
+  assert.equal(log.executingAI(0),true)
+})
+
+test('油鬼仔狂暴三连击每段单独结算，沙地打断不虚报后两段，两者都不抢 AI 排招',()=>{
+  for(const sand of [false,true]) {
+    const log=battleLog(),s=createAlleyBattle(),b=s.boss
+    Object.assign(b,{enraged:true,hp:200,attacks:1})
+    queueBossPlan(s,b,0)
+    log.observe(s)
+    tick(s,log,{...idle,interact:sand})
+    until(s,log,()=>b.frenzy===1)
+    assert.equal(log.executingAI(0),false)
+    until(s,log,()=>b.plan.step===1)
+    const rows=log.boss.filter(e=>e.detail.includes('本地狂暴连击')).reverse()
+    assert.deepEqual(rows.map(e=>e.name),sand?['高速滑行']:['高速滑行','黑油旋刃','三重油浪'])
+    assert.ok(rows.every((e,i)=>e.detail.includes((i+1)+'/3') && e.result!=='起手'))
+    if(sand)assert.equal(rows[0].result,'滑倒')
+    else assert.match(rows[0].detail,/留下油污/)
+    assert.ok(rows.slice(1).every(e=>!e.detail.includes('油污')))
+    assert.match(log.boss[0].detail,/AI 旋刃截击 1\/2/)
+    assert.equal(log.executingAI(0),true)
+  }
 })
 
 test('区分玩家格挡、走出范围、失衡打断及铺沙截停，灵宠结果不计给首领',()=>{

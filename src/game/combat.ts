@@ -25,7 +25,10 @@ export const ALLEY = {
   ropeX: 2.6, ropeZ: 4, reach: 1.9, sandRadius: 2.45, sandTime: 4, cooldown: 8,
   bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 3, stunTime: 2,
   windup: 1.5, firstWindup: 2.05, rageWindup: 1.1, damage: 24, rageDamage: 30,
-  oilDamage: .55, oilStagger: .45,
+  oilDamage: .55, oilStagger: .45, returnSpeed: 32,
+  poolRadius: 1.5, poolTime: 5.5, maxPools: 3, oilSpeed: .65,
+  frenzyGap: .35, frenzyCooldown: 12,
+  focusTime: 3.5, focusRadius: 1.25, counterCooldown: 6, counterDamage: 36,
 } as const
 
 // 预警、命中判定和伙伴走位共用同一套尺寸。扇形角度为中线到边缘的弧度。
@@ -54,11 +57,16 @@ const combo = [
 type Point = { x: number, z: number }
 type Seat = 0 | 1
 type BossId = 0 | 1
+export type AllyTactic = {
+  choice:0|1|2, until:number, active:boolean, source:'model'|'cache'|'local'
+}
 type Actor = Point & {
   yaw: number, hp: number, maxHp: number, progress: number, duration: number
 }
 export type Player = Actor & {
   job: Profession, shield:number, shieldTime:number
+  oilFocus?: Point & {since:number}
+  allyTactic?: AllyTactic
   charged?:boolean
   petTarget?:Point & {progress:number, key:'orb'|'twinOrb'}
   petAttack?:PetAttack
@@ -81,6 +89,9 @@ export type Boss = Actor & {
   action: 'chase' | 'windup' | 'pounce' | 'guard' | 'flee' | 'recover' | 'stunned' | 'dead'
   skill?: BossSkill
   launch?: Point
+  feint?: Point & { targetX:number, targetZ:number }
+  frenzy?: 1 | 2 | 3
+  oilCounter?: true
   enraged: boolean, stagger: number, maxStagger: number, attacks: number
   targetX: number, targetZ: number, stealing: boolean, stolen: number, dodged: boolean
   targetSeat?: Seat, stolenSeat?: Seat
@@ -98,7 +109,7 @@ export type BattleEvent = {
     | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain'
     | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
     | 'petCast'
-  petMove?:PetMove, petSource?:PetSource, petFirst?:boolean
+  petMove?:PetMove, petSource?:PetSource, petFirst?:boolean, petFollow?:PetMove
   skill?: AreaSkill
   ability?: Ability
   target: 'player' | 'boss'
@@ -112,7 +123,10 @@ export type Battle = {
   shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost', player: Player, partner?: Player, boss: Boss
   shades: Shade[], shattered: number
-  alley?: { sand: number, cooldown: number, ropeX: number, hits: number }
+  alley?: {
+    sand: number, cooldown: number, ropeX: number, hits: number
+    pools?: (Point & { until:number })[], frenzyReadyAt?:number, counterReadyAt?:number
+  }
   orb: (Point & { amount: number, readyAt: number, seat?: Seat }) | null
   twin?: Boss, twinOrb?: Battle['orb']
   pairReadyAt?:number
@@ -198,6 +212,10 @@ function emit(state: Battle, p: Player, event: BattleEvent, source?: Boss) {
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.z - a.z)
+export function inOil(state:Battle, p:Point):boolean {
+  return state.alley?.pools?.some(pool=>pool.until>state.time && distance(pool,p)<=ALLEY.poolRadius) ?? false
+}
+
 const heading = (a: Point, b: Point) => Math.atan2(b.x - a.x, b.z - a.z)
 const orbKey = (state: Battle, b: Boss) => b === state.twin ? 'twinOrb' : 'orb'
 
@@ -236,6 +254,13 @@ function cooldown(remaining: number, dt: number) {
   return remaining - dt < 1e-9 ? 0 : remaining - dt
 }
 
+function stopOilCombo(b:Boss) {
+  delete b.launch
+  delete b.feint
+  delete b.frenzy
+  delete b.oilCounter
+}
+
 function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, ability?:Ability, pet?:PetAttack) {
   if (b.mark>0) damage *= 1.25
   const weak = b.action === 'stunned'
@@ -268,7 +293,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     delete b.poisonSeat
     delete b.predicted
     delete b.skill
-    delete b.launch
+    stopOilCombo(b)
     pose(b, 'dead')
     if (othersAlive) {
       b.stealing = false
@@ -291,7 +316,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     delete b.predicted
     b.stealing = false
     delete b.skill
-    delete b.launch
+    stopOilCombo(b)
     pose(b, 'stunned', state.alley ? ALLEY.stunTime : RULES.stunTime)
     emit(state, p, { type: 'stun', target: 'boss' }, b)
   }
@@ -381,7 +406,8 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
   if (p.action === 'hurt') return
   if (p.action === 'run' || p.action === 'attack') {
     const strength = Math.min(1, Math.hypot(input.x, input.z))
-    move(p, Math.atan2(input.x, input.z), strength * moveSpeed(p,b) * dt)
+    const speed = moveSpeed(p,b) * (inOil(state,p) ? ALLEY.oilSpeed : 1)
+    move(p, Math.atan2(input.x, input.z), strength * speed * dt)
   }
   p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p, b)
 
@@ -441,8 +467,14 @@ function endBattle(state: Battle, result: 'won' | 'lost') {
     delete owner.petTarget
     delete owner.petAttack
     delete owner.petOrder
+    delete owner.oilFocus
+    delete owner.allyTactic
   }
   state.status = result
+  if (state.alley) {
+    stopOilCombo(state.boss)
+    delete state.alley.pools
+  }
   state.shades.length = state.shots.length = state.fields.length = 0
 }
 
@@ -582,7 +614,7 @@ function resumeChase(state: Battle, b = state.boss) {
     delete b.toyol.response
   }
   delete b.skill
-  delete b.launch
+  stopOilCombo(b)
   const { player, partner } = state
   if (partner && !(state.boss.hp && state.twin?.hp)) {
     const seat=partner.hp && (!player.hp || b.targetSeat === 0) ? 1 : 0
@@ -666,6 +698,7 @@ function castArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
     } else if (p.action === 'guard') {
       if(p===target)result='guard'
       parry(state, p, b)
+      if (b.frenzy === 2) stopOilCombo(b)
     } else {
       if (skill === 'curse' && p.energy) {
         const amount = Math.min(p.energy, b.enraged ? 24 : 16)
@@ -673,7 +706,8 @@ function castArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
         emit(state, p, {type:'drain', target:'player', amount}, b)
       }
       const hp=p.hp
-      hurtPlayer(state, p, areaMoves[skill].damage + (b.enraged ? 5 : 0), b)
+      const damage = b.oilCounter ? ALLEY.counterDamage : areaMoves[skill].damage + (b.enraged ? 5 : 0)
+      hurtPlayer(state, p, damage, b)
       if(p===target)result=p.hp<hp ? 'damage' : 'absorbed'
     }
   }
@@ -706,7 +740,8 @@ function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
   if (b.progress === 1) {
     // 强化连击也留足约 0.75 秒再追。重砸落地才命中，其他招式已播过释放动作。
     const afterHit=skill==='slam' ? 0 : move.release
-    pose(b, 'recover', toyolPressing(b) ? .75-afterHit : move.recover)
+    const recover = b.frenzy === 2 ? ALLEY.frenzyGap : move.recover
+    pose(b, 'recover', toyolPressing(b) ? .75-afterHit : recover)
   }
   return true
 }
@@ -717,9 +752,12 @@ function updateSand(state: Battle, first: BattleInput, second: BattleInput | und
   if (!alley) return
   alley.sand = cooldown(alley.sand, dt)
   alley.cooldown = cooldown(alley.cooldown, dt)
+  // 油污按生成时间排列，同一局内寿命相同。
+  while (alley.pools?.length && alley.pools[0].until <= state.time) alley.pools.shift()
   const puller = first.interact && canPullSand(state, player) ? player :
     partner && second?.interact && canPullSand(state, partner) ? partner : null
   if (!puller) return
+  delete alley.pools
   alley.sand = ALLEY.sandTime
   alley.cooldown = ALLEY.cooldown
   alley.ropeX = Math.sign(puller.x) * ALLEY.ropeX
@@ -760,10 +798,15 @@ function snare(state:Battle,b:Boss,net:Field) {
   const p=net.seat===1 ? state.partner! : state.player
   b.stealing=false
   delete b.skill
-  delete b.launch
+  stopOilCombo(b)
   b.stagger=b.maxStagger
   pose(b,'stunned',1.65)
   emit(state,p,{type:'snare',target:'boss',x:b.x,z:b.z},b)
+}
+
+function slideDuration(b:Boss) {
+  const speed = b.skill==='return' ? ALLEY.returnSpeed : ALLEY.slideSpeed
+  return Math.max(.14, Math.hypot(b.targetX-b.x,b.targetZ-b.z)/speed)
 }
 
 // 当前路线上的沙地是否能先于接触玩家截住滑行，计入沙地消退时间。
@@ -772,9 +815,8 @@ export function sandProtects(state: Battle, player: Player): boolean {
   if (!alley?.sand || b.action!=='windup' || isAreaSkill(b.skill)) return false
   const at = crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)
   const contactAt = crossing(b,b.targetX,b.targetZ,player,ALLEY.slideWidth/2)
-  const length = Math.hypot(b.targetX-b.x,b.targetZ-b.z)
   return at<=1 && at<=contactAt &&
-    alley.sand > b.duration*(1-b.progress)+at*Math.max(.14,length/ALLEY.slideSpeed)+1/60
+    alley.sand > b.duration*(1-b.progress)+at*slideDuration(b)+1/60
 }
 
 // 预警延伸到剑客身后，沿射线截到场地边界，避免贴边时改变滑行方向。
@@ -786,11 +828,19 @@ function aimSlide(b: Boss, p: Player) {
   const length = Math.min(Math.max(0, wall), Math.max(8, distance(b, p) + 2.8))
   b.targetX = b.x + dx*length
   b.targetZ = b.z + dz*length
+  if (b.skill !== 'rush') return
+  // 虚影只有一条用于演出的轨迹。沿用起手时选定的一侧，避免追踪时左右闪跳。
+  const ref = b.feint ?? center
+  const side = (ref.x-b.x)*dz - (ref.z-b.z)*dx < 0 ? -1 : 1
+  const start = {x:b.x, z:b.z}, end = {x:b.targetX, z:b.targetZ}
+  for (const point of [start,end]) move(point,b.yaw + side*Math.PI/2,2.7)
+  b.feint = {...start,targetX:end.x,targetZ:end.z}
 }
 
-function slide(state: Battle, target: Player, fraction: number) {
+function slide(state: Battle, target: Player, previous: number) {
   const { boss: b, player, partner, alley } = state
   if (!alley) return
+  const fraction = (b.progress-previous)/(1-previous)
   const dx = (b.targetX-b.x)*fraction, dz = (b.targetZ-b.z)*fraction
   const entry = (p: Point, radius: number) => crossing(b, b.x+dx, b.z+dz, p, radius)
   const sand = alley.sand ? entry(center, ALLEY.sandRadius) : Infinity
@@ -809,6 +859,7 @@ function slide(state: Battle, target: Player, fraction: number) {
       b.x += dx*at
       b.z += dz*at
       parry(state, p)
+      stopOilCombo(b)
       pose(b, 'recover', 1.15)
       return
     }
@@ -826,26 +877,36 @@ function slide(state: Battle, target: Player, fraction: number) {
     snare(state,b,trap.net)
   } else if (stop <= 1) {
     alley.sand = 0
-    delete b.launch
+    stopOilCombo(b)
     delete b.skill
     b.stagger = b.maxStagger
     pose(b, 'stunned', ALLEY.slipTime)
     emit(state, target, { type: 'slip', target: 'boss', x: b.x, z: b.z })
-  } else if (b.progress === 1) {
-    // 去程滑至终点才会折返。格挡或沙地截停时不再补第二段。
+  } else {
+    // 越过四分之三路程时才落油。首滑教学、未经过的路段和沙地留白。
+    if (b.attacks>1 && previous<.75 && b.progress>=.75 &&
+        (!alley.sand || distance(b,center)>ALLEY.sandRadius+ALLEY.poolRadius)) {
+      const pools = alley.pools ??= []
+      pools.push({x:b.x, z:b.z, until:state.time+ALLEY.poolTime})
+      if (pools.length>ALLEY.maxPools) pools.shift()
+    }
+    if (b.progress<1) return
+    // 到达终点时仅重瞄一次。目标仍在原路上就照原路返回。
     if (b.skill === 'rush' && b.launch) {
       b.skill = 'return'
-      b.targetX = b.launch.x
-      b.targetZ = b.launch.z
-      b.yaw = heading(b, b.launch)
-      delete b.launch
+      if (crossing(b,b.launch.x,b.launch.z,target,ALLEY.slideWidth/2)<=1) {
+        b.targetX = b.launch.x
+        b.targetZ = b.launch.z
+        b.yaw = heading(b, b.launch)
+      } else aimSlide(b,target)
+      stopOilCombo(b)
       b.dodged = false
       alley.hits = 0
       pose(b, 'windup', b.enraged ? .86 : 1.06)
       return
     }
     if (!alley.hits) emit(state, target, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' })
-    pose(b, 'recover', alley.hits ? .55 : .95)
+    pose(b, 'recover', b.frenzy === 1 ? ALLEY.frenzyGap : alley.hits ? .55 : .95)
   }
 }
 
@@ -857,10 +918,27 @@ function beginAttack(b:Boss,planned:string|undefined) {
 
 const oilMoves = ['slide', 'rush', 'jets', 'spin'] as const
 
+// 只看实际出招与位置。普攻连段间的短暂停顿保留计时，主动防守或换位解除锁定。
+function trackOilFocus(state:Battle, p:Player) {
+  if (!p.hp || p.comboUntil < state.time || (p.oilFocus && distance(p,p.oilFocus)>ALLEY.focusRadius) ||
+      (p.action!=='attack' && p.action!=='idle' && p.action!=='run' && p.action!=='hurt')) delete p.oilFocus
+  if (p.action==='attack') p.oilFocus ??= {x:p.x,z:p.z,since:state.time}
+}
+
+function focusTarget(state:Battle, b:Boss, target:Player) {
+  if (!b.attacks || b.enraged || state.time < (state.alley?.counterReadyAt ?? 0)) return
+  const exposed = (p?:Player) => p?.oilFocus && state.time-p.oilFocus.since>=ALLEY.focusTime && distance(p,b)<SKILLS.jetLength
+  if (exposed(target)) return target
+  const mate = target===state.player ? state.partner : state.player
+  if (exposed(mate)) return mate
+}
+
 function updateOilGhost(state: Battle, dt: number) {
   const { boss: b, player, partner, alley } = state
   if (!alley) return
-  if (b.action === 'chase' && (!player.hp || !partner?.hp)) b.targetSeat = player.hp ? 0 : 1
+  trackOilFocus(state,player)
+  if (partner) trackOilFocus(state,partner)
+  if (!player.hp || !partner?.hp) b.targetSeat = player.hp ? 0 : 1
   const target = b.targetSeat === 1 && partner ? partner : player
   const previous = b.progress
   if (b.slow && (b.action==='chase' || (b.action==='pounce' && !isAreaSkill(b.skill)))) dt *= .55
@@ -869,8 +947,20 @@ function updateOilGhost(state: Battle, dt: number) {
   switch (b.action) {
     case 'chase': {
       // 第一滑始终保留铺沙教学。连招结束后，按累计出招数继续原轮换。
-      const planned = b.attacks>=1 && b.plan ? bossTactics[2][b.plan.choice].moves[b.plan.step] : undefined
-      const skill = planned ?? oilMoves[b.attacks % oilMoves.length]
+      const exposed = focusTarget(state,b,target)
+      if (exposed) {
+        b.yaw=heading(b,exposed)
+        if (distance(b,exposed)<8) move(b,b.yaw+Math.PI,8*dt)
+        if (b.progress<1) break
+        b.targetSeat=exposed===player ? 0 : 1
+        b.oilCounter=true
+        alley.counterReadyAt=state.time+ALLEY.counterCooldown
+        windArea(state,b,exposed,'jets')
+        break
+      }
+      const frenzy = b.enraged && b.attacks>=1 && state.time >= (alley.frenzyReadyAt ?? 0)
+      const planned = !frenzy && b.attacks>=1 && b.plan ? bossTactics[2][b.plan.choice].moves[b.plan.step] : undefined
+      const skill = frenzy ? 'slide' : planned ?? oilMoves[b.attacks % oilMoves.length]
       const gap = distance(b, target)
       b.yaw = heading(b, target)
       if (skill === 'spin') {
@@ -890,6 +980,10 @@ function updateOilGhost(state: Battle, dt: number) {
           break
         }
         if (skill === 'rush') b.skill = 'rush'
+        if (frenzy) {
+          b.frenzy = 1
+          alley.frenzyReadyAt = state.time + ALLEY.frenzyCooldown
+        }
         b.dodged = false
         alley.hits = 0
         aimSlide(b, target)
@@ -902,17 +996,23 @@ function updateOilGhost(state: Battle, dt: number) {
       else if (target.action === 'dodge') b.dodged = true
       if (b.progress === 1) {
         if (b.skill === 'rush') b.launch = {x:b.x, z:b.z}
-        const length = Math.hypot(b.targetX-b.x, b.targetZ-b.z)
-        pose(b, 'pounce', Math.max(.14, length / ALLEY.slideSpeed))
+        pose(b, 'pounce', slideDuration(b))
       }
       break
     case 'pounce':
       if (target.action === 'dodge') b.dodged = true
-      slide(state, target, (b.progress-previous)/(1-previous))
+      slide(state, target, previous)
       break
     case 'recover':
     case 'stunned':
       if (b.progress === 1) {
+        // 三段各自预警，可被截停。保留未出手的 Agent 连招，留给下一轮追击。
+        if (b.action==='recover' && (b.frenzy===1 || b.frenzy===2)) {
+          b.frenzy = b.frenzy===1 ? 2 : 3
+          beginAttack(b,undefined)
+          windArea(state,b,target,b.frenzy===2 ? 'spin' : 'jets')
+          break
+        }
         if (b.action === 'stunned') b.stagger = 0
         resumeChase(state)
       }
@@ -1419,7 +1519,7 @@ export function stepDuoBattle(state: Battle, inputs: [BattleInput, BattleInput],
 }
 
 // 伙伴和真人走同一条输入路径。决策仅读当前场上的位置、预警、技能与机关状态。
-export function allyInput(state: Battle, seat: Seat): BattleInput {
+export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): BattleInput {
   const { boss: b, alley } = state
   const p = seat === 0 ? state.player : state.partner
   const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
@@ -1441,8 +1541,14 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
   const kit = KITS[p.job]
   const qReady = !p.counterCd && p.energy >= kit.qCost
   const eReady = !p.dashCd && p.energy >= kit.eCost
+  const commit = (choice:AllyTactic['choice']) => {
+    if (tactic?.choice===choice) tactic.active=true
+    return keys
+  }
   const closeIn = () => {
     const gap = distance(p,b)
+    const focus = tactic?.choice===1 && !!mate?.hp
+    if (focus) commit(1)
     if (p.job !== 'pendekar') {
       const opening = b.action==='stunned' || b.action==='recover'
       const partnerGap = mate?.hp ? distance(p,mate) : Infinity
@@ -1455,14 +1561,39 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
         else if (qReady && !opening && !b.slow) keys.counter=true
       } else if(eReady && !b.mark) keys.dash=true
       if (gap>kit.range-.8) walk(b.x,b.z)
-      if (gap<=kit.range && (opening || b.mark || b.slow || mate?.action==='attack') &&
+      if (gap<=kit.range && (focus || opening || b.mark || b.slow || mate?.action==='attack') &&
           !keys.dash && !keys.counter) keys.attack=true
       return keys
     }
     if (gap > 1.6) walk(b.x,b.z)
     if (gap <= RULES.attackRange) keys.attack = true
-    else if (b.action === 'stunned' && gap <= 7 && !p.dashCd && p.energy >= RULES.dashCost) keys.dash = true
+    else if ((b.action === 'stunned' || focus && b.action==='recover') && gap <= 7 && eReady) keys.dash = true
     return keys
+  }
+  // 支援先靠到能施法的位置。旋刃、油浪与已经锁定的滑行总是先走原来的避险逻辑。
+  if (tactic?.choice===2 && mate?.hp && (b.action==='chase' || b.action==='stunned' || b.action==='recover')) {
+    const gap=distance(p,mate)
+    if (p.job==='healer' && mate.hp<=82 && qReady && gap<=4.6) {
+      keys.counter=true
+      return commit(2)
+    }
+    if (p.job==='healer' && !mate.shield && eReady && gap<=7.5) {
+      keys.dash=true
+      return commit(2)
+    }
+    if (gap>4.2) {
+      commit(2)
+      return walk(mate.x,mate.z)
+    }
+    if (b.action==='chase' && b.targetSeat!==seat && qReady && p.job!=='healer') {
+      if (p.job==='bomoh' && !b.slow && distance(p,b)<=RULES.castRange) keys.counter=true
+      else if (p.job!=='bomoh') {
+        const yaw=heading(mate,b)
+        commit(2)
+        return walk(mate.x+2*Math.sin(yaw),mate.z+2*Math.cos(yaw))
+      }
+      if(keys.counter)return commit(2)
+    }
   }
   if (b.action === 'stunned' || b.action === 'recover') return closeIn()
 
@@ -1493,6 +1624,8 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
     return keys
   }
 
+  // 独自作战时优先追击，不再守绳等待队友引敌。起滑后仍可拦截，范围招照常走位。
+  if (!mate?.hp && b.action!=='pounce') return closeIn()
   const targeted = b.targetSeat === seat
   const warning = b.action === 'windup' || b.action === 'pounce'
   const locked = b.action === 'pounce' || (b.action === 'windup' && (b.skill === 'return' || b.progress >= ALLEY.lockAt))
@@ -1502,15 +1635,15 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
   // 给真人留出先拉绳的机会。滑行路线偏离沙地时，先把目标引到另一侧。
   if (warning && sandAt <= 1 && canPullSand(state,p) && (locked || b.progress > .34)) {
     keys.interact = true
-    return keys
+    return commit(0)
   }
   if (p.job==='ranger' && qReady && b.action==='windup' && contactAt<=1 && !sandProtects(state,p)) {
     keys.counter=true
-    return keys
+    return commit(2)
   }
   if (p.job==='healer' && eReady && !p.shield && b.action==='windup' && !sandProtects(state,p)) {
     keys.dash=true
-    return keys
+    return commit(2)
   }
   if (locked && contactAt <= 1 && !(alley.sand && sandAt <= contactAt)) {
     if (b.skill === 'return' && b.action === 'windup') {
@@ -1519,19 +1652,32 @@ export function allyInput(state: Battle, seat: Seat): BattleInput {
     }
     // 剑客在起滑后 100 毫秒试图格挡。远程伙伴需要更多时间看清方向后闪避。
     if (b.action !== 'pounce' || b.progress*b.duration < (p.job==='pendekar' ? .1 : .24)) return keys
-    if (p.job==='pendekar' && qReady) keys.counter = true
-    else if (!p.dodgeCd) {
+    if (p.job==='pendekar' && qReady) {
+      keys.counter = true
+      return commit(2)
+    }
+    if (!p.dodgeCd) {
       keys.dodge = true
       keys.x = Math.cos(b.yaw)
       keys.z = -Math.sin(b.yaw)
     }
     return keys
   }
-  const canWaitAtRope = !targeted || (nearRope(p) && (!warning || sandAt <= 1))
+  // 被追踪时，若绳索也在沙地对面且锁线前赶得及，就自己过去拉绳。
+  const canReach = warning && !locked && sandAt<=1 && !alley.cooldown &&
+    crossing(b,ropeX,ALLEY.ropeZ,center,ALLEY.sandRadius)<=1 &&
+    Math.hypot(p.x-ropeX,p.z-ALLEY.ropeZ) <= ALLEY.reach + RULES.speed*(inOil(state,p)?ALLEY.oilSpeed:1)*b.duration*(ALLEY.lockAt-b.progress)
+  const canWaitAtRope = !targeted || canReach || (nearRope(p) && (!warning || sandAt <= 1))
+  if (tactic?.choice===0 && !alley.sand && alley.cooldown<=3.5 && canWaitAtRope) {
+    commit(0)
+    return walk(ropeX,ALLEY.ropeZ)
+  }
+  if (tactic?.choice===1 && !warning && mate?.hp && (mate.action==='attack' || mate.action==='dash')) return closeIn()
   if (!alley.sand && alley.cooldown <= 1.5 && canWaitAtRope) {
     return walk(ropeX,ALLEY.ropeZ)
   }
   if (targeted && !locked && (alley.sand || alley.cooldown < .8)) {
+    commit(0)
     const scale = -2.6 / Math.max(1, distance(b,center))
     return walk(b.x*scale,b.z*scale)
   }

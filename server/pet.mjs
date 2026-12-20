@@ -3,6 +3,7 @@ import { parseEnv } from 'node:util'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
+import { allyTactics } from '../src/game/allyDirector.ts'
 import { bossTactics, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
 import { ARENA_RADIUS } from '../src/game/combat.ts'
 
@@ -20,20 +21,37 @@ export function readPetModel(file) {
 const metrics=['walk','chase','side','near','far','strikes','threats','hurt','dodges']
 const bossMetrics=['gap','travel','dodges','hits','attacks','hurt']
 const toyolMetrics=['misses','retreats','intercepts']
-const orderKeys=['stage','job','kind',...metrics,'ward','weak','history'].sort().join(',')
+const oilMetrics=['side','approach','slips']
+const oilFlags=['sand','oily','rage']
+const allyMetrics=['gap','mateGap','ropeCd','hits','hurt','slips']
+const allyFlags=['sand','weak','rage','targeted']
+const allyFields=['stage','job','mate','hp','allyHp',...allyMetrics,...allyFlags,'move']
+const allyMoves=['idle','slide','rush','return','spin','jets']
+const allyGoals=['引导滑行穿过沙地，准备拉绳铺沙','抓住首领破绽，与真人合力进攻','靠近真人，按职业治疗、护盾或拦截']
+const allyChoices=allyTactics.map((name,id)=>({id,战术:name,目标:allyGoals[id]}))
+const orderFields=['stage','job','kind',...metrics,'ward','weak','history']
+const orderKeys=[...orderFields].sort().join(',')
+const pairKeys=[...orderFields,'team'].sort().join(',')
 const bossFields=['stage','job',...bossMetrics,'history']
 const bossKeys=[...bossFields].sort().join(',')
 const toyolKeys=[...bossFields,'phase',...toyolMetrics].sort().join(',')
+const oilKeys=[...bossFields,...oilMetrics,...oilFlags].sort().join(',')
 const counter=n=>Number.isInteger(n)&&n>=0&&n<=99
 function validObservation({stage,job,history}) {
   return (stage===1 || stage===2) && professions.some(p=>p.id===job) &&
     Array.isArray(history) && history.length===6 && history.every((n,i)=>counter(n) && (i%2===0 || n<=history[i-1]))
 }
 function validOrder(input) {
-  if(!input || Object.keys(input).sort().join(',')!==orderKeys || !validObservation(input)) return false
-  const {job,kind,ward,weak}=input
-  return (job===kind || petFor(job,job,1)===kind) &&
-    metrics.every(k=>counter(input[k])) && typeof ward==='boolean' && typeof weak==='boolean'
+  if(!input || !validObservation(input))return false
+  const {job,kind,ward,weak,team,stage}=input
+  if((job!==kind && petFor(job,job,1)!==kind) || !metrics.every(k=>counter(input[k])) ||
+      typeof ward!=='boolean' || typeof weak!=='boolean')return false
+  const keys=Object.keys(input).sort().join(',')
+  if(keys===orderKeys)return true
+  if(keys!==pairKeys || !team || Object.keys(team).sort().join(',')!=='kind,move,same,tactic')return false
+  return team.kind!==kind && professions.some(p=>p.id===team.kind) &&
+    (team.move===null || petMoves[team.kind].includes(team.move)) && typeof team.same==='boolean' &&
+    (team.tactic===null || (stage===2 && allyChoices.some(c=>c.id===team.tactic)))
 }
 const twinActions={chase:'追击',windup:'蓄力',pounce:'出招',guard:'正面格挡',stunned:'失衡',flee:'逃跑',recover:'收招'}
 const twinMove=move=>['pounce','blink','slam','curse','claws'].includes(move)
@@ -48,14 +66,43 @@ function validTeam(team) {
 function validBoss(input) {
   if(!input || !validObservation(input) || !bossMetrics.every(k=>counter(input[k])))return false
   const keys=Object.keys(input).sort().join(',')
-  // 旧版单机页仍能发送原有摘要。只有第一关允许附带完整的截击统计。
-  return keys===bossKeys || (input.stage===1 && keys===toyolKeys &&
-    [0,1,2].includes(input.phase) && toyolMetrics.every(k=>counter(input[k])) && input.retreats<=input.misses)
+  // 旧版单机页仍能发送原有摘要。扩展统计只能按关卡整组发送。
+  if(keys===bossKeys)return true
+  if(input.stage===2)return keys===oilKeys && oilMetrics.every(k=>counter(input[k])) &&
+    oilFlags.every(k=>typeof input[k]==='boolean') && input.side<=input.travel && input.approach<=input.travel
+  return keys===toyolKeys && [0,1,2].includes(input.phase) &&
+    toyolMetrics.every(k=>counter(input[k])) && input.retreats<=input.misses
+}
+
+function validAlly(input) {
+  if(!input || input.stage!==2 || Object.keys(input).length!==allyFields.length ||
+      !allyFields.every(k=>Object.hasOwn(input,k)))return false
+  return [input.job,input.mate].every(job=>professions.some(p=>p.id===job)) &&
+    [input.hp,input.allyHp].every(n=>Number.isInteger(n) && n>=0 && n<=100) &&
+    allyMetrics.every(k=>counter(input[k])) && allyFlags.every(k=>typeof input[k]==='boolean') &&
+    allyMoves.includes(input.move)
+}
+
+function allyPrompt(o) {
+  return {
+    队伍:{真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
+      自己距首领米数:o.gap,自己距真人米数:o.mateGap},
+    最近数秒:{真人命中:o.hits,真人受击:o.hurt,引滑截停:o.slips},
+    战况:{铺沙冷却秒:o.ropeCd,场上有沙:o.sand,首领露出破绽:o.weak,首领狂暴:o.rage,
+      自己被锁定:o.targeted,首领当前招式:o.move==='idle' ? '未出招' : skillNames[o.move]},
+    choices:allyChoices,
+  }
 }
 
 function orderPrompt(o) {
+  const t=o.team
+  const partner=t?.move && petSkills[t.move]
   return {
     pet:petSpecies[o.kind],
+    ...(t ? {双宠配合:{
+      同伴:petSpecies[t.kind],同伴出招或待发:partner?.name??null,招式效果:partner?.description??null,
+      同一目标:t.same,队友战术:t.tactic===null ? null : allyTactics[t.tactic],
+    }} : {}),
     最近数秒:{主人移动米数:o.walk,其中横移米数:o.side,首领移动米数:o.chase,
       起始距离:o.near,当前距离:o.far,主人命中:o.strikes,首领起手:o.threats,
       主人受击:o.hurt,主人闪避:o.dodges,首领远程盾:o.ward,首领露出破绽:o.weak},
@@ -73,20 +120,27 @@ const bossMoves={
 }
 function bossPrompt(o) {
   const t=o.team
+  const oil=o.rage!==undefined
   return {
     最近数秒:{距离米数:o.gap,玩家移动米数:o.travel,玩家闪避:o.dodges,玩家命中:o.hits,
       首领起手:o.attacks,玩家受击:o.hurt},
     ...(o.phase===undefined ? {} : {小鬼状态:{
       阶段:['常态','强化','狂暴'][o.phase],连续落空:o.misses,玩家后撤:o.retreats,本局截击:o.intercepts,
     }}),
+    ...(oil ? {油鬼仔状态:{
+      阶段:o.rage?'狂暴':'常态',目标横移米数:o.side,目标主动靠近米数:o.approach,
+      近期被沙地截停:o.slips,场上有沙:o.sand,目标踩油:o.oily,
+    }} : {}),
     ...(t ? {双鬼配合:{
       自己:twinNames[t.self],同伴:twinNames[1-t.self],两名玩家间距米:t.playerGap,
       同伴状态:twinActions[t.allyAction],同伴当前招式:skillNames[t.allyMove]??null,
       同伴已排下一招:skillNames[t.allyNext]??null,
     }} : {}),
-    choices:bossTactics[o.stage].map(({name,moves},id)=>({
-      id,连招:name,次序:moves.map(move=>bossMoves[move]),执行:o.history[id*2],命中:o.history[id*2+1],
-    })),
+    choices:bossTactics[o.stage].map(({name,moves},id)=>{
+      const runs=o.history[id*2],hits=o.history[id*2+1]
+      return {id,连招:name,次序:moves.map(move=>bossMoves[move]),执行:runs,命中:hits,
+        ...(oil ? {命中率百分比:runs ? Math.round(100*hits/runs) : null} : {})}
+    }),
   }
 }
 
@@ -122,13 +176,18 @@ async function choose(model,encounter,send) {
   } else if(encounter.kind) {
     context=orderPrompt(encounter)
     task='你是南洋夜狩玩家的灵宠战术助手。根据双方走位、近期攻防和各招出击成功记录，选择下一次应优先使用的攻击。快速移动时偏向范围技，开盾避开弹体，遇到破绽重击。'
+    if(encounter.team)task+='结合另一只灵宠的招式与队友战术互补。同一目标时交替打失衡与输出，单体重击和范围技相互配合。目标分开时优先应付自己的目标，有机会用范围技支援。守绳时配合截停，集火时抓破绽，支援时优先牵制。只选自己的招式编号。'
+  } else if(encounter.mate) {
+    context=allyPrompt(encounter)
+    task='你是南洋夜狩第二关的 AI 队友。role 是你的职业。根据两人的血量、距离、职业与战况选择下一段战术。真人血量低或频繁受击时优先支援，首领露出破绽时配合集火。首领滑行且场上有沙或即将能铺沙时可守绳，旋刃和油浪无法用沙截停。只选战术编号，走位、闪避、铺沙和技能时机由游戏实时决定。'
   } else {
     context=bossPrompt(encounter)
     task='你是南洋夜狩的首领战术助手。结合目标玩家的职业、移动、距离和各套连招的命中记录，选择下一套最有机会命中的连招。'
+    if(encounter.rage!==undefined)task+='油鬼仔对主动靠近或近身目标优先旋刃起手，远处横移频繁时用三道油浪封路，直线退避或踩油减速时可滑行追击。场上有沙或近期被沙地截停时，偏向不含滑行的旋浪封巷。参考执行次数和整套命中率，未执行过的组合没有命中率。狂暴三连由游戏执行，只选后续普通组合。'
     if(encounter.phase!==undefined)task+='对频繁后撤的玩家优先封路，连续落空时换用更可能命中的组合。'
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
   }
-  const actor=encounter.kind || situation ? {enemy:boss} : {boss}
+  const actor=encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
   const response=await send(model.endpoint,{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(12500),
     headers:{'Authorization':'Bearer '+model.key,'Content-Type':'application/json'},
@@ -181,8 +240,14 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     return run(id,{stage,job,situation},3600000,signal,onUsage)
   }
   plan.order=(input,signal,onUsage)=>{
+    const team=input?.team
     const id=validOrder(input) && ['order',input.stage,input.job,input.kind,
-      ...metrics.map(k=>input[k]),input.ward,input.weak,...input.history].join('/')
+      ...metrics.map(k=>input[k]),input.ward,input.weak,...input.history,
+      ...(team ? [team.kind,team.move,team.same,team.tactic] : [])].join('/')
+    return run(id,input,60000,signal,onUsage)
+  }
+  plan.ally=(input,signal,onUsage)=>{
+    const id=validAlly(input) && ['ally',...allyFields.map(k=>input[k])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.boss=(input,signal,onUsage)=>{
@@ -192,6 +257,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     const id=valid && ['boss',input.stage,input.job,
       ...bossMetrics.map(k=>input[k]),...input.history,
       ...(input.phase===undefined ? [] : [input.phase,...toyolMetrics.map(k=>input[k])]),
+      ...(input.rage===undefined ? [] : [...oilMetrics,...oilFlags].map(k=>input[k])),
       ...(team ? [team.self,team.playerGap,team.allyAction,team.allyMove,team.allyNext] : [])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
@@ -199,10 +265,16 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
 }
 
 export function petMiddleware(plan,host) {
+  const routes=new Map([
+    ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
+    ['/api/pet/order',[validOrder,plan.order,288]],
+    ['/api/boss/order',[validBoss,plan.boss]],
+    ['/api/ally/order',[validAlly,plan.ally]],
+  ])
   return async function(req,res,next) {
-    const order=req.url==='/api/pet/order'
-    const boss=req.url==='/api/boss/order'
-    if(!order && !boss && req.url!=='/api/pet') return next()
+    const route=routes.get(req.url)
+    if(!route)return next()
+    const [valid,decide,maxBytes=256]=route
     const {origin,host:authority}=req.headers
     const same=authority && origin===(req.socket.encrypted?'https://':'http://')+authority
     const funnel=host && authority===host && origin==='https://'+host &&
@@ -211,18 +283,17 @@ export function petMiddleware(plan,host) {
     if(!same && !funnel) return end(403)
     if(req.method!=='POST') return end(405)
     if(req.headers['content-type']?.split(';')[0]!=='application/json') return end(415)
-    if(Number(req.headers['content-length'])>256) return end(413)
+    if(Number(req.headers['content-length'])>maxBytes) return end(413)
     res.setHeader('Cache-Control','no-store')
     try {
-      let raw=''
+      let raw='',size=0
       for await(const chunk of req) {
-        if(raw.length+chunk.length>256) return end(413)
+        size+=Buffer.byteLength(chunk)
+        if(size>maxBytes) return end(413)
         raw+=chunk
       }
       const input=JSON.parse(raw)
-      if(!input || (order ? !validOrder(input) : boss ? !validBoss(input) :
-        Object.keys(input).sort().join(',')!=='job,situation,stage')) return end(400)
-      const decide=order ? plan.order : boss ? plan.boss : plan
+      if(!input || !valid(input))return end(400)
       const choice=await decide(input,undefined,usage=>res.setHeader('X-Agent-Usage',JSON.stringify(usage)))
       if(choice===undefined) return end(204)
       res.setHeader('Content-Type','application/json')

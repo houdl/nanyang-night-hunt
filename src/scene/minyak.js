@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { assembleOutfit, makeBones } from './skinning.js'
+import { ALLEY } from '../game/combat.ts'
 
 const { cos, sin, PI } = Math
 const smooth = T.MathUtils.smoothstep
@@ -171,17 +172,18 @@ function minyakParts() {
 
 // 窄高光之外，随视线和朝向改变的青紫油膜勾勒出暗色轮廓。
 function oilFilm(material) {
-  const clock = { value: 0 }
+  const clock = { value: 0 }, strength = { value: 1 }
   material.onBeforeCompile = shader => {
     shader.uniforms.oilClock = clock
-    shader.fragmentShader = 'uniform float oilClock;\n' + shader.fragmentShader.replace(
+    shader.uniforms.oilStrength = strength
+    shader.fragmentShader = 'uniform float oilClock, oilStrength;\n' + shader.fragmentShader.replace(
       '#include <opaque_fragment>', `
       float grazing = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
       vec3 spectrum = .5 + .5*cos(vec3(1.4,3.6,5.2) + grazing*8. + normal.y*3. + oilClock*1.5);
-      outgoingLight += (.09 + spectrum)*vec3(.38,.57,.89)*grazing*grazing;
+      outgoingLight += oilStrength*(.09 + spectrum)*vec3(.38,.57,.89)*grazing*grazing;
       #include <opaque_fragment>`)
   }
-  return clock
+  return { clock, strength }
 }
 
 // 反算膝盖角度，滑行时两脚前后错开并贴地，奔跑时只有腾空的脚收至身下。
@@ -331,7 +333,7 @@ function animate(j, model, state, time, fall, hit, pace) {
   j.wristL.rotation.set(-.08*breath-.16*slide,-.19,.29*slide)
 }
 
-export function createMinyak() {
+export function createMinyak(reduced=false) {
   const actor = new T.Group(), model = new T.Group()
   actor.name = 'orangMinyak'
   actor.add(model)
@@ -340,7 +342,8 @@ export function createMinyak() {
   assembleOutfit(model, minyakParts(), { joints:bones })
   const ember = model.getObjectByName('ember').material
   const lacquer = model.getObjectByName('oil').material
-  const clock = oilFilm(lacquer)
+  const film = oilFilm(lacquer)
+  const flames = [0xff3817,0xff611c,0xffa229,0xffe79e]
   let hp, fellAt, lastHit = -Infinity, lastX, lastZ, lastTime, pace = 0
   return {
     actor,
@@ -366,12 +369,16 @@ export function createMinyak() {
       lastTime=time
       lastX=boss.x
       lastZ=boss.z
-      clock.value = time
-      ember.color.setHex(boss.enraged ? 0xff3817 : 0xffb01d)
+      // 失衡和收招时卸去反光。油膜挡下攻击呈冷光，完整受创呈橘红色。
+      const armored = !dead && boss.action!=='stunned' && boss.action!=='recover'
+      const stage = boss.frenzy ?? 0
+      film.clock.value = reduced ? 0 : time
+      film.strength.value = armored ? 1.22 + .25*stage + (reduced ? 0 : 1.35*hit) : 0
+      ember.color.setHex(boss.enraged ? flames[stage] : 0xffb01d)
       ember.emissive.copy(ember.color)
-      ember.emissiveIntensity = (1-fall)*(1.21+.24*sin(time*8)+(boss.action==='windup' ? 1.3*boss.progress : 0))
-      lacquer.emissive.setHex(hit ? 0xff541d : 0x8c0a31)
-      lacquer.emissiveIntensity = .42*hit + (boss.enraged ? .23*(1-fall) : 0)
+      ember.emissiveIntensity = (1-fall)*(1.21+.24*sin(film.clock.value*8)+(boss.action==='windup' ? 1.3*boss.progress : 0))
+      lacquer.emissive.setHex(hit ? armored ? 0x59dfff : 0xff541d : 0x8c0a31)
+      lacquer.emissiveIntensity = .42*hit + (boss.enraged ? (.23+.1*stage)*(1-fall) : 0)
       for (const bone of all) bone.rotation.set(0,0,0,'XYZ')
       animate(bones,model,boss,time,fall,hit,pace)
       actor.updateMatrixWorld(true)
@@ -379,9 +386,52 @@ export function createMinyak() {
   }
 }
 
+// 折返去程的蓝色倒影只显示蒙皮，不复制首领标记、碰撞和红色预警。
+// 两者共用几何与绑定姿势，独立的根骨让倒影能沿另一条路径滑行。
+function oilFeint(scene,actor) {
+  const echo = new T.Group()
+  echo.name = 'oilFeint'
+  echo.visible = false
+  const source = actor.getObjectByName('oil').skeleton
+  const bones = Object.values(makeBones(echo,joints))
+  const skeleton = new T.Skeleton(bones,source.boneInverses)
+  const glass = new T.MeshStandardMaterial({
+    color:0x56bdff, roughness:.12, metalness:.42, emissive:0x084679,
+    transparent:true, opacity:.32, depthWrite:false,
+  })
+  const glow = new T.MeshBasicMaterial({color:0xbfffff,transparent:true,opacity:.8,depthWrite:false})
+  const film = oilFilm(glass)
+  film.strength.value = 2
+  for (const part of ['oil','batik','ember']) {
+    const original = actor.getObjectByName(part)
+    const mesh = new T.SkinnedMesh(original.geometry,part==='ember' ? glow : glass)
+    mesh.bind(skeleton,original.bindMatrix)
+    mesh.frustumCulled = false
+    echo.add(mesh)
+  }
+  scene.add(echo)
+  return (boss,time) => {
+    const path = boss?.feint
+    echo.visible = !!path && boss.hp>0 && boss.skill==='rush' &&
+      (boss.action==='windup' || boss.action==='pounce')
+    if (!echo.visible) return
+    const dx=path.targetX-path.x, dz=path.targetZ-path.z
+    const t=boss.action==='pounce' ? boss.progress : 0
+    echo.position.set(path.x+dx*t,0,path.z+dz*t)
+    echo.rotation.y=Math.atan2(dx,dz)
+    film.clock.value=time
+    for (let i=0;i<bones.length;i++) {
+      const original=source.bones[i]
+      bones[i].position.copy(original.position)
+      bones[i].quaternion.copy(original.quaternion)
+      bones[i].scale.copy(original.scale)
+    }
+  }
+}
+
 // 油面与掠影各一批，同一帧所有印迹共用缓冲区。落在地上的油不会跟随首领转向。
 const capacity = 32
-function trailLayer(name, geometry, fragment, clock, airborne) {
+function trailLayer(name, geometry, fragment, clock, airborne, limit=capacity+1) {
   const material = new T.ShaderMaterial({
     transparent:true, depthWrite:false,
     uniforms: { clock },
@@ -401,12 +451,12 @@ function trailLayer(name, geometry, fragment, clock, airborne) {
         #include <colorspace_fragment>
       }`,
   })
-  const mesh = new T.InstancedMesh(geometry,material,capacity+1)
+  const mesh = new T.InstancedMesh(geometry,material,limit)
   mesh.name = name
   mesh.renderOrder = airborne ? 1 : -4
   mesh.frustumCulled = false
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-  geometry.setAttribute('flow',new T.InstancedBufferAttribute(new Float32Array((capacity+1)*2),2)
+  geometry.setAttribute('flow',new T.InstancedBufferAttribute(new Float32Array(limit*2),2)
     .setUsage(T.DynamicDrawUsage))
   return mesh
 }
@@ -433,7 +483,7 @@ function wakeGeometry() {
   return geometry
 }
 
-export function createOilTrail(scene) {
+export function createOilTrail(scene,reduced=false) {
   const clock = { value:0 }
   const slick = trailLayer('oilTrail',new T.PlaneGeometry(),`
     float seed = stamp.y;
@@ -461,7 +511,7 @@ export function createOilTrail(scene) {
   scene.add(slick,haze)
   const samples = Array.from({length:capacity},() => ({ time:-Infinity,x:0,z:0,yaw:0 }))
   const matrix = new T.Object3D()
-  let next=0, previous, wasSliding=false
+  let next=0, previous, wasSliding=false, lastTime=0
   function reset() {
     for (const sample of samples) sample.time=-Infinity
     next=0
@@ -480,8 +530,9 @@ export function createOilTrail(scene) {
     mesh.geometry.attributes.flow.setXY(mesh.count++,fade,seed)
   }
   function update(boss,time) {
-    if (time<clock.value) reset()
-    clock.value=time
+    if (time<lastTime) reset()
+    lastTime=time
+    clock.value=reduced ? 0 : time
     slick.count=haze.count=0
     const { x,z,yaw=0, action, progress=0 }=boss
     const sliding=action==='pounce' && boss.skill!=='spin' && boss.skill!=='jets'
@@ -511,13 +562,66 @@ export function createOilTrail(scene) {
       if (age>=1.12) continue
       const fade=1-smooth(age,.23,1.12)
       add(slick,p.x,p.z,p.yaw,(1.04+.13*sin(i*7))*(.53+.47*fade),1.47,fade,i*.26)
-      if (i%3===0 && age<.21) add(haze,p.x,p.z,p.yaw,1,1,(1-age/.21)**2,boss.enraged?1:0)
+      if (!reduced && i%3===0 && age<.21) add(haze,p.x,p.z,p.yaw,1,1,(1-age/.21)**2,boss.enraged?1:0)
     }
     for (const mesh of [slick,haze]) {
       mesh.visible=mesh.count>0
       mesh.instanceMatrix.needsUpdate=true
       mesh.geometry.attributes.flow.needsUpdate=true
     }
+  }
+  reset()
+  return { update, reset }
+}
+
+export function createOilEffects(scene,actor,reduced=false) {
+  const trail = createOilTrail(scene,reduced)
+  const feint = oilFeint(scene,actor)
+  // 有减速判定的油污始终压住装饰油痕，留在红线下方。外圈固定，内圈刻度计时。
+  const clock = { value:0 }
+  const circle = new T.CircleGeometry(ALLEY.poolRadius,80).rotateX(-PI/2)
+  const pools = trailLayer('oilPools',circle,`
+    float r = length(p);
+    float a = atan(p.x,p.y+.00001);
+    float swirls = 9.*r + 1.7*sin(3.*a - 6.*r + clock*.8) + cos(7.*p.y + stamp.y);
+    vec3 iridescence = .5+.5*cos(vec3(1.1,3.8,5.9)+swirls+.6*clock);
+    float thin = .5+.5*cos(swirls*1.4);
+    vec3 oil = vec3(.009,.004,.041) + (.045+.28*thin*thin)*iridescence*vec3(.74,.64,1.);
+    float rim = smoothstep(.935,.963,r);
+    float turn = fract(a/6.2831853+1.);
+    float tick = step(.23,fract(turn*24.)) * (1.-smoothstep(.018,.036,abs(r-.85)));
+    float fill = step(turn,stamp.x);
+    vec3 light = vec3(.69,.29,1.)*rim + vec3(.29,.84,1.)*tick*fill;
+    gl_FragColor = vec4(oil+light,.77+.22*rim);
+  `,clock,false,ALLEY.maxPools)
+  pools.renderOrder = -3
+  scene.add(pools)
+  const matrix = new T.Matrix4()
+  function reset() {
+    trail.reset()
+    feint(null)
+    pools.visible=false
+    pools.count=0
+  }
+  function update(boss,time,state) {
+    trail.update(boss,time)
+    clock.value=reduced ? 0 : time
+    feint(boss,clock.value)
+    pools.count=0
+    const active=boss.hp>0 && boss.action!=='arrival' && boss.action!=='idle'
+    if (active && state.alley?.pools) {
+      for (const pool of state.alley.pools) {
+        if (pool.until<=state.time) continue
+        const life=Math.min(1,(pool.until-state.time)/ALLEY.poolTime)
+        pools.setMatrixAt(pools.count,matrix.makeTranslation(pool.x,.019,pool.z))
+        pools.geometry.attributes.flow.setXY(pools.count++,life,pool.x+pool.z)
+        if (pools.count===ALLEY.maxPools) break
+      }
+    }
+    pools.visible=pools.count>0
+    if (!pools.visible) return
+    pools.instanceMatrix.needsUpdate=true
+    pools.geometry.attributes.flow.needsUpdate=true
   }
   reset()
   return { update, reset }

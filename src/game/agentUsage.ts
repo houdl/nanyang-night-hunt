@@ -5,9 +5,9 @@ export type UsageBucket={
   input:number,output:number,total:number,partial:boolean,unknown:boolean,
   pending:number,cache:number,calls:number,last?:Source
 }
-export type AgentUsage=Record<'pet'|'boss'|'hint',UsageBucket>
+export type AgentUsage=Record<'pet'|'boss'|'hint'|'ally',UsageBucket>
 const bucket=():UsageBucket=>({input:0,output:0,total:0,partial:false,unknown:false,pending:0,cache:0,calls:0})
-export const agentUsage=():AgentUsage=>({pet:bucket(),boss:bucket(),hint:bucket()})
+export const agentUsage=():AgentUsage=>({pet:bucket(),boss:bucket(),hint:bucket(),ally:bucket()})
 const valid=(n?:number):n is number=>n!==undefined && Number.isSafeInteger(n) && n>=0
 
 export function recordUsage(part:UsageBucket,receipt:UsageReceipt) {
@@ -26,7 +26,7 @@ export function recordUsage(part:UsageBucket,receipt:UsageReceipt) {
 
 // 每次调用只接收一张用量回执。保留发起时的对象，重试后迟到的回执不会进入新一局。
 export function metered<T>(current:()=>UsageBucket,request:ModelCall<T>,changed?:()=>void):ModelCall<T> {
-  return async (data,signal)=>{
+  return async (data,signal,onReceipt)=>{
     const part=current()
     part.pending++
     let reported=false
@@ -34,6 +34,7 @@ export function metered<T>(current:()=>UsageBucket,request:ModelCall<T>,changed?
       if(reported)return
       reported=true
       recordUsage(part,receipt)
+      onReceipt?.(receipt)
     }
     try {
       // 联机开场和等待队友时没有连续的战斗快照，先让两席看到正在等待的请求。

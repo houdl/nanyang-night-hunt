@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { professions } from '../src/game/character.ts'
-import { createBattle, KITS, RULES, stepBattle } from '../src/game/combat.ts'
+import { ALLEY, createAlleyBattle, createBattle, KITS, RULES, stepBattle } from '../src/game/combat.ts'
+import { fromMySeat } from '../src/game/duo.ts'
 import { actionList, guide, rangeHint, symbols } from '../src/ui/skills.ts'
-import { bossPhase, bossStrategy, guardHint, toyolIntent } from '../src/ui/enemies.ts'
+import { alleyIntent, bossPhase, bossStrategy, guardHint, toyolIntent } from '../src/ui/enemies.ts'
 
 test('四职业的技能键位、名称、消耗和冷却对应实战配置，图标各自独立', () => {
   const icons = new Set()
@@ -108,6 +109,61 @@ test('双鬼闪现、预判预警和剩余时间独立于超距、狂暴、护�
   assert.equal(toyolIntent(boss, false, 0), '预判扑击 0.6 秒')
   boss.action = 'chase'
   assert.equal(toyolIntent(boss, false, 0), '狂暴追猎')
+})
+
+test('折返去程先追踪再锁定，回程第一帧就显示锁定对象，客机按自己席位显示',()=>{
+  const s=createAlleyBattle(),b=s.boss
+  Object.assign(b,{action:'windup',skill:'rush',targetSeat:1,progress:.1,duration:1,feint:{x:2,z:1,targetX:1,targetZ:0}})
+  assert.match(alleyIntent(b),/折返滑行.*追踪队友 0.9 秒/)
+  assert.match(bossStrategy(b,true,0,false).note,/蓝色虚影/)
+  b.progress=ALLEY.lockAt
+  assert.match(alleyIntent(b),/锁定队友/)
+  delete b.feint
+  Object.assign(b,{skill:'return',progress:0})
+  assert.match(alleyIntent(b),/回身反冲.*锁定队友 1.0 秒/)
+  assert.match(alleyIntent(fromMySeat(structuredClone(s),1).boss),/锁定你/)
+  b.action='recover'
+  assert.equal(alleyIntent(b),'破绽')
+  assert.doesNotMatch(bossStrategy(b,true,0,false).note,/锁定/)
+})
+
+test('站桩反制标明原因和油浪倒计时，收招后同名 AI 油浪仍在排队',()=>{
+  const {boss:b}=createAlleyBattle()
+  Object.assign(b,{action:'windup',skill:'jets',oilCounter:true,duration:1,progress:.2,plan:{choice:1,step:0}})
+  const strategy=()=>bossStrategy(b,true,0,false)
+  assert.match(alleyIntent(b),/识破站桩.*三重油浪 0.8 秒/)
+  assert.match(strategy().note,/站桩.*三重油浪/)
+  assert.equal(strategy().status,'本地反制')
+  b.action='pounce'
+  assert.match(alleyIntent(b),/站桩.*三重油浪/)
+  b.action='recover'
+  assert.equal(alleyIntent(b),'破绽')
+  assert.equal(strategy().status,'AI 已排招')
+  assert.match(strategy().note,/油浪折返.*三重油浪/)
+  assert.equal(b.plan.step,0)
+})
+
+test('狂暴三连击各段独立预警，段间提示下一招，中断后恢复排队中的 AI 组合',()=>{
+  const {boss:b}=createAlleyBattle()
+  Object.assign(b,{enraged:true,duration:1,progress:.2,plan:{choice:1,step:1}})
+  const strategy=()=>bossStrategy(b,true,0,false)
+  const skills=[undefined,'spin','jets']
+  const names=['高速滑行','黑油旋刃','三重油浪']
+  for(let i=0;i<3;i++) {
+    Object.assign(b,{action:'windup',frenzy:i+1,skill:skills[i]})
+    assert.equal(strategy().status,'本地连击')
+    assert.ok(strategy().note.includes(names[i]))
+    assert.ok(alleyIntent(b).startsWith((i+1)+'/3 '+names[i]))
+    assert.match(alleyIntent(b),/0.8 秒/)
+    b.action='recover'
+    if(i<2)assert.ok(alleyIntent(b).includes(names[i+1]))
+    else assert.equal(alleyIntent(b),'破绽')
+  }
+  delete b.frenzy
+  b.action='stunned'
+  assert.match(alleyIntent(b),/失衡/)
+  assert.equal(strategy().status,'AI 已排招')
+  assert.match(strategy().note,/油浪折返.*折返滑行/)
 })
 
 test('小鬼的强化提示在两扑和六成血量后出现，油鬼仔不提前强化',()=>{

@@ -1,6 +1,6 @@
 import type {Battle, Player} from './combat'
 import type {Profession} from './character'
-import {kindOfPet, petMoves, type PetMove} from './petCombat.ts'
+import {kindOfPet, nextPetMove, petMoves, type PetMove} from './petCombat.ts'
 import {petLedger} from './petExperience.ts'
 import {requestChoice} from './agentUsage.ts'
 
@@ -10,6 +10,7 @@ export type PetObservation={
   walk:number,chase:number,near:number,far:number,side:number,
   strikes:number,threats:number,hurt:number,dodges:number,
   ward:boolean,weak:boolean,history:number[]
+  team?:{kind:Profession,move:PetMove|null,same:boolean,tactic:0|1|2|null}
 }
 type Plan=(observation:PetObservation,signal:AbortSignal)=>Promise<number|undefined>
 export const requestPetOrder=requestChoice<PetObservation>('/api/pet/order')
@@ -100,6 +101,18 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
         const {casts,hits}=report[move]
         return casts>99 ? [99,Math.round(99*hits/casts)] : [casts,hits]
       }),
+    }
+    // 只共享本局可见的搭档意图。两只宠物各有经验账本与请求预算，不等另一方回复。
+    const mate=seat===0 ? s.partner : s.player
+    if(mate?.hp) {
+      const attack=mate.petAttack
+      const tactic=p.allyTactic ?? mate.allyTactic
+      observation.team={
+        kind:kindOfPet(s,mate),
+        move:mate.petTarget ? null : attack?.move ?? nextPetMove(s,mate).move,
+        same:(attack?.bossId ?? mate.targetBoss ?? 0)===(p.targetBoss??0),
+        tactic:s.alley && tactic && tactic.until>now ? tactic.choice : null,
+      }
     }
     previous=undefined
     nextPlan=now+9

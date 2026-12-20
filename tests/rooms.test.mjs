@@ -566,14 +566,170 @@ test('同服房间数量受限、房间号不重复，回收超时房间和连�
   assert.deepEqual(last.room.connected, [true,true])
 })
 
-function alleySession() {
-  const room = session()
+function alleySession(planner) {
+  const room = session(undefined,planner)
   const { a, b } = room
   a.command('create', { stage: 2, character: { cloth: 2 } })
   b.command('join', { code: a.seat.code, stage: 1, character: { cloth: 4 } })
   a.command('start')
   return room
 }
+
+// 暂停托管只撤掉战术，血量、动作、技能冷却等战斗数据逐项保留。
+function afterLocalHandoff(state,key='partner') {
+  const {allyTactic,...actor}=state[key]
+  assert.equal(allyTactic.source,'local')
+  return {...state,[key]:actor}
+}
+
+test('第二关只为掉线席位询问队友战术，重连立即归还控制和清空战术',async()=>{
+  for (const index of [0,1]) {
+    const calls=[]
+    const planner=petPlanner({endpoint:'https://example.invalid',key:'test',model:'test'},async(_,req)=>{
+      calls.push(JSON.parse(JSON.parse(req.body).messages[1].content))
+      return Response.json({choices:[{message:{content:'{"choice":1}'}}],usage:{input_tokens:17,output_tokens:3}})
+    })
+    const {a,b,tick,peer}=alleySession({ally:planner.ally})
+    const offline=[a,b][index], human=[b,a][index]
+    const actor=index ? 'partner' : 'player', partner=index ? 'player' : 'partner'
+    const {code,token}=offline.seat
+    a.command('ready')
+    b.command('ready')
+    a.input(0,{interact:true,allyTactic:{choice:2,active:true,source:'model'}})
+    tick(150)
+    assert.equal(calls.length,0)
+    assert.equal(a.state.player.allyTactic,undefined)
+    assert.equal(a.state.partner.allyTactic,undefined)
+    offline.disconnect()
+    tick(117)
+    assert.equal(calls.length,0)
+    tick(18)
+    await new Promise(setImmediate)
+    tick(3)
+    assert.equal(calls.length,1)
+    assert.ok(calls[0].队伍 && calls[0].战况)
+    assert.equal(human.state[partner].allyTactic,undefined)
+    assert.equal(human.state[actor].allyTactic.source,'model')
+    assert.equal(human.state[actor].allyTactic.choice,1)
+    assert.equal(human.state[actor].allyTactic.active,true)
+    const {meter}=human.last('usage')
+    assert.equal(meter.ally.total,20)
+    assert.equal(meter.ally.calls,1)
+    assert.equal(meter.ally.pending,0)
+    assert.deepEqual(human.state.agentUsage,meter)
+    const back=peer()
+    back.command('resume',{code,token})
+    assert.equal(back.state[actor].allyTactic,undefined)
+    assert.deepEqual(back.state,human.state)
+    assert.deepEqual(back.state.agentUsage,meter)
+    tick(60*10)
+    assert.equal(calls.length,1)
+    human.command('leave')
+  }
+})
+
+test('反复重连不重置同一席位的三次额度，缓存回复只记命中次数',async()=>{
+  const {a,b,tick,peer}=alleySession({
+    async ally(data,signal,report) {
+      report({source:'cache'})
+      return 1
+    },
+  })
+  a.command('ready')
+  let guest=b
+  guest.disconnect()
+  a.input(0,{attack:true})
+  for (let n=1;n<=4;n++) {
+    tick(n===1 ? 135 : 60*10)
+    await new Promise(setImmediate)
+    tick(3)
+    const {player,partner,agentUsage}=a.state
+    assert.ok(player.hp && partner.hp)
+    assert.equal(agentUsage.ally.cache,Math.min(3,n))
+    assert.equal(agentUsage.ally.total,0)
+    assert.equal(partner.allyTactic.source,n<=3?'cache':'local')
+    const {code,token}=guest.seat
+    guest=peer()
+    guest.command('resume',{code,token})
+    assert.equal(guest.state.partner.allyTactic,undefined)
+    guest.disconnect()
+  }
+  a.command('leave')
+})
+
+function pendingAlly() {
+  const requests=[]
+  const room=alleySession({
+    async ally(data,signal,report) {
+      const pending=Promise.withResolvers()
+      requests.push({signal,resolve:pending.resolve})
+      // 模拟忽略取消、迟到的模型回复。
+      await pending.promise
+      report({source:'model',total:43})
+      return 2
+    },
+  })
+  room.a.command('ready')
+  room.b.disconnect()
+  room.a.input(0,{attack:true})
+  room.tick(135)
+  assert.equal(requests.length,1)
+  assert.equal(room.a.state.agentUsage.ally.pending,1)
+  return {...room,requests}
+}
+
+test('重连取消模型请求，短时反复掉线不重置间隔，两人离线立即停止托管',async()=>{
+  const {a,b,peer,tick,requests}=pendingAlly()
+  const {code,token}=b.seat
+  const back=peer()
+  back.command('resume',{code,token})
+  assert.ok(requests[0].signal.aborted)
+  back.disconnect()
+  requests[0].resolve()
+  await new Promise(setImmediate)
+  tick(60*8)
+  assert.equal(requests.length,1)
+  assert.notEqual(a.state.partner.allyTactic?.source,'model')
+  tick(60*2)
+  assert.equal(requests.length,2)
+  a.disconnect()
+  assert.ok(requests[1].signal.aborted)
+  requests[1].resolve()
+  await new Promise(setImmediate)
+  tick(60)
+  const host=peer()
+  host.command('resume',{code,token:a.seat.token})
+  assert.equal(host.state.time,a.state.time)
+  assert.equal(host.state.partner.allyTactic,undefined)
+  host.command('leave')
+})
+
+test('结算和销房取消在途托管请求，重试后旧回复与用量都不能覆盖新一局',async()=>{
+  const {a,tick,requests}=pendingAlly()
+  tick(60*150)
+  assert.equal(a.room.phase,'settled')
+  assert.ok(requests[0].signal.aborted)
+  assert.equal(a.state.partner.allyTactic,undefined)
+  a.command('retry')
+  assert.equal(a.room.round,2)
+  assert.deepEqual(a.state.agentUsage,agentUsage())
+  a.input(0,{attack:true})
+  tick(135)
+  assert.equal(requests.length,2)
+  const count=a.packets.length
+  requests[0].resolve()
+  await new Promise(setImmediate)
+  assert.equal(a.packets.length,count)
+  tick(3)
+  assert.equal(a.state.agentUsage.ally.pending,1)
+  assert.equal(a.state.agentUsage.ally.total,0)
+  assert.notEqual(a.state.partner.allyTactic?.source,'model')
+  a.command('leave')
+  assert.ok(requests[1].signal.aborted)
+  requests[1].resolve()
+  await new Promise(setImmediate)
+  assert.equal(a.packets.at(-1).type,'closed')
+})
 
 test('双端收到相同的范围招、折返锁定与释放事件，跨快照不会重复施放', () => {
   const first=session()
@@ -596,6 +752,10 @@ test('双端收到相同的范围招、折返锁定与释放事件，跨快照�
   const skills=p=>framesOf(p).map(frame=>frame.state.boss)
     .filter(b=>b.action==='windup').map(b=>[b.skill,b.targetX,b.targetZ])
   assert.deepEqual(skills(a),skills(b))
+  const oil=p=>framesOf(p).map(({state})=>[state.boss.feint,state.alley.pools])
+  assert.deepEqual(oil(a),oil(b))
+  assert.ok(oil(a).some(([ghost])=>ghost))
+  assert.ok(oil(a).some(([,pools])=>pools?.length===2))
   const back=skills(a).filter(([id])=>id==='return')
   assert.ok(back.length>10)
   assert.ok(back.every(([,x,z])=>x===back[0][1] && z===back[0][2]))
@@ -665,7 +825,7 @@ test('第二关开场任一席位断线后等真人开战，AI 代拉绳，重�
     assert.equal(replacement.seat.seat, index)
     assert.notEqual(replacement.seat.token, token)
     assert.deepEqual(replacement.room.connected, [true,true])
-    assert.deepEqual(replacement.state, before)
+    assert.deepEqual(replacement.state, afterLocalHandoff(before,actor))
     assert.deepEqual(replacement.state, human.state)
     bot.input(100, { x: -1 })
     assert.equal(bot.last('error').type, 'error')
@@ -724,7 +884,7 @@ test('第二关托管席位已过期时，最后一名真人仍有自己的 30 �
   c.command('resume', { code, token })
   assert.equal(c.seat.seat, 0)
   assert.deepEqual(c.room.connected, [true,false])
-  assert.deepEqual(c.state, current)
+  assert.deepEqual(c.state, afterLocalHandoff(current))
   tick(3)
   assert.ok(c.state.time > current.time)
   c.disconnect()
@@ -903,7 +1063,7 @@ test('第二关托管药师按原职业给两人施盾，真人接回同一状�
   assert.deepEqual(eventsOf(a).filter(e=>e.ability==='shield').map(e=>e.seat),[1])
   const replacement=peer()
   replacement.command('resume',{code,token})
-  assert.deepEqual(replacement.state,before)
+  assert.deepEqual(replacement.state,afterLocalHandoff(before))
   replacement.input(0,{counter:true})
   tick(15)
   assert.deepEqual(a.state,replacement.state)

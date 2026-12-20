@@ -1,7 +1,8 @@
 // 每个连接只能控制一个席位。房间不依赖 WebSocket，收发边界是解码后的消息对象。
 import { randomBytes, randomInt } from 'node:crypto'
 import { defaultCharacter, palettes, professions } from '../src/game/character.ts'
-import { allyInput, createAlleyBattle, createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { createAlleyBattle, createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { allyDirector } from '../src/game/allyDirector.ts'
 import { kindOfPet } from '../src/game/petCombat.ts'
 import { petLedger } from '../src/game/petExperience.ts'
 import { petDirector } from '../src/game/petDirector.ts'
@@ -108,6 +109,7 @@ function begin(room, time, nextStage=false) {
   room.hint=room.planner && metered(()=>meter.hint,room.planner,changed)
   room.bossDirector=room.planner?.boss && bossDirector(metered(()=>meter.boss,room.planner.boss,changed))
   const choosePet=room.orderPet && metered(()=>meter.pet,room.orderPet,changed)
+  const chooseAlly=room.planner?.ally && metered(()=>meter.ally,room.planner.ally,changed)
   for(const [i,p] of [room.state.player,room.state.partner].entries()) {
     const seat=room.seats[i]
     seat.hints=new Set()
@@ -115,6 +117,8 @@ function begin(room, time, nextStage=false) {
     seat.director?.reset()
     seat.experience??=petLedger(kindOfPet(room.state,p),p.job)
     seat.director=petDirector(i,seat.experience,choosePet)
+    seat.allyDirector?.reset()
+    if(room.stage===2) seat.allyDirector=allyDirector(i,chooseAlly)
   }
   room.events = []
   room.slowTicks = room.credit = room.ticks = 0
@@ -135,7 +139,7 @@ function advance(room, time) {
     room.credit--
     const state = room.state
     // 第二关托管时每步只接收一个来源的输入，原玩家重连即接回同一角色。
-    const inputs = room.seats.map((seat,i) => seat.peer ? consume(seat,time) : allyInput(state,i))
+    const inputs = room.seats.map(seat => seat.peer ? consume(seat,time) : seat.allyDirector.input(state))
     stepDuoBattle(state, inputs, 1 / HZ)
     room.bossDirector?.observe(state)
     for(const seat of room.seats) seat.director.observe(state)
@@ -148,6 +152,7 @@ function advance(room, time) {
     room.events.push(...state.events)
     if (state.events.some(e => e.type === 'break')) room.slowTicks = Math.round(.52 * HZ)
     if (state.status !== 'playing') {
+      for (const seat of room.seats) seat.allyDirector?.suspend()
       room.phase = 'settled'
       room.activity = time
       describe(room)
@@ -183,7 +188,10 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
   function close(room, message) {
     room.prompts?.abort()
     room.bossDirector?.reset()
-    for(const seat of room.seats) seat?.director?.reset()
+    for(const seat of room.seats) {
+      seat?.director?.reset()
+      seat?.allyDirector?.reset()
+    }
     rooms.delete(room.code)
     for (const seat of room.seats) if (seat?.peer) members.delete(seat.peer)
     broadcast(room, { type: 'closed', message })
@@ -211,6 +219,8 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
 
   function bind(room, index, peer, time) {
     const seat = room.seats[index]
+    // 恢复真人控制前撤掉托管战术，但保留本轮已用次数和下一次请求时间。
+    seat.allyDirector?.suspend()
     seat.peer = peer
     seat.token = token()
     seat.seq = -1
@@ -306,7 +316,12 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
       clearInput(seat)
       if (room.phase==='intro' && room.seats.every(s=>!s.peer || s.ready)) room.phase='ready'
       if (room.phase==='settled' && room.seats.every(s=>!s.peer || s.retry)) return begin(room,room.activity)
-    } else for (const player of room.seats) if (player) clearInput(player)
+    } else {
+      for (const player of room.seats) if (player) {
+        player.allyDirector?.suspend()
+        clearInput(player)
+      }
+    }
     describe(room)
     snapshot(room)
   }

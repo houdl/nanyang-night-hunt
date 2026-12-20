@@ -1,4 +1,4 @@
-import type { Battle, BattleEvent, Boss, Player } from './combat.ts'
+import { ALLEY, type Battle, type BattleEvent, type Boss, type Player } from './combat.ts'
 import { ambushMoves, bossTactics, responseNames, skillNames as moves, twinNames as twins } from './bossTactics.ts'
 import { petMoves, petSkills, type PetMove, type PetSource } from './petCombat.ts'
 import { petNames } from './petPlans.ts'
@@ -94,6 +94,8 @@ export function battleLog() {
       }
       t.id=attack?.id
       t.cast=start(pet,s.time,petSkills[move].name,info(move,source))
+      const follow=cast?.petFollow??attack?.follow
+      if(follow)t.cast.notes.push('接'+owner[follow]+'的'+petSkills[follow].name)
     }
     const c=t.cast
     if(c) {
@@ -150,8 +152,11 @@ export function battleLog() {
       const memory=b.toyol, ambush=memory?.ambush
       const intercept=ambush && ambushMoves[ambush.step-1]===move
       const response=memory?.response
-      const ai=!response && !intercept && changed && plan && combo && combo.moves[plan.step-1]===move
+      const ai=!b.frenzy && !b.oilCounter && !response && !intercept && changed && plan && combo && combo.moves[plan.step-1]===move
       let tactic=ai ? 'AI '+combo.name+' '+plan.step+'/2' : '本地'
+      if(b.oilCounter)tactic='本地反制 · 识破站桩 · 锁定'+players[b.targetSeat??0]
+      if(b.frenzy)tactic='本地狂暴连击 '+b.frenzy+'/3'
+      if(b.feint)tactic+=' · 蓝影佯攻'
       if(intercept) {
         tactic='本地反制 '+ambush.step+'/'+ambushMoves.length
         if(ambush.step===1) {
@@ -165,16 +170,26 @@ export function battleLog() {
         ambushPair:'双鬼合击 1/2',slamPair:'双鬼合击 2/2',guard:'识别格挡',dodge:'识别闪避',
         retreat:'持续后撤',riposte:'格挡成功',
       })[response]
-      const name=response ? responseNames[response] : intercept && move==='blink' ? '闪现封路' :
+      const name=b.frenzy===1 ? '高速滑行' : response ? responseNames[response] : intercept && move==='blink' ? '闪现封路' :
         move==='pounce' && b.stealing ? '窃能扑击' : moves[move]
       t.cast={...start(boss,s.time,name,join([who,tactic])),ai:!!ai}
     }
     const c=t.cast
     if(!c)return
+    const before=c.notes.length
+    if(s.alley) {
+      // 只记录本次滑行新留下的油污，不能把上一次还未消散的区域也算进来。
+      const pool=s.alley.pools?.at(-1)
+      if(pool && pool.until>=c.line.time+ALLEY.poolTime && !c.notes.includes('留下油污'))c.notes.push('留下油污')
+      if(b.skill==='return' && b.action==='windup') {
+        const lock='回冲锁定'+players[b.targetSeat??0]
+        if(!c.notes.includes(lock))c.notes.push(lock)
+      }
+    }
     for(const e of events) if(!e.petMove && (e.bossId??0)===id)effect(c,e,false)
     const done=!active || s.status!=='playing'
     const interrupted=b.action==='dead' || b.action==='stunned' || active
-    if(events.length || done)report(c,s.partner ? players : undefined,done ? interrupted ? '中断' : '落空' : undefined)
+    if(events.length || done || before!==c.notes.length)report(c,s.partner ? players : undefined,done ? interrupted ? '中断' : '落空' : undefined)
     if(done) delete t.cast
   }
 

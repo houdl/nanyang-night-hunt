@@ -1,4 +1,4 @@
-import { inGuardArc, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
+import { ALLEY, inGuardArc, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
 import { ambushMoves, bossTactics, responseNames, skillNames, toyolEmpowered, toyolPressing, twinNames } from '../game/bossTactics.ts'
 
 type Boss = Battle['boss']
@@ -31,6 +31,13 @@ export function guardHint(b:Boss,p:Player) {
 export function bossStrategy(b:Boss,alley:boolean,shades:number,executingAI:boolean) {
   if(!b.hp)return {status:'已击败',note:''}
   if(shades)return {note:'召出幻影，分散追击'}
+  if(alley && b.oilCounter && (b.action==='windup' || b.action==='pounce')) {
+    return {status:'本地反制',note:'识破站桩 · 三重油浪'}
+  }
+  if(alley && b.frenzy) {
+    const note={1:'高速滑行 → 黑油旋刃',2:'黑油旋刃 → 三重油浪',3:'三重油浪'}[b.frenzy]
+    return {status:'本地连击',note:b.frenzy+'/3 '+note}
+  }
   if(b.action==='guard')return {
     status:'本地反制',note:raisingGuard(b)?'抬臂准备格挡近战':'挡住连斩或踏影就反击',
   }
@@ -62,7 +69,13 @@ export function bossStrategy(b:Boss,alley:boolean,shades:number,executingAI:bool
     const note=combo.name+(next?' → '+skillNames[next]:'　2/2')
     return {status:executingAI?'AI 执行中':'AI 已排招',note:pattern?pattern+'\n'+note:note}
   }
-  if(alley)return {note:'锁定目标，沿巷滑行'}
+  if(alley) {
+    if(b.action==='stunned')return {note:'失衡 · 油膜失效'}
+    if(b.action==='recover')return {note:'收招 · 油膜失效'}
+    if(b.skill==='return')return {note:'回程重新瞄准，方向已锁定'}
+    if(b.feint)return {note:'蓝色虚影掩护真身滑行'}
+    return {note:'油膜减伤 · 铺沙截停滑行'}
+  }
   return {note:pattern || (toyolEmpowered(b)?'加速追击，蓄力缩短':'伺机扑击，夺取能量')}
 }
 
@@ -93,6 +106,26 @@ export function toyolIntent(b:Boss, multiple:boolean, shades:number) {
   if (b.action==='recover') return '破绽'
   if (b.enraged) return '狂暴追猎'
   return multiple?'追击'+victim:''
+}
+
+// 折返在回程预警出现时就已重新瞄准并锁线，不能再等到去程的锁定时刻。
+export function alleyIntent(b:Boss) {
+  if(!b.hp)return ''
+  const timing=' '+Math.max(.1,(1-b.progress)*b.duration).toFixed(1)+' 秒'
+  if(b.action==='stunned')return '失衡 · 伤害提升'+timing
+  if(b.action==='recover') {
+    if(b.frenzy===1)return '即将接黑油旋刃'
+    if(b.frenzy===2)return '即将接三重油浪'
+    return '破绽'
+  }
+  if(b.action!=='windup' && b.action!=='pounce')return '油膜护体'
+  const stage=b.oilCounter?'识破站桩 · ':b.frenzy?b.frenzy+'/3 ':''
+  const move=b.skill?skillNames[b.skill]:'高速滑行'
+  if(b.action==='pounce')return stage+move
+  if(b.skill==='spin' || b.skill==='jets')return stage+move+timing
+  const locked=b.skill==='return' || b.progress>=ALLEY.lockAt
+  const target=b.targetSeat===1?'队友':'你'
+  return stage+move+' · '+(locked?'锁定':'追踪')+target+timing
 }
 
 // 一场战斗内敌人顺序固定。倒地后保留原席位，避免剩余血条突然换边。
@@ -135,9 +168,8 @@ export function enemyBars(root: HTMLElement, enemies: Boss[], alley: boolean) {
         timed(bar.poison,'中毒',b.poison)
         bar.slowed.hidden=!b.slow
       }
-      if (alley) continue
       bar.intent.classList.toggle('warning',warning)
-      set(bar.intent,toyolIntent(b,multiple,shades))
+      set(bar.intent,alley?alleyIntent(b):toyolIntent(b,multiple,shades))
     }
   }
 }

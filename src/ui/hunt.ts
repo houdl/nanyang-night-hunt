@@ -1,22 +1,24 @@
 import type { GameAudio } from '../audio/gameAudio'
-import { ALLEY, KITS, allyInput, bosses, canPullSand, companionFor, createAlleyBattle, createBattle, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
+import { ALLEY, KITS, bosses, canPullSand, companionFor, createAlleyBattle, createBattle, inOil, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
 import type { Battle, BattleEvent, Player } from '../game/combat'
 import { tweenBattle } from '../game/duo'
 import type { Party } from '../game/duo'
 import { cleared, markCleared, recordWin, type Stage } from '../game/progress'
 import { agentUsage, metered, requestChoice } from '../game/agentUsage'
 import { bossDirector, type BossObservation } from '../game/bossDirector'
+import { allyDirector, type AllyObservation } from '../game/allyDirector'
 import { createAgentHud } from './agentHud'
+import { allyOrder } from './allyHud'
 import { createPetGuide, requestHint } from '../game/pet'
 import { petDirector, requestPetOrder } from '../game/petDirector'
-import { browserLedger } from '../game/petExperience'
+import { browserLedger, petLedger } from '../game/petExperience'
 import { petFor, petNames } from '../game/petPlans'
-import { petSkills } from '../game/petCombat'
+import { kindOfPet, petSkills } from '../game/petCombat'
 import { appearance, defaultCharacter, getProfession, palettes } from '../game/character'
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
 import { prologue } from './prologue'
-import { skillNames, twinNames } from '../game/bossTactics'
+import { twinNames } from '../game/bossTactics'
 import { enemyBars, guardHint } from './enemies'
 import { controls } from './controls'
 import { actionList, guide, rangeHint, symbols } from './skills'
@@ -123,6 +125,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   const plan=party ? undefined : metered(()=>meter.pet,requestPetOrder,refreshUsage)
   const director=petDirector(0,browserLedger(petKind,job),plan,showLessons)
+  // 联机的托管队友与两只灵宠都由服务器调度。单机搭档的灵宠只用内存账本。
+  const allyBrain=!party && alley ? allyDirector(1,
+    metered(()=>meter.ally,requestChoice<AllyObservation>('/api/ally/order'),refreshUsage)) : undefined
+  const allyPet=allyBrain && state.partner ? petDirector(1,
+    petLedger(kindOfPet(state,state.partner),state.partner.job),plan) : undefined
   const bossBrain=party ? undefined : bossDirector(
     metered(()=>meter.boss,requestChoice<BossObservation>('/api/boss/order'),refreshUsage))
   const petGuide=createPetGuide({
@@ -157,7 +164,6 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const health = byId('health'), energy = byId('energy')
   const healthText = byId('health-txt'), energyText = byId('energy-txt'), timer = byId('timer')
   const showEnemies = enemyBars(byId('enemy'),bosses(state),alley)
-  const intent = byId('enemy').querySelector<HTMLElement>('.intent')!
   function set(el: HTMLElement, value: string) {
     if (el.textContent !== value) el.textContent=value
   }
@@ -205,18 +211,25 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     return tips.hold+'，命中回能'
   }
   const pullLabel=pull.querySelector('span')!
+  const allyBox=byId('ally'), allyTask=byId('ally-task'), allySource=byId('ally-source')
+  const allyCue=byId('ally-cue'), allyTokens=byId('ally-tokens')
+  const oilPenalty='油污 · 步速 −'+Math.round((1-ALLEY.oilSpeed)*100)+'%\n'
   function alleyHud(ready:boolean) {
     const {player:p,boss:b,alley:a}=state
     if(!a) return
+    const advice=allyOrder(state,meter.ally,!party || (party.online && !party.room.connected[1-party.seat]))
+    allyBox.classList.toggle('managed',!!advice)
+    if(advice) {
+      allyTask.classList.toggle('active',advice.active)
+      set(allyTask,advice.task)
+      set(allySource,advice.source)
+      set(allyCue,advice.cue)
+      set(allyTokens,advice.tokens)
+    }
     const wind=b.action==='windup', weak=b.action==='stunned'
-    const aimed=b.targetSeat===0, locked=b.skill==='return' || b.progress>=ALLEY.lockAt
-    const remaining=((1-b.progress)*b.duration).toFixed(1)+' 秒'
-    const skill=b.skill && skillNames[b.skill]
-    const tracking=(locked?'锁定':'追踪')+(aimed?'你':'队友')
-    const cue=b.skill==='rush' ? skill+' · '+tracking : skill ?? tracking
-    set(intent,wind ? cue+'　'+remaining : weak?'失衡 · 伤害提升　'+remaining :
-      b.action==='pounce' ? skill ?? '高速滑行' : b.action==='recover'?'破绽':'油膜护体')
-    intent.classList.toggle('warning',wind || b.action==='pounce')
+    const aimed=b.targetSeat===0, locked=b.action==='pounce' || b.skill==='return' || b.progress>=ALLEY.lockAt
+    const oil=p.hp>0 && inOil(state,p)
+    const side=p.dodgeCd?'横移':tips.dodge
     const close=nearRope(p)
     const canPull=canPullSand(state,p)
     const target={x:(p.x<0?-1:1)*ALLEY.ropeX,z:ALLEY.ropeZ}
@@ -237,21 +250,32 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if(!p.hp) text='你已倒地 · 正在观战'
     else if(ready) text=tips.sand+'，等油鬼仔滑倒'
     else if(weak) text=attackHint(p,b)
-    else if(wind && b.skill==='spin') text=inSkillArea(b,p) ? (tips.melee && available(p).q?'向圈外撤，或用'+tips.q:'向圈外闪避') : '避开旋刃，准备反击'
-    else if(wind && b.skill==='jets') text=inSkillArea(b,p) ? '横移到油浪之间的空隙' : '避开三条油浪，准备反击'
-    else if(wind && sandProtects(state,p)) text='沙地已就位，等它滑倒'
-    else if(wind && b.skill==='return') text='原路折返，'+defend(p)
-    else if(b.skill==='rush' && (wind || b.action==='pounce')) text='连滑两次，'+defend(p)
+    else if(b.frenzy===1 && b.action==='recover') text='旋刃将至，拉开距离'
+    else if(b.frenzy===2 && (b.action==='recover' || b.action==='pounce')) text='油浪将至，准备横移'
+    else if(wind && b.skill==='spin') {
+      if(!inSkillArea(b,p)) text=b.frenzy?'留在圈外，小心下一波油浪':'避开旋刃，准备反击'
+      else if(tips.melee && available(p).q) text='向圈外撤，或用'+tips.q
+      else text=p.dodgeCd?'向圈外撤离':'向圈外闪避'
+    } else if(wind && b.skill==='jets') {
+      if(b.oilCounter && aimed) text=inSkillArea(b,p)?'站桩被识破，横移到油浪之间':'已避开油浪，边走边打'
+      else text=inSkillArea(b,p)?'横移到油浪之间的空隙':'避开三条油浪，准备反击'
+    } else if(wind && sandProtects(state,p)) text='沙地已就位，等它滑倒'
+    else if((wind || b.action==='pounce') && b.skill==='return') text=aimed?'回冲重新锁定，'+side:'回冲锁定队友，避开橙线'
+    else if(b.feint) text=locked?'蓝影无伤，'+side+'躲红线':'蓝影无伤，等红线锁定'
     else if(isAreaSkill(b.skill) && b.action==='pounce') text='趁收招，'+tips.hold
+    else if(b.action==='pounce') text=b.frenzy?'避开滑行，接下来是旋刃':'避开红色滑行路线'
     else if(wind && locked && aimed) text='红线锁定，'+defend(p)
+    else if(a.pools?.length && canPull) text=tips.sand+'，清除油污'
     else if(wind && canPull) text=touch?'拉绳铺沙，截断滑行':'按 F 拉绳，让它滑进沙地'
     else if(a.sand) text=aimed?'引它穿过中央沙地':'队友引敌，等它滑倒再进攻'
     else if(wind) text=aimed?'引它穿过场地中央':'队友被锁定，避开滑行路线'
+    else if(oil) text=side+'离开油污，恢复步速'
     else if(until>state.time) text=message
     else if(canPull) text=touch?'点击拉绳铺沙':'按 F 拉绳铺沙'
     else if(!a.cooldown) text='靠近金色绳索铺沙'
     else text=attackHint(p,b)
-    set(hint,phase==='ending'?'':text)
+    hint.classList.toggle('oil',oil)
+    set(hint,phase==='ending'?'':(oil?oilPenalty:'')+text)
   }
   function updateHud() {
     const {player:p}=state
@@ -379,7 +403,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if (type==='pickup') notice('能量已追回')
     if (type==='rage') {
       const who=state.twin?twinNames[event.bossId ?? 0]:'小鬼'
-      notice(alley?'油鬼仔狂暴，出招加快':who+'狂暴，追击加快')
+      notice(alley?'油鬼仔狂暴，小心三连击':who+'狂暴，追击加快')
     }
     if (type==='energy' && !ally) notice('能量不足，'+tips.hold+'回能')
     if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||meleeBlock||aid) {
@@ -507,6 +531,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     reachEvent=undefined
     petGuide.reset()
     director.reset()
+    allyPet?.reset()
+    allyBrain?.reset()
     bossBrain?.reset()
     agents.reset()
     meter=next.agentUsage??agentUsage()
@@ -554,6 +580,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     bossBrain?.reset()
     petGuide.dispose()
     director.reset()
+    allyPet?.reset()
+    allyBrain?.reset()
     controller.dispose()
     arena.dispose()
     camp.querySelector('header')!.append(tools)
@@ -667,14 +695,16 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         if (!Object.values(input).some(Boolean)) continue
         phase='active'
       }
-      if(alley) stepDuoBattle(state,[input,allyInput(state,1)],pace)
+      if(allyBrain) stepDuoBattle(state,[input,allyBrain.input(state)],pace)
       else stepBattle(state,input,pace)
       director.observe(state)
+      allyPet?.observe(state)
       bossBrain?.observe(state)
       agents.observe(state)
       sound.frame(state,controller.yaw)
       for(const event of state.events) react(event)
       if (state.status!=='playing') {
+        allyBrain?.suspend()
         if (state.status==='won' && !practice) best=recordWin(state.time,stage)
         phase='ending'
         endTime=elapsed+.85

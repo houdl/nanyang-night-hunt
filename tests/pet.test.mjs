@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {setImmediate as flush} from 'node:timers/promises'
-import {createBattle,createDuoBattle,stepBattle,stepDuoBattle} from '../src/game/combat.ts'
+import {createAlleyBattle,createBattle,createDuoBattle,stepBattle,stepDuoBattle} from '../src/game/combat.ts'
 import {fromMySeat,tweenBattle} from '../src/game/duo.ts'
 import {createPetGuide} from '../src/game/pet.ts'
 import {petMemory} from '../src/game/petMemory.ts'
@@ -127,6 +127,51 @@ test('格挡时灵宠按剑客方位即时提示，切入反击时改为提醒�
   s.player.z=4
   Object.assign(s.boss,{action:'windup',skill:'claws',toyol:{response:'riposte'}})
   assert.match(read(),/躲开反击/)
+  guide.dispose()
+})
+
+test('巷道灵宠按本机位置即时预警，回冲、连击和油污变化不等下一次模型回复',async()=>{
+  const s=createAlleyBattle()
+  let calls=0
+  const guide=createPetGuide({request:async()=>{calls++;return 1},book:petMemory(testStore())})
+  guide.prepare(s)
+  await flush()
+  s.time=1
+  s.alley.pools=[{x:s.partner.x,z:s.partner.z,until:s.time+.05}]
+  const read=()=>guide.read(fromMySeat(structuredClone(s),1),true)
+  assert.match(read().text,/油污/)
+  assert.equal(guide.read(s,true).online,true)
+  Object.assign(s.boss,{action:'windup',skill:'rush',targetSeat:1,feint:{x:2,z:1,targetX:1,targetZ:0}})
+  assert.match(read().text,/蓝影无伤.*红线/)
+  delete s.boss.feint
+  s.boss.skill='return'
+  assert.match(read().text,/回冲已锁线/)
+  assert.match(guide.read(s,true).text,/队友/)
+  Object.assign(s.boss,{action:'recover',frenzy:1})
+  assert.match(read().text,/旋刃/)
+  s.boss.frenzy=2
+  assert.match(read().text,/油浪/)
+  delete s.boss.frenzy
+  s.time+=.05
+  assert.equal(read().online,true)
+  assert.equal(calls,1)
+  guide.dispose()
+})
+
+test('站桩反制下，灵宠区分站桩者和队友，移入油浪间隙当帧撤掉避险提示',()=>{
+  const s=createAlleyBattle()
+  const guide=createPetGuide({request:async()=>0,book:petMemory(testStore())})
+  s.time=4
+  Object.assign(s.boss,{x:0,z:0,yaw:0,targetSeat:1,action:'windup',skill:'jets',oilCounter:true})
+  Object.assign(s.partner,{x:0,z:4})
+  Object.assign(s.player,{x:0,z:2})
+  const guest=()=>guide.read(fromMySeat(structuredClone(s),1),true).text
+  assert.match(guest(),/站桩.*横移/)
+  assert.match(guide.read(s,true).text,/油浪之间/)
+  s.partner.x=1.5
+  assert.match(guest(),/边走边打/)
+  s.boss.action='recover'
+  assert.doesNotMatch(guest(),/站桩|横移|边走边打/)
   guide.dispose()
 })
 

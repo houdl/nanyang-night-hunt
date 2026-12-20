@@ -1,0 +1,27 @@
+import { allyTactics } from '../game/allyDirector.ts'
+import type { UsageBucket } from '../game/agentUsage.ts'
+import { ALLEY, inSkillArea, isAreaSkill, sandProtects, type Battle } from '../game/combat.ts'
+
+const sources={model:'模型',cache:'缓存',local:'本地'}
+const directions=['引敌穿过巷心','一起攻击首领','靠近队友']
+
+export function allyTokens(usage:UsageBucket) {
+  const total=usage.unknown ? usage.total?'≥'+usage.total:'—' : String(usage.total)
+  return total+' tokens'
+}
+
+// 客机的队友始终在 1 席。重连后只认当前控制权，不延用上个快照里的托管指令。
+export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
+  const {player:p,partner:mate,boss:b}=state
+  if(!automated || !state.alley || !mate?.hp || !p.hp || state.status!=='playing')return
+  const order=mate.allyTactic && mate.allyTactic.until>state.time ? mate.allyTactic : undefined
+  const task=order?allyTactics[order.choice]+(order.active?' · 执行中':' · 等时机'):'观察中'
+  let source=order?sources[order.source]:''
+  if(usage.pending)source+=(source?' · ':'')+'等待模型'
+  let cue=order?directions[order.choice]:state.time?'留意首领预警':'开战后选战术'
+  const locked=b.action==='windup' && (b.skill==='return' || b.progress>=ALLEY.lockAt)
+  if(sandProtects(state,p))cue='准备一起集火'
+  else if(b.action==='windup' && inSkillArea(b,p))cue='先离开预警区'
+  else if(!isAreaSkill(b.skill) && (b.action==='pounce' || locked))cue='让开滑行路线'
+  return {task,source,cue,tokens:allyTokens(usage),active:!!order?.active}
+}
