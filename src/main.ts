@@ -73,7 +73,8 @@ function refresh() {
   el('camp-skills').innerHTML = actionList(job.id,KITS[job.id]).map(skill =>
     `<span title="${skill.tip}"><kbd>${skill.key}</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="${skill.icon}"/></svg>${skill.name}</span>`
   ).join('')
-  el('notice').textContent = cleared(2) ? '雨后巷道 · 已通关' : cleared(1) ? '第二关已解锁 · 打开夜狩地图' : ''
+  el('notice').textContent = cleared(3) ? '高脚屋 · 已通关' : cleared(2) ? '第三关已解锁 · 打开夜狩地图' :
+    cleared(1) ? '第二关已解锁 · 打开夜狩地图' : ''
   jobs.querySelectorAll('button').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.job === job.id))
   })
@@ -144,7 +145,7 @@ const coop = setupParty(character,selectJob,(party,first) => {
   enterHunt(appearance(members[party.seat]!), audio, () => {
     coop.exit()
     refresh()
-  }, {party, first, ally:appearance(members[1-party.seat]!)},first.alley ? 2 : 1)
+  }, {party, first, ally:appearance(members[1-party.seat]!)},party.room.stage)
 })
 coop.open.disabled = !viewer
 const route=setupRoute(character,launch,coop.inviteTo)

@@ -1,5 +1,5 @@
 import type { GameAudio } from '../audio/gameAudio'
-import { ALLEY, KITS, bosses, canPullSand, companionFor, createAlleyBattle, createBattle, inOil, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
+import { ALLEY, KITS, bosses, canPullSand, companionFor, createAlleyBattle, createStiltBattle, createBattle, inOil, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
 import type { Battle, BattleEvent, Player } from '../game/combat'
 import { tweenBattle } from '../game/duo'
 import type { Party } from '../game/duo'
@@ -22,6 +22,7 @@ import { appearance, defaultCharacter, getProfession, palettes } from '../game/c
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
 import { prologue } from './prologue'
+import { stiltHud } from './stiltHud'
 import { enemyBars, enemyTitle, guardHint } from './enemies'
 import { controls } from './controls'
 import { actionList, guide, rangeHint, symbols } from './skills'
@@ -39,16 +40,18 @@ function blocksRetreat(enemy:Battle['boss']) {
 
 export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1, pursuit:boolean|Battle=false) {
   const party = duo?.party
-  const alley=stage===2
+  const alley=stage===2, stilts=stage===3
+  const hasPartner=alley || stilts
   const linked=!!pursuit || !!duo?.first.pursuit
-  const practice=alley && !linked && !cleared(1)
+  const practice=stilts ? !cleared(2) : alley && !linked && !cleared(1)
   const job=outfit.job, kit=KITS[job]
   const touch = matchMedia('(pointer:coarse)').matches
   const tips=guide(job,kit,touch)
   const companion=getProfession(companionFor(job))
   const fresh=()=>typeof pursuit==='object' ? structuredClone(pursuit) :
+    stilts ? createStiltBattle(job,companion.id) :
     alley ? createAlleyBattle(job,companion.id) : linked ? createPursuitBattle(job) : createBattle({opening:true,job})
-  const allyOutfit=duo?.ally ?? (alley ? appearance({
+  const allyOutfit=duo?.ally ?? (hasPartner ? appearance({
     ...defaultCharacter, profession:companion.id, weapon:1,
     cloth:palettes.cloth[companion.cloth][1]===outfit.cloth ? getProfession(job).cloth : companion.cloth,
   }) : undefined)
@@ -69,7 +72,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const pace = 1 / 60
   let arena: ReturnType<typeof createArena>
   try {
-    arena = createArena(field, outfit, allyOutfit, alley, party?.seat)
+    arena = createArena(field, outfit, allyOutfit, alley, party?.seat, stilts)
   } catch (error) {
     root.remove()
     throw error
@@ -93,6 +96,15 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('battle-code').textContent=practice ? '演练 · 不记战绩' : '双人讨伐'
     pull.hidden=false
   }
+  if(stilts) {
+    root.classList.add('stilts')
+    byId('stage-no').textContent='叁'
+    byId('stage-name').textContent='高脚屋'
+    byId('result-place').textContent='第三关　·　高脚屋'+(practice?'　·　演练':'')
+    byId('battle-code').textContent=practice ? '演练 · 不记战绩' : '双人讨伐'
+    pull.setAttribute('aria-label','点亮引魂灯')
+    byId('ally-order').setAttribute('aria-label','双人分工')
+  }
   if(linked) {
     root.classList.add('pursuit')
     byId('stage-name').textContent=alley?'联战 · 雨巷':'联战 · 夜市'
@@ -100,10 +112,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if(alley)byId('battle-code').textContent='两关联战'
     nextStage.textContent='前往雨巷　↵'
   }
+  if(alley)nextStage.textContent='前往高脚屋　↵'
   document.title = '南洋夜狩 · '+byId('stage-name').textContent
   document.body.classList.add('playing')
   field.focus({preventScroll:true})
-  const controller = controls(root, togglePause,alley)
+  const controller = controls(root, togglePause,hasPartner)
   const actionButton=(action:string)=>root.querySelector<HTMLButtonElement>('[data-action='+action+']')!
   const skills=actionList(job,kit)
   const pauseSkills=byId('pause-skills')
@@ -120,7 +133,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   field.setAttribute('aria-label',[byId('stage-name').textContent, getProfession(job).name,
     'WASD 移动','左右方向键转镜头','空格闪避', ...skills.map(s=>s.key+' '+s.name),
-    ...(alley?['F 拉绳铺沙']:[])].join('，'))
+    ...(alley?['F 拉绳铺沙']:stilts?['F 点亮引魂灯']:[])].join('，'))
   const buttons = [
     {button:actionButton('dodge'),duration:RULES.dodgeCd,cost:0,cd:'dodgeCd'},
     {button:actionButton('counter'),duration:kit.qCd,cost:kit.qCost,cd:'counterCd'},
@@ -135,7 +148,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       firstMarked=true
     }
   }
-  const sequence = prologue(root, sound, skip,job,alley,!!state.twin)
+  const sequence = prologue(root, sound, skip,job,alley,!!state.twin,stilts)
   let meter=state.agentUsage??agentUsage()
   const agents=createAgentHud(root,state,party?.seat)
   if(!party && state.pursuit?.log.length)agents.observe(state)
@@ -146,7 +159,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const plan=party ? undefined : metered(()=>meter.pet,requestPetOrder,refreshUsage)
   const director=petDirector(0,browserLedger(petKind,job),plan,showLessons)
   // 联机的托管队友与两只灵宠都由服务器调度。单机搭档的灵宠只用内存账本。
-  const allyBrain=!party && alley ? allyDirector(1,
+  const allyBrain=!party && hasPartner ? allyDirector(1,
     metered(()=>meter.ally,requestChoice<AllyObservation>('/api/ally/order'),refreshUsage)) : undefined
   const allyPet=allyBrain && state.partner ? petDirector(1,
     petLedger(kindOfPet(state,state.partner),state.partner.job),plan) : undefined
@@ -175,7 +188,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('pause').setAttribute('aria-label','协战菜单')
     byId('pause').querySelector('path')!.setAttribute('d','M5 6h14M5 12h14M5 18h14')
   }
-  const place=alley?'alley':'market'
+  const place=stilts?'stilts':alley?'alley':'market'
   sound.scene(place,phase)
   hud.inert = phase==='intro'
   let slowUntil=0
@@ -236,6 +249,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const pullLabel=pull.querySelector('span')!
   const allyBox=byId('ally'), allyTask=byId('ally-task'), allySource=byId('ally-source')
   const allyCue=byId('ally-cue'), allyTokens=byId('ally-tokens')
+  const updateStilts=stilts ? stiltHud(root,arena,!!party,touch) : undefined
   const oilPenalty='油污 · 步速 −'+Math.round((1-ALLEY.oilSpeed)*100)+'%\n'
   function alleyHud(ready:boolean) {
     const {player:p,boss:b,alley:a}=state
@@ -312,7 +326,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const target=(!p.hp && state.partner ? state.partner : p).targetBoss ?? 0
     const b=foes[target]
     showEnemies(state,foes,target)
-    set(reach,phase==='active' ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
+    set(reach,phase==='active' && (!state.stilts || state.stilts.phase==='exposed') ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
     const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
     agents.render(state,meter,tip)
     if (state.partner) {
@@ -331,6 +345,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       button.dataset.cd=left>0 ? left.toFixed(1) : ''
       button.classList.toggle('empty',p.energy<cost)
     }
+    if(updateStilts) return updateStilts(state,meter.ally,phase,attackHint(p,b))
     if(alley) return alleyHud(phase==='ready')
     const loading = b.action==='windup'
     const flee = b.action==='flee'
@@ -428,12 +443,12 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
     }
     if (type==='guard') notice(kit.q+'成功　·　反击')
-    if (type==='snare') notice('藤网截停，趁机进攻')
+    if (type==='snare') notice(stilts?'藤网截停，留意引离距离':'藤网截停，趁机进攻')
     if (type==='ability' && event.ability==='mist') notice('留在雾中，持续回复生命')
     if (type==='ability' && event.ability==='shield') notice('叶盾生效，抵挡伤害')
     if (type==='drain') notice('噬灵环吸走 '+amount+' 点能量')
     if (type==='evade') notice('闪避成功')
-    if (type==='miss') notice(isMinyak(state,bosses(state)[event.bossId??0])?'油鬼仔滑空了':'小鬼扑空了')
+    if (type==='miss' && !stilts) notice(isMinyak(state,bosses(state)[event.bossId??0])?'油鬼仔滑空了':'小鬼扑空了')
     if (type==='pickup') notice('能量已追回')
     if (type==='rage') {
       const enemy=bosses(state)[event.bossId??0]
@@ -450,7 +465,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       node.style.top=(y+(energyEvent?30:aid?-26:0))+'px'
       node.className=aid?type:type==='guard'||energyEvent||ally?'spirit':target
       node.textContent=type==='heal'?'+'+amount+' 生命':type==='absorb'?'吸收 '+amount:
-        type==='guard'?'格挡':meleeBlock?'挡住':energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
+        type==='guard'?'格挡':meleeBlock?(stilts?'离体免伤':'挡住'):energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
       numbers.append(node)
       node.onanimationend=()=>node.remove()
     }
@@ -477,7 +492,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       if (['Enter','NumpadEnter','Space','Escape'].includes(e.code)) {
         e.preventDefault()
         skip()
-      } else if (['KeyW','KeyA','KeyS','KeyD','KeyE','KeyJ','KeyQ'].includes(e.code) || (alley && e.code==='KeyF')) {
+      } else if (['KeyW','KeyA','KeyS','KeyD','KeyE','KeyJ','KeyQ'].includes(e.code) || (hasPartner && e.code==='KeyF')) {
         // 直接出招可以打断演出，仍把这一次输入传给控制器。
         skip()
       }
@@ -516,7 +531,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     controller.reset()
     byId('resume').hidden=!isPause
     byId('retry').hidden=isPause
-    nextStage.hidden=isPause || !win || alley
+    nextStage.hidden=isPause || !win || stilts
     retry.classList.toggle('primary',nextStage.hidden)
     if(!isPause && win && !practice && (!linked || alley)) markCleared(stage)
     byId('result').textContent=isPause?(party?'协战菜单':'暂歇片刻'):
@@ -534,6 +549,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if(alley && !closed) {
       byId('result-note').textContent=isPause ? (party?'协战仍在继续，离开将结束房间。':'靠近绳索，'+tips.sand+'，等它失衡再进攻。') :
         win ? (practice?'演练完成。通关村口夜市后可记录第二关战绩。':'油鬼仔已伏诛，雨声渐歇。') : '开场'+tips.sand+'，等它滑倒，'+tips.hold+'。'
+    }
+    if(stilts && !closed) {
+      byId('result-note').textContent=isPause ? '月印者引开飞头，搭档靠近引魂灯'+(touch?'点按灯架':'按 F 点灯')+'。飞头回返时集火。'+(party?'协战仍在继续。':'') :
+        win ? (practice?'演练完成。通关雨后巷道后可记录第三关战绩。':'引魂灯重燃，飞头降已伏诛。') :
+        '看到月印就远离躯体，引开飞头。搭档点灯后，回到躯体旁一起反击。'
     }
     if(linked && !closed) {
       if(!isPause)byId('result-note').textContent=pursuitResult(state)
@@ -613,6 +633,10 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   nextStage.onclick=()=>{
     if(party) party.send('next')
+    else if(alley) {
+      dispose()
+      enterHunt(outfit,sound,leave,undefined,3)
+    }
     else if(linked) pursue()
     else { dispose(); leave(true) }
   }
@@ -661,8 +685,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         retry.hidden=nextStage.hidden=true
         byId('return').focus()
       } else if (!paused) {
-        nextStage.disabled=!online() || room.next?.[seat]
-        set(nextStage,room.next?.[seat]?'等待队友同行':room.next?.[1-seat]?'同意前往第二关':'结伴前往第二关')
+        const missing=alley && !room.connected.every(Boolean)
+        nextStage.disabled=!online() || missing || room.next?.[seat]
+        const destination=alley?'第三关':'第二关'
+        set(nextStage,missing?'等待队友重连':room.next?.[seat]?'等待队友同行':
+          (room.next?.[1-seat]?'同意前往':'结伴前往')+destination)
         retry.disabled=!online() || room.retry[seat]
         set(retry,waiting ? '等待重连' : room.retry[seat] ? '等待队友确认' :
           room.retry[1-seat] ? '接受再战 ↵' : '一起再战 ↵')
@@ -672,9 +699,9 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   function receive(next?:Battle) {
     if (!party) return
     if (!next) { updateParty(); return }
-    if (duo && !alley && next.alley) {
+    if (duo && ((stage===1 && next.alley) || (alley && next.stilts))) {
       dispose()
-      enterHunt(outfit,sound,leave,{...duo,first:next},2)
+      enterHunt(outfit,sound,leave,{...duo,first:next},next.stilts?3:2)
       return
     }
     if (round!==party.room.round) {

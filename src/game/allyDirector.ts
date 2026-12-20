@@ -4,11 +4,14 @@ import type { Profession } from './character'
 import type { ModelCall } from './agentUsage'
 
 export const allyTactics=['守绳','集火','支援'] as const
+export const stiltAllyTactics=['引魂','集火','支援'] as const
 export type AllyObservation={
-  stage:2, job:Profession, mate:Profession, hp:number, allyHp:number, gap:number, mateGap:number,
-  ropeCd:number, hits:number, hurt:number, slips:number, sand:boolean, weak:boolean, rage:boolean,
-  targeted:boolean, move:'idle'|'slide'|'rush'|'return'|'spin'|'jets'
-}
+  job:Profession, mate:Profession, hp:number, allyHp:number, gap:number, mateGap:number,
+  hits:number, hurt:number, weak:boolean, rage:boolean, targeted:boolean
+} & (
+  {stage:2, ropeCd:number, slips:number, sand:boolean, move:'idle'|'slide'|'rush'|'return'|'spin'|'jets'} |
+  {stage:3, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed'}
+)
 
 const cap=(n:number)=>Math.min(99,Math.round(n))
 const hp=(p:Player)=>Math.ceil(100*p.hp/p.maxHp)
@@ -19,7 +22,7 @@ const counters=()=>({hits:0,hurt:0,slips:0})
 export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   let battle:Battle|undefined, actor:Player|undefined
   let pending:AbortController|undefined
-  let start=0,lastRequest=-Infinity
+  let start=0,lastRequest=-Infinity,cycle=0
   let stats=counters()
 
   function suspend() {
@@ -33,6 +36,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
     suspend()
     battle=undefined
     lastRequest=-Infinity
+    cycle=0
   }
 
   async function ask(s:Battle,p:Player,mate:Player,data:AllyObservation) {
@@ -51,6 +55,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       const choice=await plan(data,call.signal,r=>{cached=r.source==='cache'})
       if(call.signal.aborted || s!==battle || actor!==p || s.status!=='playing' ||
         !s.boss.hp || !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
+      if(data.stage===3 && (s.stilts?.cycle!==data.cycle || s.stilts.phase!==data.phase))return
       p.allyTactic={choice,source:cached?'cache':'model',active:false,until:s.time+9}
     } catch {
       // 未收到合法选项时沿用原有的即时行动。
@@ -62,10 +67,14 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   function input(s:Battle) {
     if(battle!==s) { reset(); battle=s }
     const p=seat===0?s.player:s.partner, mate=seat===0?s.partner:s.player
-    const {alley,boss:b}=s
-    if(!alley || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
+    const {alley,stilts,boss:b}=s
+    if((!alley && !stilts) || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
       if(actor)suspend()
       return allyInput(s,seat)
+    }
+    if(stilts && cycle!==stilts.cycle) {
+      suspend()
+      cycle=stilts.cycle
     }
     if(!actor) {actor=p;start=s.time}
     // 读上一模拟步的有效事件，只统计搭档本人的攻守。没有额外 socket 或远程按键。
@@ -75,7 +84,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       if(e.target==='boss')stats.hits++
       else stats.hurt++
     }
-    const weak=b.action==='stunned' || b.action==='recover'
+    const weak=stilts ? stilts.phase==='exposed' : b.action==='stunned' || b.action==='recover'
     // 受伤或回血可以立即改变本轮的等待时间。未完成的请求不会叠加。
     const urgent=b.enraged || lowHp(p) || lowHp(mate)
     const interval=urgent ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
@@ -83,12 +92,15 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       const skill=b.skill
       const move=b.action!=='windup' && b.action!=='pounce' ? 'idle' :
         skill==='spin' || skill==='jets' || skill==='rush' || skill==='return' ? skill : 'slide'
-      void ask(s,p,mate,{
-        stage:2,job:p.job,mate:mate.job,hp:hp(p),allyHp:hp(mate),
+      const common={
+        job:p.job,mate:mate.job,hp:hp(p),allyHp:hp(mate),weak,rage:b.enraged,
         gap:cap(Math.hypot(b.x-p.x,b.z-p.z)),mateGap:cap(Math.hypot(p.x-mate.x,p.z-mate.z)),
-        ropeCd:Math.ceil(alley.cooldown),hits:cap(stats.hits),hurt:cap(stats.hurt),slips:cap(stats.slips),
-        sand:alley.sand>0,weak,rage:b.enraged,targeted:b.targetSeat===seat,move,
-      })
+        hits:cap(stats.hits),hurt:cap(stats.hurt),targeted:b.targetSeat===seat,
+      }
+      if(stilts)void ask(s,p,mate,{...common,stage:3,cycle:cap(stilts.cycle),phase:stilts.phase,
+        lampGap:cap(Math.hypot(stilts.lamp.x-p.x,stilts.lamp.z-p.z)),targeted:stilts.marked===seat})
+      else if(alley)void ask(s,p,mate,{...common,stage:2,ropeCd:Math.ceil(alley.cooldown),
+        slips:cap(stats.slips),sand:alley.sand>0,move})
       stats=counters()
     }
     const order=p.allyTactic

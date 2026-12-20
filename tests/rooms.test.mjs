@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRooms } from '../server/rooms.mjs'
 import { petPlanner } from '../server/pet.mjs'
 import { agentUsage, usageSummary } from '../src/game/agentUsage.ts'
-import { ALLEY, RULES } from '../src/game/combat.ts'
+import { ALLEY, RULES, STILTS, allyInput, canLightLamp } from '../src/game/combat.ts'
 
 const idle = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
 
@@ -598,6 +598,147 @@ function alleySession(planner) {
   a.command('start')
   return room
 }
+
+function stiltSession() {
+  const room=session()
+  const {a,b}=room
+  a.command('create',{stage:3,pursuit:true,character:{profession:'pendekar',cloth:2}})
+  b.command('join',{code:a.seat.code,stage:1,character:{profession:'ranger',cloth:4}})
+  a.command('start')
+  return room
+}
+
+// 两端只按各自收到的快照发操作，保持 20 Hz 的发包频率。
+function playTogether(a,b,tick) {
+  for(let seq=0;seq<20*100 && a.room.phase!=='settled';seq++) {
+    a.input(seq,allyInput(a.state,0))
+    b.input(seq,allyInput(b.state,1))
+    tick(3)
+  }
+}
+
+test('只可创建已开放的关卡，不能用预览编号或字符串进入其他关卡',()=>{
+  const {a}=session()
+  for(const stage of [0,'3',4,1.5,null]) {
+    a.command('create',{stage})
+    assert.match(a.last('error').message,/尚未开放/)
+    assert.equal(a.seat,undefined)
+  }
+  a.command('create',{stage:3})
+  assert.equal(a.room.stage,3)
+})
+
+test('雨巷普通房和联战房胜利后均可双确认进入高脚屋，沿用原席位，清空联战和旧输入',()=>{
+  for(const pursuit of [false,true]) {
+    const {a,b,tick,peer}=session()
+    a.command('create',{stage:pursuit?1:2,pursuit,character:{profession:'pendekar',skin:0,cloth:2}})
+    b.command('join',{code:a.seat.code,character:{profession:'ranger',weapon:3}})
+    const initial=a.room.characters
+    a.command('start')
+    if(pursuit) {
+      a.command('ready')
+      b.command('ready')
+      for(let seq=0;seq<900 && a.room.phase!=='settled';seq++) focusFire(a,b,tick,seq,0)
+      assert.equal(a.state.status,'won')
+      a.command('next')
+      b.command('next')
+      assert.ok(b.state.pursuit)
+    }
+    assert.equal(a.room.stage,2)
+    a.command('ready')
+    b.command('ready')
+    playTogether(a,b,tick)
+    assert.equal(a.state.status,'won')
+    const round=a.room.round
+    const {code,token}=b.seat
+    b.disconnect()
+    a.command('next')
+    assert.equal(a.room.stage,2)
+    assert.deepEqual(a.room.next,[false,false])
+    const back=peer()
+    back.command('resume',{code,token})
+    back.command('next')
+    a.command('retry')
+    assert.deepEqual(back.room.next,[false,true])
+    a.command('next')
+    assert.deepEqual([a.room.stage,a.room.round,a.room.phase],[3,round+1,'intro'])
+    assert.deepEqual(a.room.characters,initial)
+    assert.deepEqual(a.room,back.room)
+    assert.deepEqual([a.seat.code,a.seat.seat,back.seat.code,back.seat.seat],[code,0,code,1])
+    assert.deepEqual(a.state,back.state)
+    assert.deepEqual([a.state.player.job,a.state.partner.job],['pendekar','ranger'])
+    assert.equal(a.room.pursuit,undefined)
+    assert.equal(a.state.pursuit,undefined)
+    assert.equal(a.state.alley,undefined)
+    assert.equal(a.state.time,0)
+    assert.equal(a.state.boss.kind,'penanggal')
+    assert.equal(a.state.stilts.cycle,1)
+    a.command('ready',{round})
+    back.command('ready')
+    assert.equal(a.room.phase,'intro')
+    a.command('ready')
+    back.command('input',{round,seq:77,input:{...idle,interact:true}})
+    assert.equal(a.room.phase,'ready')
+    back.input(1,{interact:true})
+    assert.equal(a.room.phase,'active')
+  }
+})
+
+test('高脚屋开战等双方就绪，点灯中掉线会冻结机关，重连后延续这一轮并交换月印',()=>{
+  const {a,b,tick,peer}=stiltSession()
+  assert.equal(a.room.stage,3)
+  assert.equal(a.room.pursuit,undefined)
+  assert.deepEqual(a.state,b.state)
+  assert.equal(a.state.stilts.marked,0)
+  assert.equal(a.state.boss.maxHp,STILTS.bossHp)
+  const {code,token}=b.seat
+  b.command('ready')
+  b.disconnect()
+  a.command('ready')
+  a.input(0,{interact:true})
+  tick(60)
+  assert.equal(a.room.phase,'intro')
+  const lighter=peer()
+  lighter.command('resume',{code,token})
+  lighter.command('ready')
+  lighter.input(0,{interact:'true'})
+  assert.equal(a.room.phase,'ready')
+  lighter.input(1,{interact:true,stilts:{light:1,marked:1}})
+  tick(3)
+  assert.equal(a.room.phase,'active')
+  assert.equal(a.state.stilts.light,0)
+  assert.equal(a.state.stilts.marked,0)
+  for(let seq=2;seq<180 && !canLightLamp(a.state,a.state.partner);seq++) {
+    const {partner,stilts:{lamp}}=a.state
+    const dx=lamp.x-partner.x,dz=lamp.z-partner.z,d=Math.hypot(dx,dz)
+    lighter.input(seq,d>.5?{x:dx/d,z:dz/d}:{})
+    tick(3)
+  }
+  assert.ok(canLightLamp(a.state,a.state.partner))
+  lighter.input(200,{interact:true})
+  lighter.input(201,{interact:false})
+  tick(12)
+  assert.ok(a.state.stilts.light>0 && a.state.stilts.light<1)
+  const paused=a.state
+  lighter.disconnect()
+  a.input(205,{z:-1})
+  tick(10*60)
+  assert.deepEqual(a.state,paused)
+  const back=peer()
+  back.command('resume',{code,token:lighter.seat.token})
+  assert.deepEqual(back.state,paused)
+  for(let k=0;k<200 && a.state.stilts.cycle===1;k++) tick(3)
+  assert.deepEqual(a.state,back.state)
+  assert.equal(a.state.stilts.cycle,2)
+  assert.equal(a.state.stilts.marked,1)
+  assert.equal(a.state.boss.targetSeat,1)
+  assert.equal(a.state.stilts.light,0)
+  assert.deepEqual(eventsOf(a).filter(e=>e.type==='lamp').map(e=>e.seat),[1])
+  assert.deepEqual(eventsOf(back).filter(e=>e.type==='lamp'),[])
+  back.disconnect()
+  tick(30*60+1)
+  assert.match(a.last('closed').message,/重连/)
+})
 
 // 暂停托管只撤掉战术，血量、动作、技能冷却等战斗数据逐项保留。
 function afterLocalHandoff(state,key='partner') {

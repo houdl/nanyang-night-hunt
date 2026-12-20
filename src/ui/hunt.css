@@ -270,6 +270,24 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #pull-rope:disabled { pointer-events:none; font-size:12px; padding:4px 8px; border-color:#ffc77688; color:#f8d28a; background:#060f27cc; box-shadow:none }
 #pull-rope:disabled kbd { display:none }
 #pull-rope:active { background:#694127 }
+.stilts #scene-card[data-side=right] { color:#c3edff }
+.stilts .enemy-title em { font-size:clamp(11px,1vw,15px); letter-spacing:.11em }
+.stilts #ally-order { background:linear-gradient(90deg,#102c3ce8,#081621b8) }
+.stilts[data-task=moon] #ally-order { border-color:#8ff8f1 }
+.stilts[data-task=moon] #ally-task { color:#a5f8f4 }
+.stilts[data-task=exposed] .intent { color:#98ffe0 }
+.stilts #pull-rope:enabled {
+  min-height:44px; border-color:#ffde9b; color:#221410;
+  background:linear-gradient(130deg,#ffedbc,#ffba5f); box-shadow:0 0 22px #ffaf42a8;
+}
+.stilts #pull-rope:enabled kbd { color:#321c0f; border-color:#633507 }
+.stilts .location b { font-weight:inherit }
+@media(max-width:940px) { .stilts .enemy-title em { display:none } }
+@media(max-width:640px) {
+  .stilts #battle-code { display:none }
+  .stilts #scene-card[data-side=right] { top:58%; right:6% }
+  .stilts #scene-caption { font-size:11px; letter-spacing:.3em }
+}
 .alley #scene-card[data-side=right] { color:#ffd589 }
 .alley #scene-caption { letter-spacing:.34em }
 .alley .enemy-title { letter-spacing:.09em; white-space:nowrap }
@@ -287,6 +305,24 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 @media(pointer:coarse) { #pull-rope kbd { display:none } }
 @media(max-width:640px) {
   .alley #battle-code { display:none }
-  .alley #scene-card[data-side=right] { top:58%; right:6% }
+  .stilts #scene-card[data-side=right] { color:#c3edff }
+.stilts .enemy-title em { font-size:clamp(11px,1vw,15px); letter-spacing:.11em }
+.stilts #ally-order { background:linear-gradient(90deg,#102c3ce8,#081621b8) }
+.stilts[data-task=moon] #ally-order { border-color:#8ff8f1 }
+.stilts[data-task=moon] #ally-task { color:#a5f8f4 }
+.stilts[data-task=exposed] .intent { color:#98ffe0 }
+.stilts #pull-rope:enabled {
+  min-height:44px; border-color:#ffde9b; color:#221410;
+  background:linear-gradient(130deg,#ffedbc,#ffba5f); box-shadow:0 0 22px #ffaf42a8;
+}
+.stilts #pull-rope:enabled kbd { color:#321c0f; border-color:#633507 }
+.stilts .location b { font-weight:inherit }
+@media(max-width:940px) { .stilts .enemy-title em { display:none } }
+@media(max-width:640px) {
+  .stilts #battle-code { display:none }
+  .stilts #scene-card[data-side=right] { top:58%; right:6% }
+  .stilts #scene-caption { font-size:11px; letter-spacing:.3em }
+}
+.alley #scene-card[data-side=right] { top:58%; right:6% }
   .alley #scene-caption { font-size:11px }
 }

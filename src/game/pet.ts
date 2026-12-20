@@ -90,7 +90,7 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
     }).catch(()=>{}).finally(()=>{clearTimeout(timer);pending.delete(call)})
   }
   function prepare(state:Battle) {
-    if(!state.time) decide({stage:state.alley?2:1,job:state.player.job,situation:'engage'},0)
+    if(!state.time) decide({stage:state.stilts?3:state.alley?2:1,job:state.player.job,situation:'engage'},0)
   }
   function read(state:Battle,touch:boolean):Reply {
     const {player:p,time}=state
@@ -102,15 +102,16 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
     if(b.action==='escape')return visible=local('快打出失衡，阻止它逃走！')
     if(!state.alley && isMinyak(state,b))return visible=local(b.action==='windup'?'侧移避开援军滑行！':'打伤援军，雨巷里更轻松！')
     if(state.alley && !isMinyak(state,b))return visible=local(warning||'集火小鬼，完成追击！')
-    const parry=!state.alley && p.job==='pendekar' && b.action==='windup' && !b.skill
+    const parry=!state.alley && !state.stilts && p.job==='pendekar' && b.action==='windup' && !b.skill
     const situation=parry ? 'parry' : b.ward && p.job!=='pendekar' ? 'ward'
       : p.hp<p.maxHp*.4 ? 'hurt' : b.enraged ? 'rage' : 'engage'
-    decide({stage:state.alley?2:1, job:p.job, situation},time)
+    decide({stage:state.stilts?3:state.alley?2:1, job:p.job, situation},time)
     if(b.action==='windup' && b.skill==='blink') visible=local('快离开眼纹圈')
     else if(b.action==='guard' && p.job==='pendekar') visible=local(inGuardArc(b,p)?'先停手，绕到背后！':'它背对你，趁机出刀！')
     else if(b.action==='windup' && b.toyol?.response==='riposte') visible=local(inSkillArea(b,p)?'快躲开反击！':'避开正面的爪击')
     else if(b.action==='windup' && b.predicted) visible=local(touch?'立即变向或侧闪':'变向或按空格侧闪')
     else if(p.petTarget) visible=local('我来捡回能量')
+    else if(state.stilts?.phase==='return') visible=local('飞头回返，去躯体旁集火')
     else if(b.action==='flee') visible=local('击中小鬼，夺回能量')
     else if(b.action==='stunned') visible=local('趁失衡，集火！')
     else visible=time<until ? reply : silence

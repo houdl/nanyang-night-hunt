@@ -5,7 +5,7 @@ import { battleLog, bossLabel, type LogEntry } from '../game/battleLog'
 import { type AgentUsage, type UsageBucket, usageSummary } from '../game/agentUsage'
 import { isMinyak } from '../game/combat'
 import { pursuitStrategy } from './pursuitHud'
-import { bossPhase, bossStrategy } from './enemies'
+import { bossPhase, bossStrategy, stiltStrategy } from './enemies'
 import { allyTokens } from './allyHud'
 import { petRoster, petVitals } from './petLifeHud'
 import { petNames, petSpecies } from '../game/petPlans'
@@ -94,7 +94,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
   const pet=feed(root.querySelector('#pet-feed')!,petNames[kind],kind)
   const ownBar=petBar(pet.note,'我',kind)
   const allyBar=ally && petBar(pet.note,'队友',ally)
-  const boss=feed(root.querySelector('#boss-feed')!,initial.alley?'油鬼仔':initial.twin?'双鬼':'小鬼')
+  const boss=feed(root.querySelector('#boss-feed')!,initial.twin?'双鬼':bossLabel(initial,initial.boss))
   const report=root.querySelector('#usage-report')!
   const history=root.querySelector<HTMLDetailsElement>('#agent-history')!
   const summary=history.querySelector('summary')!
@@ -127,7 +127,8 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
     // 极窄屏会收起“首领”前缀，强化和狂暴仍跟着当前目标的名字显示。
     set(boss.role,phase?'':'首领 · ')
     set(boss.name,(phase?phase+' · ':'')+bossLabel(state,selected))
-    const strategy=pursuitStrategy(state,selected) ?? bossStrategy(selected,oil,state.shades.length,log.executingAI(id))
+    const strategy=stiltStrategy(state,meter.boss.pending>0) ??
+      pursuitStrategy(state,selected) ?? bossStrategy(selected,oil,state.shades.length,log.executingAI(id))
     set(boss.status,strategy.status??status(meter.boss,false))
     set(boss.note,strategy.note)
     set(boss.total,scope+' '+usageSummary(meter).total+' tokens')
@@ -156,7 +157,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
   function review(meter:AgentUsage) {
     const usage=usageSummary(meter)
     const stats=[scope+' '+usage.total+' tokens']
-    if(initial.alley && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
+    if((initial.alley || initial.stilts) && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
     stats.push('输入 '+usage.input,'输出 '+usage.output)
     if(usage.cache)stats.push('缓存 '+usage.cache+' 次')
     if(usage.pending)stats.push('等待 '+usage.pending+' 项')

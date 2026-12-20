@@ -16,6 +16,7 @@ type BossTrack = {who:string,choice?:number,step?:number,guard?:LogEntry,cast?:C
 
 // 夜市中援军可以替换任意一席，雨巷中的逃跑者仍需沿用原来的名字。
 export function bossLabel(s:Battle,b:Boss) {
+  if(s.stilts)return '飞头降'
   if(isMinyak(s,b))return '油鬼仔'
   if(b.escapedFrom!==undefined)return b.maxHp===RULES.duoBossHp/2 ? twins[b.escapedFrom] : '小鬼'
   return s.twin && s.partner ? twins[b===s.boss?0:1] : '小鬼'
@@ -32,11 +33,14 @@ const join=(parts:string[])=>parts.join(' · ')
 export function battleLog() {
   const pet:LogEntry[]=[],boss:LogEntry[]=[]
   const allies:PetTrack[]=[],foes:BossTrack[]=[]
+  let lastStiltPhase='',lastStiltCycle=0
   let revision=0,lastTime=-1,pursuitCount=0,offset=0
 
   function reset() {
     pet.length=boss.length=allies.length=foes.length=0
     lastTime=-1
+    lastStiltPhase=''
+    lastStiltCycle=0
     pursuitCount=offset=0
     revision++
   }
@@ -149,6 +153,17 @@ export function battleLog() {
       foes[id]={who}
     }
     const t=foes[id]
+    const st=s.stilts
+    if(st && s.status==='playing') {
+      if(st.phase==='hunt' && lastStiltCycle!==st.cycle)
+        add(boss,s.time,'月印追魂',players[st.marked],'飞头降 · 第 '+st.cycle+' 轮')
+      const lamp=events.find(e=>e.type==='lamp')
+      if(lamp)add(boss,s.time,'引魂灯','点亮',players[lamp.seat??0]+'点亮引魂灯')
+      if(st.phase!==lastStiltPhase && st.phase==='return')add(boss,s.time,'飞头回返','召回','引魂灯 · 靠近躯体')
+      if(st.phase!==lastStiltPhase && st.phase==='exposed')add(boss,s.time,'头身合一','失衡','集中攻击飞头降')
+      lastStiltPhase=st.phase
+      lastStiltCycle=st.cycle
+    }
     const plan=b.plan
     const combo=plan && bossTactics[oil ? 2 : 1][plan.choice]
     const changed=t.choice!==plan?.choice || t.step!==plan?.step
@@ -183,6 +198,7 @@ export function battleLog() {
       const response=memory?.response
       const ai=!b.frenzy && !b.oilCounter && !response && !intercept && changed && plan && combo && combo.moves[plan.step-1]===move
       let tactic=ai ? 'AI '+combo.name+' '+plan.step+'/2' : '本地'
+      if(st?.executing!==undefined)tactic='AI · 追击'+players[st.marked]
       if(b.oilCounter)tactic='本地反制 · 识破站桩 · 锁定'+players[b.targetSeat??0]
       if(b.frenzy)tactic='本地狂暴连击 '+b.frenzy+'/3'
       if(b.feint)tactic+=' · 蓝影佯攻'
@@ -201,7 +217,7 @@ export function battleLog() {
       })[response]
       const name=b.frenzy===1 ? '高速滑行' : response ? responseNames[response] : intercept && move==='blink' ? '闪现封路' :
         move==='pounce' && b.stealing ? '窃能扑击' : moves[move]
-      t.cast={...start(boss,s.time,name,join([who,tactic])),ai:!!ai}
+      t.cast={...start(boss,s.time,name,join([who,tactic])),ai:!!ai || st?.executing!==undefined}
     }
     const c=t.cast
     if(!c)return

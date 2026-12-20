@@ -1,5 +1,5 @@
 import type { Instrument } from './instruments'
-export type Place = 'camp' | 'market' | 'alley'
+export type Place = 'camp' | 'market' | 'alley' | 'stilts'
 export type Section = 'intro' | 'ready' | 'battle' | 'rage' | 'won' | 'lost'
 export type Note = (id:Instrument, pitch:number, level:number, pan?:number, delay?:number, length?:number)=>void
 
@@ -15,10 +15,11 @@ const flute = new Map([
   [48,[24,1]], [51,[22,.54]], [53,[19,.9]], [56,[12,1.45]],
 ])
 const market = [[0,7,12,15],[0,7,12,19],[-2,5,10,17],[5,10,17,12]]
+const stilts = [[0,7,14,19],[-5,2,10,15],[-2,5,12,17],[-7,0,7,14]]
 const alley = [[0,7,15,12],[-5,3,7,10],[5,12,10,17],[-2,5,10,7]]
 
 export function stepSeconds(place:Place, section:Section) {
-  const bpm=place==='camp'?72:section==='ready'?78:place==='market'?108:94
+  const bpm=place==='camp'?72:section==='ready'?78:place==='market'?108:place==='stilts'?100:94
   return 30/(bpm+(section==='rage'?22:0))
 }
 
@@ -39,11 +40,21 @@ export function score(place:Place, section:Section, step:number, note:Note) {
   }
 
   const wet=place==='alley', rage=section==='rage'
-  const [bass,mid,upper,reply]=(wet?alley:market)[bar%4]
+  const [bass,mid,upper,reply]=(place==='stilts'?stilts:wet?alley:market)[bar%4]
   if (section==='ready') {
     if (beat===0) note('lute',bass,.15,-.25)
     if (beat===3) note('lute',mid,.1,-.14)
     if (beat===5 && bar%2===0) note('bronze',upper,.078,.32)
+    return
+  }
+  if (place==='stilts') {
+    // 栈桥下的低鼓与水面两侧的琴音交替，给月印和点灯留出空拍。
+    if (at%32===0) note('gong',bass-12,.14,.07)
+    if (beat===0 || beat===5 || (rage && beat===3)) note('drum',beat===0?-3:0,.25,-.1)
+    if (beat===2 || beat===6) note('lute',beat===2?mid:upper,.14,-.38)
+    if (beat===4 || (rage && beat===7)) note('wood',reply,.095,.44,.02)
+    if (bar%2===0 && beat===7) note('bronze',upper,.112,.24)
+    if (bar%2===1 && beat===1) note('flute',reply,.078,.17,.01,1.3)
     return
   }
   if (at%32===0) note('gong',bass-12,.165,-.17)

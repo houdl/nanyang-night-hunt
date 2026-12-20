@@ -3,8 +3,8 @@ import { parseEnv } from 'node:util'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
-import { allyTactics } from '../src/game/allyDirector.ts'
-import { bossTactics, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
+import { allyTactics, stiltAllyTactics } from '../src/game/allyDirector.ts'
+import { bossTactics, stiltMoves, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
 import { ALLEY, ARENA_RADIUS } from '../src/game/combat.ts'
 import { PURSUIT } from '../src/game/pursuit.ts'
 import { AGENT_CONFIG } from '../src/game/agentConfig.ts'
@@ -37,6 +37,11 @@ const pursuitChoices={
   escape:['留下死战','逃往雨巷'],
 }
 const allyFields=['stage','job','mate','hp','allyHp',...allyMetrics,...allyFlags,'move']
+const stiltAllyMetrics=['gap','mateGap','hits','hurt','cycle','lampGap']
+const stiltAllyFlags=['weak','rage','targeted']
+const stiltAllyFields=['stage','job','mate','hp','allyHp',...stiltAllyMetrics,...stiltAllyFlags,'phase']
+const stiltBossFields=['cycle','bodyGap','lampGap','rage','planning']
+const stiltRoles={lure:'引开飞头',light:'点亮引魂灯',strike:'合体集火'}
 const allyMoves=['idle','slide','rush','return','spin','jets']
 const allyGoals=['引导滑行穿过沙地，准备拉绳铺沙','抓住首领破绽，与真人合力进攻','靠近真人，按职业治疗、护盾或拦截']
 const allyChoices=allyTactics.map((name,id)=>({id,战术:name,目标:allyGoals[id]}))
@@ -47,9 +52,10 @@ const bossFields=['stage','job',...bossMetrics,'history']
 const bossKeys=[...bossFields].sort().join(',')
 const toyolKeys=[...bossFields,'phase',...toyolMetrics].sort().join(',')
 const oilKeys=[...bossFields,...oilMetrics,...oilFlags].sort().join(',')
+const stiltBossKeys=[...bossFields,...stiltBossFields].sort().join(',')
 const counter=n=>Number.isInteger(n)&&n>=0&&n<=99
 function validObservation({stage,job,history}) {
-  return (stage===1 || stage===2) && professions.some(p=>p.id===job) &&
+  return (stage===1 || stage===2 || stage===3) && professions.some(p=>p.id===job) &&
     Array.isArray(history) && history.length===6 && history.every((n,i)=>counter(n) && (i%2===0 || n<=history[i-1]))
 }
 function validOrder(input) {
@@ -57,12 +63,17 @@ function validOrder(input) {
   const {job,kind,ward,weak,team,stage}=input
   if((job!==kind && petFor(job,job,1)!==kind) || !metrics.every(k=>counter(input[k])) ||
       typeof ward!=='boolean' || typeof weak!=='boolean')return false
-  const keys=Object.keys(input).sort().join(',')
+  let fields=Object.keys(input)
+  if(stage===3) {
+    if(typeof input.stiltRole!=='string' || !Object.hasOwn(stiltRoles,input.stiltRole))return false
+    fields=fields.filter(k=>k!=='stiltRole')
+  }
+  const keys=fields.sort().join(',')
   if(keys===orderKeys)return true
   if(keys!==pairKeys || !team || Object.keys(team).sort().join(',')!=='kind,move,same,tactic')return false
   return team.kind!==kind && professions.some(p=>p.id===team.kind) &&
     (team.move===null || petMoves[team.kind].includes(team.move)) && typeof team.same==='boolean' &&
-    (team.tactic===null || (stage===2 && allyChoices.some(c=>c.id===team.tactic)))
+    (team.tactic===null || ((stage===2 || stage===3) && allyChoices.some(c=>c.id===team.tactic)))
 }
 const twinActions={chase:'追击',windup:'蓄力',pounce:'出招',guard:'正面格挡',stunned:'失衡',flee:'逃跑',recover:'收招'}
 const twinMove=move=>['pounce','blink','slam','curse','claws'].includes(move)
@@ -78,6 +89,8 @@ function validBoss(input) {
   if(!input || !validObservation(input) || !bossMetrics.every(k=>counter(input[k])))return false
   const keys=Object.keys(input).sort().join(',')
   // 旧版单机页仍能发送原有摘要。扩展统计只能按关卡整组发送。
+  if(input.stage===3)return keys===stiltBossKeys && typeof input.rage==='boolean' && typeof input.planning==='boolean' &&
+    counter(input.cycle) && input.cycle>0 && counter(input.bodyGap) && counter(input.lampGap)
   if(keys===bossKeys)return true
   if(input.stage===2)return keys===oilKeys && oilMetrics.every(k=>counter(input[k])) &&
     oilFlags.every(k=>typeof input[k]==='boolean') && input.side<=input.travel && input.approach<=input.travel
@@ -86,12 +99,15 @@ function validBoss(input) {
 }
 
 function validAlly(input) {
-  if(!input || input.stage!==2 || Object.keys(input).length!==allyFields.length ||
-      !allyFields.every(k=>Object.hasOwn(input,k)))return false
+  if(!input || (input.stage!==2 && input.stage!==3))return false
+  const stilts=input.stage===3
+  const fields=stilts?stiltAllyFields:allyFields
+  if(Object.keys(input).length!==fields.length || !fields.every(k=>Object.hasOwn(input,k)))return false
   return [input.job,input.mate].every(job=>professions.some(p=>p.id===job)) &&
     [input.hp,input.allyHp].every(n=>Number.isInteger(n) && n>=0 && n<=100) &&
-    allyMetrics.every(k=>counter(input[k])) && allyFlags.every(k=>typeof input[k]==='boolean') &&
-    allyMoves.includes(input.move)
+    (stilts?stiltAllyMetrics:allyMetrics).every(k=>counter(input[k])) &&
+    (stilts?stiltAllyFlags:allyFlags).every(k=>typeof input[k]==='boolean') &&
+    (stilts ? input.cycle>0 && ['hunt','return','exposed'].includes(input.phase) : allyMoves.includes(input.move))
 }
 
 function validPursuit(input) {
@@ -116,6 +132,13 @@ function pursuitPrompt(o) {
 }
 
 function allyPrompt(o) {
+  if(o.stage===3)return {
+    真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
+    轮次:o.cycle,阶段:{hunt:'离体追击',return:'回返',exposed:'合体失衡'}[o.phase],
+    自己有月印:o.targeted,自己距灯米数:o.lampGap,自己距首领米数:o.gap,队友距离米数:o.mateGap,
+    首领狂暴:o.rage,真人命中:o.hits,真人受击:o.hurt,
+    choices:stiltAllyTactics.map((战术,id)=>({id,战术})),
+  }
   return {
     队伍:{真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
       自己距首领米数:o.gap,自己距真人米数:o.mateGap},
@@ -131,9 +154,10 @@ function orderPrompt(o) {
   const partner=t?.move && petSkills[t.move]
   return {
     pet:petSpecies[o.kind],
+    ...(o.stage===3 ? {主人分工:stiltRoles[o.stiltRole]} : {}),
     ...(t ? {双宠配合:{
       同伴:petSpecies[t.kind],同伴出招或待发:partner?.name??null,招式效果:partner?.description??null,
-      同一目标:t.same,队友战术:t.tactic===null ? null : allyTactics[t.tactic],
+      同一目标:t.same,队友战术:t.tactic===null ? null : (o.stage===3?stiltAllyTactics:allyTactics)[t.tactic],
     }} : {}),
     最近数秒:{主人移动米数:o.walk,其中横移米数:o.side,首领移动米数:o.chase,
       起始距离:o.near,当前距离:o.far,主人命中:o.strikes,首领起手:o.threats,
@@ -152,6 +176,12 @@ const bossMoves={
 }
 function bossPrompt(o) {
   const t=o.team
+  if(o.stage===3)return {
+    追击轮次:o.cycle,失衡中预选下轮:o.planning,狂暴:o.rage,飞头距躯体米数:o.bodyGap,搭档距灯米数:o.lampGap===99?null:o.lampGap,
+    月印目标:{距离米数:o.gap,移动米数:o.travel,闪避:o.dodges,命中:o.hits,受击:o.hurt,首领起手:o.attacks},
+    choices:stiltMoves.map((move,id)=>({id,招式:skillNames[move],效果:bossMoves[move],
+      执行:o.history[2*id],命中:o.history[2*id+1]})),
+  }
   const oil=o.rage!==undefined
   return {
     最近数秒:{距离米数:o.gap,玩家移动米数:o.travel,玩家闪避:o.dodges,玩家命中:o.hits,
@@ -200,7 +230,7 @@ function readChoice(answer) {
 
 async function choose(model,encounter,send) {
   const {stage,job,situation}=encounter
-  const boss=stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
+  const boss=stage===3 ? '高脚屋飞头降，离体追击月印目标，另一人点灯迫使其回返失衡' : stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
   let context,task
   if(encounter.decision) {
     context=pursuitPrompt(encounter)
@@ -215,14 +245,17 @@ async function choose(model,encounter,send) {
   } else if(encounter.kind) {
     context=orderPrompt(encounter)
     task='你是南洋夜狩玩家的灵宠战术助手。根据双方走位、近期攻防和各招出击成功记录，选择下一次应优先使用的攻击。快速移动时偏向范围技，开盾避开弹体，遇到破绽重击。'
-    if(encounter.team)task+='结合另一只灵宠的招式与队友战术互补。同一目标时交替打失衡与输出，单体重击和范围技相互配合。目标分开时优先应付自己的目标，有机会用范围技支援。守绳时配合截停，集火时抓破绽，支援时优先牵制。只选自己的招式编号。'
+    if(stage===3)task+='根据主人分工牵制飞头，回返后集中输出。'
+    else if(encounter.team)task+='结合另一只灵宠的招式与队友战术互补。同一目标时交替打失衡与输出，单体重击和范围技相互配合。目标分开时优先应付自己的目标，有机会用范围技支援。守绳时配合截停，集火时抓破绽，支援时优先牵制。只选自己的招式编号。'
   } else if(encounter.mate) {
     context=allyPrompt(encounter)
-    task='你是南洋夜狩第二关的 AI 队友。role 是你的职业。根据两人的血量、距离、职业与战况选择下一段战术。真人血量低或频繁受击时优先支援，首领露出破绽时配合集火。首领滑行且场上有沙或即将能铺沙时可守绳，旋刃和油浪无法用沙截停。只选战术编号，走位、闪避、铺沙和技能时机由游戏实时决定。'
+    task=stage===3 ? '你是高脚屋的 AI 队友。优先引魂，有月印则引开飞头，搭档有月印则点灯。回返或失衡后集火，队友危险时可支援。只选战术编号。' :
+      '你是南洋夜狩第二关的 AI 队友。role 是你的职业。根据两人的血量、距离、职业与战况选择下一段战术。真人血量低或频繁受击时优先支援，首领露出破绽时配合集火。首领滑行且场上有沙或即将能铺沙时可守绳，旋刃和油浪无法用沙截停。只选战术编号，走位、闪避、铺沙和技能时机由游戏实时决定。'
   } else {
     context=bossPrompt(encounter)
     task='你是南洋夜狩的首领战术助手。结合目标玩家的职业、移动、距离和各套连招的命中记录，选择下一套最有机会命中的连招。'
-    if(encounter.rage!==undefined)task+='油鬼仔对主动靠近或近身目标优先旋刃起手，远处横移频繁时用三道油浪封路，直线退避或踩油减速时可滑行追击。场上有沙或近期被沙地截停时，偏向不含滑行的旋浪封巷。参考执行次数和整套命中率，未执行过的组合没有命中率。狂暴三连由游戏执行，只选后续普通组合。'
+    if(stage===3)task='你是高脚屋的飞头降。按月印目标走位、你离躯体的距离、搭档点灯威胁及各招命中记录选择下一招。用重砸追击，噬灵环封路或近身爪击。距离与预警由游戏判定。'
+    else if(encounter.rage!==undefined)task+='油鬼仔对主动靠近或近身目标优先旋刃起手，远处横移频繁时用三道油浪封路，直线退避或踩油减速时可滑行追击。场上有沙或近期被沙地截停时，偏向不含滑行的旋浪封巷。参考执行次数和整套命中率，未执行过的组合没有命中率。狂暴三连由游戏执行，只选后续普通组合。'
     if(encounter.phase!==undefined)task+='对频繁后撤的玩家优先封路，连续落空时换用更可能命中的组合。'
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
   }
@@ -284,12 +317,12 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
   plan.order=(input,signal,onUsage)=>{
     const team=input?.team
     const id=validOrder(input) && ['order',input.stage,input.job,input.kind,
-      ...metrics.map(k=>input[k]),input.ward,input.weak,...input.history,
+      ...(input.stage===3?[input.stiltRole]:[]),...metrics.map(k=>input[k]),input.ward,input.weak,...input.history,
       ...(team ? [team.kind,team.move,team.same,team.tactic] : [])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.ally=(input,signal,onUsage)=>{
-    const id=validAlly(input) && ['ally',...allyFields.map(k=>input[k])].join('/')
+    const id=validAlly(input) && ['ally',...(input.stage===3?stiltAllyFields:allyFields).map(k=>input[k])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.pursuit=(input,signal,onUsage)=>{
@@ -303,7 +336,8 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     const id=valid && ['boss',input.stage,input.job,
       ...bossMetrics.map(k=>input[k]),...input.history,
       ...(input.phase===undefined ? [] : [input.phase,...toyolMetrics.map(k=>input[k])]),
-      ...(input.rage===undefined ? [] : [...oilMetrics,...oilFlags].map(k=>input[k])),
+      ...(input.stage===3 ? stiltBossFields.map(k=>input[k]) :
+        input.rage===undefined ? [] : [...oilMetrics,...oilFlags].map(k=>input[k])),
       ...(team ? [team.self,team.playerGap,team.allyAction,team.allyMove,team.allyNext] : [])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
@@ -313,7 +347,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
 export function petMiddleware(plan,host) {
   const routes=new Map([
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
-    ['/api/pet/order',[validOrder,plan.order,288]],
+    ['/api/pet/order',[validOrder,plan.order,320]],
     ['/api/boss/order',[validBoss,plan.boss]],
     ['/api/boss/pursuit',[validPursuit,plan.pursuit]],
     ['/api/ally/order',[validAlly,plan.ally]],

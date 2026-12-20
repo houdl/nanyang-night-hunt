@@ -18,14 +18,15 @@ export const situations = {
   rage:'敌人生命低于三成，进入狂暴',
 } as const
 export type Situation=keyof typeof situations
-export type Encounter={stage:1|2, job:Profession, situation:Situation}
+export type Encounter={stage:1|2|3, job:Profession, situation:Situation}
 
 // 剑客单独出战时无法触发远射盾，改学如何应对扑击。
 export function lessonsFor(job:Profession):Encounter[] {
   const first:Situation[]=['engage',job==='pendekar'?'parry':'ward','hurt','rage']
   const second:Situation[]=['engage','hurt','rage']
   return [...first.map(situation=>({stage:1 as const,job,situation})),
-    ...second.map(situation=>({stage:2 as const,job,situation}))]
+    ...second.map(situation=>({stage:2 as const,job,situation})),
+    ...second.map(situation=>({stage:3 as const,job,situation}))]
 }
 
 const moves={
@@ -40,6 +41,13 @@ const moves={
 } as const
 export function tactics({stage,job,situation}:Encounter) {
   const kit=moves[job]
+  if(stage===3) {
+    switch(situation) {
+      case 'engage': return ['带月印就引开飞头','分开站位，给搭档留出灯位','飞头回返再交技能']
+      case 'hurt': return ['躲过爪击再接近灯架','避开外环，留意月印','带着飞头绕灯架外侧走']
+      case 'rage': return ['狂暴后先引开再反击','集火时留一步闪避','月印换人，及时交换位置']
+    }
+  }
   if(stage===2) {
     switch(situation) {
       case 'engage': return [kit.slide,'引它滑过巷心沙地','红线锁定后再侧移']

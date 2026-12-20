@@ -8,8 +8,8 @@ const moveKeys = ['KeyA', 'KeyD', 'KeyW', 'KeyS']
 const turnKeys = ['ArrowLeft', 'ArrowRight']
 
 // 按键和触摸共用一次性技能队列，避免低帧率下漏掉快速点击。
-export function controls(root: HTMLElement, pause: () => void, alley=false) {
-  const bindings: Record<string, Skill> = alley ? { ...skills, KeyF:'interact' } : skills
+export function controls(root: HTMLElement, pause: () => void, interactable=false) {
+  const bindings: Record<string, Skill> = interactable ? { ...skills, KeyF:'interact' } : skills
   const abort = new AbortController()
   const opts = { signal: abort.signal }
   const field = root.querySelector('canvas')!
@@ -117,7 +117,7 @@ export function controls(root: HTMLElement, pause: () => void, alley=false) {
       x: x*c + z*s, z: z*c - x*s,
       attack: attacks.size > 0 || keys.has('KeyJ') || pending.has('attack'),
       dodge: pending.has('dodge'), counter: pending.has('counter'), dash: pending.has('dash'),
-      ...(alley ? {interact:pending.has('interact')} : {}),
+      ...(interactable ? {interact:pending.has('interact')} : {}),
     }
     pending.clear()
     // 技能尚在收势时，保留一次短按的普通攻击。

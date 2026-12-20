@@ -1,8 +1,12 @@
 // 单机战绩与角色外观分开存，换装和战败都不会抹掉首通记录。
 export const stageKey = 'nanyang-night-hunt.toyol.v1'
 
-export type Stage = 1 | 2
-const bestKey = (stage: Stage) => stage===1 ? stageKey : 'nanyang-night-hunt.minyak.v1'
+export type Stage = 1 | 2 | 3
+const bestKeys: Record<Stage,string> = {
+  1: stageKey,
+  2: 'nanyang-night-hunt.minyak.v1',
+  3: 'nanyang-night-hunt.penanggal.v1',
+}
 const clearKey = (stage: Stage) => 'nanyang-night-hunt.cleared.'+stage+'.v1'
 const thisSession = new Set<Stage>()
 
@@ -19,7 +23,7 @@ export function cleared(stage: Stage) {
 
 export function readBest(stage: Stage=1): number | null {
   try {
-    const seconds = Number(localStorage.getItem(bestKey(stage)))
+    const seconds = Number(localStorage.getItem(bestKeys[stage]))
     return Number.isFinite(seconds) && seconds > 0 ? seconds : null
   } catch {
     return null
@@ -30,7 +34,7 @@ export function recordWin(seconds: number, stage: Stage=1): number | null {
   if (!Number.isFinite(seconds) || seconds <= 0) return null
   const best = Math.min(seconds, readBest(stage) ?? Infinity)
   try {
-    localStorage.setItem(bestKey(stage), String(best))
+    localStorage.setItem(bestKeys[stage], String(best))
     return best
   } catch {
     return null

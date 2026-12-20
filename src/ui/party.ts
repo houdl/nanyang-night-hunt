@@ -83,10 +83,12 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   }
   function showStage(id:Stage,linked=false) {
     stage=id
-    pursuit=linked
+    pursuit=id===1 && linked
     dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=pursuit?'两关联战　·　夜市追入雨巷':
+      id===3?'第三关　·　高脚屋':
       id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
     entry.querySelector('p')!.textContent=pursuit?'打伤援军，追击逃跑的小鬼，两关合计用时':
+      id===3?'一人引开飞头，一人点亮引魂灯，回返时集火':
       id===2?'拉绳铺沙，合力讨伐油鬼仔':'合力迎战金瞳、紫瞳两只小鬼'
   }
 
@@ -158,7 +160,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     })
     const invite = byId('invite-info')
     invite.hidden = !owner || !!room.characters[1]
-    link.value = (host || location.origin)+'/?room='+party.code+(room.pursuit?'&pursuit=1':room.stage===2?'&stage=2':'')
+    link.value = (host || location.origin)+'/?room='+party.code+(room.pursuit?'&pursuit=1':room.stage===1?'':'&stage='+room.stage)
     invite.querySelector('label')!.textContent = !host ? '仅限本机，另开一个标签页即可联调' :
       location.protocol === 'https:' ? '将邀请链接发给队友' : '将链接发给同一网络的伙伴'
     byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
@@ -289,7 +291,8 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   const invite = url.searchParams.get('room')
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   if (web && invite && /^\d{6}$/.test(invite)) {
-    showStage(url.searchParams.get('stage')==='2' ? 2 : 1,url.searchParams.get('pursuit')==='1')
+    const id=url.searchParams.get('stage')
+    showStage(id==='3'?3:id==='2'?2:1,url.searchParams.get('pursuit')==='1')
     url.searchParams.delete('pursuit')
     url.searchParams.delete('stage')
     code.value=invite

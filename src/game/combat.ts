@@ -1,9 +1,11 @@
 import type { Profession } from './character'
-import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
+import { ambushMoves, bossTactics, pairRange, stiltMoves, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
 import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { hitPet, stepPetLife, PET_LIFE, type PetLife } from './petLife.ts'
 import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
 import { isMinyak, pursuitLog, updatePursuit, withdraw, PURSUIT, type PursuitState } from './pursuit.ts'
+import { STILTS, stiltOpening, canLightLamp, lampUnlocked, nextMarked, stiltAlly, type StiltState } from './stilts.ts'
+export { STILTS, canLightLamp, lampUnlocked } from './stilts.ts'
 export { isMinyak } from './pursuit.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
 
@@ -84,7 +86,7 @@ export type Player = Actor & {
   targetBoss?: BossId
 }
 export type Boss = Actor & {
-  kind?:'minyak'|'toyol'
+  kind?:'minyak'|'toyol'|'penanggal'
   escapedFrom?:BossId
   plan?: BossPlan
   toyol?:ToyolMemory
@@ -112,7 +114,7 @@ export type BattleInput = Point & {
 }
 export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
-    | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain'
+    | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain' | 'lamp'
     | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
     | 'petCast' | 'petHurt' | 'petHeal' | 'petDown' | 'petRevive' | 'petAid' | 'petDodge'
   petMove?:PetMove, petSource?:PetSource, petFirst?:boolean, petFollow?:PetMove
@@ -129,6 +131,7 @@ export type Battle = {
   shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost' | 'escaped', player: Player, partner?: Player, boss: Boss
   pursuit?:PursuitState
+  stilts?:StiltState
   shades: Shade[], shattered: number
   alley?: {
     sand: number, cooldown: number, ropeX: number, hits: number
@@ -201,6 +204,14 @@ export function createAlleyBattle(job:Profession='pendekar', partner:Profession=
   state.alley = { sand: 0, cooldown: 0, ropeX: 0, hits: 0 }
   pose(state.boss, 'chase', .35)
   return state
+}
+
+export function createStiltBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
+  const state=pair(false,STILTS.bossHp,job,partner)
+  const stilts=stiltOpening()
+  Object.assign(state.boss,stilts.body,{kind:'penanggal', targetSeat:stilts.marked})
+  pose(state.boss,'chase',.72)
+  return {...state,stilts}
 }
 
 export function createPursuitBattle(job:Profession='pendekar',partner?:Profession):Battle {
@@ -332,7 +343,17 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   }
   const run=state.pursuit
   const assisting=oil && !state.alley && run?.assistUntil
-  const cap=assisting ? b.maxHp*PURSUIT.injuryCap-run.wounds : b.hp
+  let cap=assisting ? b.maxHp*PURSUIT.injuryCap-run.wounds : b.hp
+  // 离体时头部只能受轻伤。各职业、持续伤害和灵宠共用这个上限，失衡只由点灯触发。
+  if(state.stilts && state.stilts.phase!=='exposed') {
+    cap=Math.max(0,b.hp-state.stilts.hpFloor)
+    if(!cap) {
+      if(!pet)emit(state,p,{type:'block',target:'boss',x:b.x,z:b.z},b)
+      return
+    }
+    damage*=STILTS.huntDamage
+    stagger=0
+  }
   const amount = Math.min(cap, Math.round(damage * (weak ? RULES.weaknessBonus : 1)))
   b.hp -= amount
   const event:BattleEvent = {type:'hit', target:'boss', amount}
@@ -552,6 +573,10 @@ function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
     delete owner.allyTactic
   }
   state.status = result
+  if(state.stilts) {
+    delete state.stilts.tactic
+    delete state.stilts.executing
+  }
   if (state.alley) {
     stopOilCombo(state.boss)
     delete state.alley.pools
@@ -764,8 +789,9 @@ function windArea(state: Battle, b: Boss, target: Player, skill: AreaSkill, minW
   b.yaw = heading(b, target)
   b.targetX = target.x
   b.targetZ = target.z
-  if(!isMinyak(state,b)) observeWindup(b,target)
-  let pace=b.enraged ? .82 : !isMinyak(state,b) && toyolEmpowered(b) ? .9 : 1
+  const toyol=!state.stilts && !isMinyak(state,b)
+  if(toyol) observeWindup(b,target)
+  let pace=b.enraged ? .82 : toyol && toyolEmpowered(b) ? .9 : 1
   if(toyolPressing(b)) pace*=.9
   const duration=spacedWindup(state,b,Math.max(minWindup,areaMoves[skill].windup*pace),skill==='slam'?slamFlight(b):0)
   pose(b, 'windup', duration)
@@ -800,7 +826,7 @@ function castArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
       if(p===target)result=p.hp<hp ? 'damage' : 'absorbed'
     }
   }
-  if(!isMinyak(state,b)) observeResult(b,target,result)
+  if(!state.stilts && !isMinyak(state,b)) observeResult(b,target,result)
 }
 
 // 伤害只在生效的那一步结算。普通范围技在出手时爆发，跃砸在落地时爆发。
@@ -833,6 +859,121 @@ function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
     pose(b, 'recover', toyolPressing(b) ? .75-afterHit : recover)
   }
   return true
+}
+
+// 一次按键即可点灯，之后不需要继续按住或站在灯旁。光传到躯体前飞头仍能伤人。
+function updateLamp(state:Battle,first:BattleInput,second:BattleInput|undefined,dt:number) {
+  const {boss:b,player,partner}=state
+  const s=state.stilts!
+  if(s.phase!=='hunt')return
+  if(!s.light) {
+    if((!player.hp || !partner?.hp) && lampUnlocked(state))s.soloUnlocked=true
+    const lighter=first.interact && canLightLamp(state,player) ? player :
+      second?.interact && partner && canLightLamp(state,partner) ? partner : undefined
+    if(!lighter)return
+    emit(state,lighter,{type:'lamp',target:'player',...s.lamp})
+    delete s.tactic
+  }
+  s.light=Math.min(1,s.light+dt/STILTS.lightTime)
+  if(s.light<1-1e-9)return
+  s.light=1
+  s.phase='return'
+  delete s.executing
+  delete b.skill
+  b.targetX=s.body.x
+  b.targetZ=s.body.z
+  b.yaw=heading(b,s.body)
+  pose(b,'flee',STILTS.returnTime)
+}
+
+function updatePenanggal(state:Battle,dt:number,first:BattleInput,second?:BattleInput) {
+  const {boss:b,player,partner}=state
+  const s=state.stilts!
+  if(!player.hp || !partner?.hp)b.targetSeat=s.marked=player.hp ? 0 : 1
+  const target=s.marked===1 ? partner! : player
+  const before=b.progress
+  if(b.action==='chase' && b.slow)dt*=.55
+  advance(b,dt)
+  if(s.phase==='return') {
+    const fraction=(b.progress-before)/(1-before)
+    b.x+=(s.body.x-b.x)*fraction
+    b.z+=(s.body.z-b.z)*fraction
+    if(b.progress===1) {
+      s.phase='exposed'
+      b.stagger=b.maxStagger
+      b.yaw=heading(b,target)
+      pose(b,'stunned',STILTS.exposeTime)
+      emit(state,target,{type:'stun',target:'boss'},b)
+    }
+    return
+  }
+  if(s.phase==='exposed') {
+    if(b.progress===1) {
+      s.phase='hunt'
+      s.cycle++
+      s.light=0
+      delete s.soloUnlocked
+      s.hpFloor=Math.max(1,b.hp-STILTS.huntLimit)
+      b.targetSeat=s.marked=nextMarked(state)
+      b.stagger=0
+      pose(b,'chase',.72)
+    }
+    return
+  }
+  if(updateArea(state,b,target,before)) {
+    if(!target.hp && state.status==='playing') {
+      b.targetSeat=s.marked=player.hp ? 0 : 1
+      delete s.tactic
+    }
+    return
+  }
+  if(b.action==='recover') {
+    delete s.executing
+    if(b.progress===1) {
+      delete b.skill
+      pose(b,'chase',.65)
+    }
+    return
+  }
+  b.yaw=heading(b,target)
+  const gap=distance(b,target)
+  if(gap>1.35)move(b,b.yaw,Math.min(gap-1.35,dt*(b.enraged ? 6.8 : 5.25)))
+  // 藤网只截停追击中的飞头，回返与失衡仍然需要点灯。
+  const trap=firstNet(state,b,b.x,b.z)
+  if(trap.net) {
+    const net=trap.net
+    state.fields.splice(state.fields.indexOf(net),1)
+    emit(state,net.seat===1 ? partner! : player,{type:'snare',target:'boss',x:b.x,z:b.z},b)
+    pose(b,'recover',.85)
+    return
+  }
+  if(b.progress<1 || gap>9 || s.light)return
+
+  // 环可以压制正往灯架跑的搭档，也可以封住月印者的退路。只在亮出预警前预判走位。
+  const covers=(point:Point)=>distance(b,point)>=SKILLS.curseInner && distance(b,point)<=SKILLS.curseOuter
+  const retreat=(p:Player,input?:BattleInput)=>covers(p) || !!input && covers(anticipate(b,p,input,.5))
+  const inRing=player.hp && retreat(player,first) || partner?.hp && retreat(partner,second)
+  const close=distance(b,target)<=SKILLS.clawRange
+  const next=s.tactic
+  const planned=next!==undefined && (next===0 || next===1 && inRing || next===2 && close)
+  // 第一招教玩家躲落点。此后优先封退路，每第三轮优先近身压制，本地选招避免连出同一招。
+  const claws=close && s.lastMove!==2
+  const ring=inRing && s.lastMove!==1 && (!claws || s.cycle%3!==0)
+  const moveId=planned ? next : !b.attacks ? 0 : ring ? 1 : claws ? 2 : 0
+  if(planned)s.executing=next
+  s.lastMove=moveId
+  delete s.tactic
+  b.attacks++
+  windArea(state,b,target,stiltMoves[moveId])
+  const input=s.marked ? second : first
+  if(input && b.attacks>1 && moveId!==1) {
+    const lead=anticipate(b,target,input,.42)
+    b.yaw=heading(b,lead)
+    if(moveId===0) {
+      b.targetX=lead.x
+      b.targetZ=lead.z
+    }
+  }
 }
 
 // 拉绳按席位顺序结算。先扣上一帧的计时，同帧双拉也只会铺一次沙。
@@ -1178,7 +1319,7 @@ function stopAmbush(b:Boss) {
 
 // 仅处理剑客的普攻、踏影。回锋已经是成功防御的奖励，不会再被小鬼反制。
 function guardMelee(state:Battle,b:Boss,p:Player) {
-  if(isMinyak(state,b) || b.action==='escape' || state.shades.length)return false
+  if(state.stilts || isMinyak(state,b) || b.action==='escape' || state.shades.length)return false
   const m=toyolMemory(b)
   if(b.action==='guard') {
     if(b.progress+1e-9<RULES.guardAt)return false
@@ -1589,6 +1730,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   const enemies = bosses(state)
   advanceAbilityTimers(state,dt,enemies)
   if (state.alley) updateSand(state, first, second, dt)
+  if (state.stilts) updateLamp(state,first,second,dt)
   // 先读取双方操作并扣费，再依次结算命中，避免同帧破阵奖励改变另一人的施法条件。
   if (player.hp) preparePlayer(state, player, first, dt)
   if (partner?.hp && second) preparePlayer(state, partner, second, dt)
@@ -1598,7 +1740,8 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   stepPetLife(state,enemies,dt,petWorld)
   resolveAbilities(state,enemies,abilityEffects)
   if (state.status!=='playing') return
-  if (state.shades.length) updateShades(state)
+  if (state.stilts) updatePenanggal(state,dt,first,second)
+  else if (state.shades.length) updateShades(state)
   else for (const b of enemies) {
     if(!b.hp || state.status!=='playing')continue
     if(isMinyak(state,b))updateOilGhost(state,b,dt)
@@ -1641,7 +1784,9 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   const { boss: b, alley } = state
   const p = seat === 0 ? state.player : state.partner
   const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
-  if (!alley || !p?.hp || state.status !== 'playing') return keys
+  if (!p?.hp || state.status !== 'playing') return keys
+  if(state.stilts)return stiltAlly(state,seat,p,keys,tactic,timeToImpact(b),inSkillArea(b,p))
+  if (!alley) return keys
   const walk = (x: number, z: number) => {
     const scale = Math.max(1, Math.hypot(x-p.x,z-p.z))
     keys.x = (x-p.x)/scale

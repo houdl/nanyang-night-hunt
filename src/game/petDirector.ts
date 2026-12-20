@@ -3,10 +3,12 @@ import type {Profession} from './character'
 import {kindOfPet, nextPetMove, petMoves, type PetMove} from './petCombat.ts'
 import {petLedger} from './petExperience.ts'
 import {requestChoice} from './agentUsage.ts'
+import {stiltTask} from './stilts.ts'
 
 // 只传一小段战斗的汇总数据。距离为米，方向相对主人，次数均为整数。
 export type PetObservation={
-  stage:1|2,job:Profession,kind:Profession,
+  stage:1|2|3,job:Profession,kind:Profession,
+  stiltRole?:'lure'|'light'|'strike'
   walk:number,chase:number,near:number,far:number,side:number,
   strikes:number,threats:number,hurt:number,dodges:number,
   ward:boolean,weak:boolean,history:number[]
@@ -101,10 +103,11 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
 
     const report=ledger.report()
     const observation:PetObservation={
-      stage:s.alley?2:1,job:p.job,kind,
+      stage:s.stilts?3:s.alley?2:1,job:p.job,kind,
+      ...(s.stilts ? {stiltRole:stiltTask(s,seat)} : {}),
       walk:cap(stats.walk),chase:cap(stats.chase),side:cap(stats.side),near:cap(near),far:cap(current.gap),
       strikes:cap(stats.strikes),threats:cap(stats.threats),hurt:cap(stats.hurt),dodges:cap(stats.dodges),
-      ward:!!b.ward,weak:b.action==='stunned'||b.action==='recover',
+      ward:!!b.ward,weak:s.stilts ? s.stilts.phase==='exposed' : b.action==='stunned'||b.action==='recover',
       history:moves.flatMap(move=>{
         const {casts,hits}=report[move]
         return casts>99 ? [99,Math.round(99*hits/casts)] : [casts,hits]
@@ -119,7 +122,7 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
         kind:kindOfPet(s,mate),
         move:mate.petTarget || (mate.petLife && mate.petLife.action!=='follow') ? null : attack?.move ?? nextPetMove(s,mate).move,
         same:(attack?.bossId ?? mate.targetBoss ?? 0)===(p.targetBoss??0),
-        tactic:s.alley && tactic && tactic.until>now ? tactic.choice : null,
+        tactic:(s.alley || s.stilts) && tactic && tactic.until>now ? tactic.choice : null,
       }
     }
     previous=undefined

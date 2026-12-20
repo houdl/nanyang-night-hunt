@@ -136,7 +136,7 @@ function hitBasic(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
     s.fields.push({kind:'venom',id:s.nextId++,seat:shot.seat,x:b.x,z:b.z,duration,radius,remaining:duration,pulse:1})
   }
   // 同一只小鬼在短时间内连续挨远射才开盾，失衡与逃跑时仍可追击。
-  if(!isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
+  if(!s.stilts && !isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
      Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)>3.5) {
     b.rangedHits++
     b.hitWindow=2

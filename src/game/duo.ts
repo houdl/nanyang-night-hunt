@@ -2,10 +2,11 @@ import type { Character } from './character'
 import type { Battle, BattleInput } from './combat'
 import type { Encounter } from './petPlans'
 import type { AgentUsage } from './agentUsage'
+import type { Stage } from './progress'
 
 export type Seat = 0 | 1
 export type Room = {
-  stage: 1 | 2
+  stage: Stage
   pursuit?: boolean
   next: [boolean,boolean]
   phase: 'lobby' | 'intro' | 'ready' | 'active' | 'settled'
@@ -34,6 +35,7 @@ export function fromMySeat(state: Battle, seat: Seat) {
     state.player = state.partner
     state.partner = host
     const swap = (id?: Seat) => id === undefined ? undefined : id === 0 ? 1 : 0
+    if (state.stilts) state.stilts.marked = swap(state.stilts.marked)!
     // 小鬼的编号是世界坐标中的固定身份，只有玩家席位需要换算。
     for (const b of [state.boss, state.twin]) {
       if (!b) continue

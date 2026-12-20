@@ -1,3 +1,5 @@
+import { nextMarked } from './stilts.ts'
+import { AGENT_CONFIG } from './agentConfig.ts'
 import type { Profession } from './character.ts'
 import { ARENA_RADIUS, inOil, isMinyak, type Battle, type Boss, type Player } from './combat.ts'
 import { ambushMoves, bossTactics, queueBossPlan, toyolEmpowered } from './bossTactics.ts'
@@ -28,6 +30,7 @@ export type BossObservation = {
   dodges:number, hits:number, attacks:number, hurt:number,
   history:number[]
 } & (
+  {stage:3,planning:boolean,cycle:number,bodyGap:number,lampGap:number,rage:boolean} |
   {stage:2,side:number,approach:number,slips:number,sand:boolean,oily:boolean,rage:boolean} |
   {stage:1,phase:0|1|2,misses:number,retreats:number,intercepts:number,team?:TeamView}
 )
@@ -47,7 +50,7 @@ function windowStats(s:Battle,b:Boss) {
 function tracker(s:Battle,b:Boss) {
   return {
     stats:windowStats(s,b), requests:0, pending:undefined as AbortController|undefined,
-    phase:0, intercepts:0,
+    phase:0, intercepts:0, stiltCycle:0, stiltTarget:-1, stiltCast:undefined as number|undefined,
     history:[0,0,0,0,0,0], step:0, active:false, hit:false,
   }
 }
@@ -83,6 +86,14 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
   stats.bx=b.x
   stats.bz=b.z
 
+  const hunter=s.stilts
+  if(hunter && hunter.executing!==t.stiltCast) {
+    t.stiltCast=hunter.executing
+    if(t.stiltCast!==undefined) {
+      t.history[t.stiltCast*2]++
+      t.hit=false
+    }
+  }
   const combo=b.plan
   if(combo && combo.step!==t.step) {
     t.step=combo.step
@@ -102,6 +113,10 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
     if(event.target==='boss') v.hits++
     else {
       v.hurt++
+      if(t.stiltCast!==undefined && !t.hit) {
+        t.history[2*t.stiltCast+1]++
+        t.hit=true
+      }
       if(combo && t.active && !t.hit) {
         t.history[2*combo.choice+1]++
         t.hit=true
@@ -110,6 +125,14 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
   }
   // 结算帧可能已经转至收招、逃跑或硬直，先记下这一帧命中再关闭窗口。
   if(b.action!=='windup' && b.action!=='pounce') t.active=false
+}
+
+// 合体失衡时为下一轮预选。只允许同一轮、同一位月印目标使用这份建议。
+function huntTarget(s:Battle) {
+  const h=s.stilts
+  if(!h)return
+  if(h.phase==='exposed')return {cycle:h.cycle+1,marked:nextMarked(s)}
+  if(h.phase==='hunt' && !h.light)return {cycle:h.cycle,marked:h.marked}
 }
 
 // 每场模拟独享观察器。每只首领分别跟踪两个席位，换目标时不会把两人的坐标差当成走位。
@@ -123,7 +146,7 @@ export function bossDirector(plan:Plan) {
   }
 
   async function ask(s:Battle,b:Boss,t:Tracker,data:BossObservation) {
-    const now=s.time
+    const now=s.time, target=huntTarget(s)
     const call=t.pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
     const finish=()=>{
@@ -133,8 +156,14 @@ export function bossDirector(plan:Plan) {
     call.signal.addEventListener('abort',finish,{once:true})
     try {
       const choice=await plan(data,call.signal)
-      if(!call.signal.aborted && s.time-now<=14 && choice!==undefined && regular(s,b))
-        queueBossPlan(s,b,choice)
+      if(call.signal.aborted || s.time-now>14 || s.status!=='playing' || !regular(s,b) ||
+        (choice!==0 && choice!==1 && choice!==2))return
+      if(s.stilts) {
+        // 灯已燃起或月印易主后，丢弃对上一次追击的建议。
+        const current=huntTarget(s)
+        if(current && target && current.cycle===target.cycle && current.marked===target.marked &&
+          s.stilts.tactic===undefined)s.stilts.tactic=choice
+      } else queueBossPlan(s,b,choice)
     } catch {
       // 服务不可用时继续原有招式轮换。
     } finally {
@@ -157,6 +186,37 @@ export function bossDirector(plan:Plan) {
     record(s,b,id,t)
     const {stats}=t
     if(t.pending && s.time-stats.start>14)t.pending.abort()
+    const h=s.stilts
+    if(h) {
+      const goal=huntTarget(s)
+      if(!goal){t.pending?.abort();return}
+      const {cycle,marked}=goal
+      if(t.stiltCycle!==cycle || t.stiltTarget!==marked) {
+        t.pending?.abort()
+        t.stiltCycle=cycle
+        t.stiltTarget=marked
+        t.stats=windowStats(s,b)
+        return
+      }
+      const gapTime=b.enraged ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
+      if(t.pending || t.requests>=4 || h.tactic!==undefined || h.executing!==undefined ||
+        s.time-stats.start<(t.phase===cycle ? gapTime : .55))return
+      const p=marked===0 ? s.player : s.partner
+      const mate=marked===0 ? s.partner : s.player
+      const v=stats.seats[marked]
+      if(!p?.hp || !v)return
+      t.requests++
+      t.phase=cycle
+      t.stats=windowStats(s,b)
+      void ask(s,b,t,{
+        stage:3,planning:h.phase==='exposed',cycle:cap(cycle),job:p.job,gap:cap(Math.hypot(p.x-b.x,p.z-b.z)),
+        bodyGap:cap(Math.hypot(h.body.x-b.x,h.body.z-b.z)),
+        lampGap:mate?.hp ? cap(Math.hypot(h.lamp.x-mate.x,h.lamp.z-mate.z)) : 99,
+        travel:cap(v.travel),dodges:cap(v.dodges),hits:cap(v.hits),attacks:cap(stats.attacks),
+        hurt:cap(v.hurt),history:t.history.map(cap),rage:b.enraged,
+      })
+      return
+    }
     if(t.pending || t.requests>=(s.alley ? 2 : 4) || s.time-stats.start<(t.requests ? 9 : 2))return
     if(b.frenzy || b.oilCounter || (b.plan && (b.plan.step<2 || t.active)))return
 

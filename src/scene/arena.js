@@ -9,6 +9,8 @@ import { petFor } from '../game/petPlans.ts'
 import { createProfessionEffects, spellColor } from './professionEffects.js'
 import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
+import { createStiltVillage } from './stiltVillage.js'
+import { createPenanggal } from './penanggal.js'
 import { createMinyak, createOilEffects } from './minyak.js'
 import { ALLEY, RULES, SKILLS, isAreaSkill, isMinyak } from '../game/combat.ts'
 
@@ -264,8 +266,8 @@ function targetMarker(scene,reduced) {
 }
 
 // 场景和相机仅消费战斗状态。画布和 WebGL 生命周期由 createArena 管理。
-export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false, seat=0) {
-  const market = alley ? createAlley(scene,reduced) : createMarket(scene)
+export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false, seat=0, stilts=false) {
+  const market = stilts ? createStiltVillage(scene,reduced) : alley ? createAlley(scene,reduced) : createMarket(scene)
   const team = createSwordsman(appearance)
   const other = partnerOutfit && createSwordsman(partnerOutfit)
   const ownPet=petFor(appearance.job,partnerOutfit?.job,seat)
@@ -273,7 +275,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const spirit=createSpirit(ownPet,false,otherPet,alley)
   const companion=partnerOutfit && createSpirit(otherPet,true,ownPet,alley)
   // 援军会复用已阵亡小鬼的席位。模型、预警和油迹同生同灭，空位不预载另一种首领。
-  const initial=other && !alley ? twins : [single]
+  const initial=other && !alley && !stilts ? twins : [single]
   const enemies=[]
   let showTarget
   function release(enemy){
@@ -285,8 +287,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(old?.style===style && !!old.oil===minyak)return
     if(old)release(old)
     const root=new T.Group()
-    const model=minyak ? createMinyak(reduced) : createToyol(style.variant)
-    if(!minyak)model.actor.name=style.key+'Toyol'
+    const model=stilts ? createPenanggal(root,reduced) : minyak ? createMinyak(reduced) : createToyol(style.variant)
+    if(!minyak && !stilts)model.actor.name=style.key+'Toyol'
     root.add(model.actor)
     const fx=bossEffects(root,style,reduced,minyak)
     const oil=minyak && createOilEffects(root,model.actor,reduced)
@@ -309,7 +311,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const selfFx = playerEffects(scene)
   const allyFx = other && playerEffects(scene,true)
   const fx = createImpacts(scene,reduced)
-  const renderShades = !alley && shadeActors(scene,reduced)
+  const renderShades = !alley && !stilts && shadeActors(scene,reduced)
   const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
   const allySword = (partnerOutfit?.job ?? 'pendekar')==='pendekar' ? other : null
   const magic = enchantments(scene,sword,allySword,reduced,enemies,alley)
@@ -328,6 +330,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const formation=state.shades.length>0
     const others=live.filter(actor=>actor!==b)
     if(partner)others.push(partner)
+    if(stilts && state.stilts.phase!=='exposed')others.push(state.stilts.body,state.stilts.lamp)
     const c=cos(yaw),s=sin(yaw)
     const halfX=(p.x-b.x)/2,halfZ=(p.z-b.z)/2
     const separation=Math.hypot(halfX,halfZ)
@@ -339,7 +342,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     for (const actor of others) {
       const dx=actor.x-x, dz=actor.z-z
       const u=dx*c-dz*s, v=dx*s+dz*c
-      const limit=actor===partner && enemies.length===1 ? 3.2 : Infinity
+      const limit=actor===partner && enemies.length===1 && !stilts ? 3.2 : Infinity
       const across=Math.sign(u)*min(limit,max(0,Math.abs(u)-side)*.5)
       const back=Math.sign(v)*min(limit,max(0,Math.abs(v)-depth)*.5)
       x+=across*c+back*s
@@ -354,7 +357,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const crowd=partner ? max(0,1-Math.hypot(partner.x-b.x,partner.z-b.z)/4) : 0
     pitch=T.MathUtils.lerp(pitch,.407+close*.26+min(crowd,close)*.38+(formation ? .078 : 0),ease)
     // 在起跳前就给砸地动作和锁定标记留出高度，避免近身时突然拉远。
-    const headroom=needsHeadroom(b)||others.some(needsHeadroom) ? 8.15 : 0
+    const headroom=needsHeadroom(b)||others.some(needsHeadroom) ? (stilts ? 10.6 : 8.15) : (stilts ? 8.2 : 0)
     side+=1.2
     const fit=()=>max(headroom,(camera.aspect<.85?1.23:1)*max(6.2+1.52*separation,depth*cos(pitch)+side/(.39*camera.aspect),
       depth*cos(pitch)+(1.13*cos(pitch)+depth*sin(pitch))/.328))
@@ -365,7 +368,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       if(boss.action!=='windup' && boss.action!=='pounce')continue
       const radius=live.length>1 && isMinyak(state,boss) && !isAreaSkill(boss.skill) ?
         ALLEY.slideWidth/2 : boss.skill==='blink' ? SKILLS.blinkRadius :
-        boss.skill==='slam' && (boss.toyol?.predictedOrbit || boss.toyol?.response) ? SKILLS.slamRadius : 0
+        boss.skill==='slam' && (stilts || boss.toyol?.predictedOrbit || boss.toyol?.response) ? SKILLS.slamRadius : 0
       if(!radius)continue
       const dx=boss.targetX-x,dz=boss.targetZ-z
       const u=dx*c-dz*s,v=dx*s+dz*c
@@ -404,7 +407,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     team.hero.rotation.y=p.yaw
     const idle=phase==='ready' || state.shades.length>0
     team.update(pose && p.hp ? {...p,action:'draw',progress:pose.draw} : p,time)
-    if (pose && alley) pose.altitude=0
+    if (pose && (alley || stilts)) pose.altitude=0
     const live=[]
     for(const enemy of enemies){
       const {actor,style,oil}=enemy
@@ -433,7 +436,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       actor.scale.setScalar(max(.001,size))
       const motion=pose ? {...boss,action:'arrival',progress:pose.descent} :
         idle && boss.hp>0 ? {...boss,action:'idle'} : boss
-      if(size>0)enemy.update(motion,time)
+      if(size>0)enemy.update(motion,time,state,pose)
       if(oil){
         if(size>0)oil.update(motion,time,state)
         else oil.reset()
@@ -460,6 +463,16 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     }
     if (pose) {
       openingCamera(camera,center,time,pose,reduced,!!ally,state.twin,b)
+      if(stilts && time>=INTRO.arrival){
+        const pull=T.MathUtils.smoothstep(time,5.03,INTRO.end)
+        // 月光下从合体姿势升起，先跟住飞头，再展开到双方和灯架。
+        const eye=new T.Vector3(b.x+.79*(1-pose.descent),1.47+.39*pose.descent,b.z+Math.max(3.57,2.11/camera.aspect))
+        const look=new T.Vector3(b.x,1.73+.82*T.MathUtils.smoothstep(pose.descent,.34,1),b.z)
+        eye.lerp(camera.position,pull)
+        eye.y+=1.6*sin(pull*PI)
+        camera.position.copy(eye)
+        camera.lookAt(look.lerp(center,pull))
+      }
       if(alley && !state.twin && time>=INTRO.arrival){
         // 油鬼仔从石缝现身，镜头从地面向上抬，再交还双人战斗视角。
         const pull=T.MathUtils.smoothstep(time,4.95,INTRO.end)
@@ -493,6 +506,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     }
     selfFx(p,pose,time,camera)
     if(allyFx)allyFx(ally,pose,time,camera)
+    if(stilts)enemies[0].mark(state,camera,time,pose)
     if(spells)spells.update(state,time,pose)
     fx.update(dt)
     magic.update(state,time,intro,pose)
@@ -523,6 +537,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       fx.burst({x,z},enemy.oil?'oil':'land',enemy.oil ? 0xe478ff :
         enemy.style.variant==='violet' ? 0xd570ff : 0xffae48)
     }
+    if(type==='lamp')fx.burst({x,z,y:1.5},'bolt',gold)
+    if(stilts && type==='stun' && boss)fx.burst(boss,'shatter',jade)
     if(type==='sand')fx.burst({x,z},'sand')
     if(type==='slip'){fx.burst({x,z},'sand');magic.breakAt({x,z},time)}
     if(type==='shatter')fx.burst({x,z},'shatter')
@@ -574,14 +590,15 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
  * @param {ReturnType<typeof import('../game/character.ts').appearance>} [partnerOutfit]
  * @param {boolean} [alley]
  * @param {0|1} [seat]
+ * @param {boolean} [stilts]
  */
-export function createArena(canvas, appearance, partnerOutfit = undefined, alley=false,seat=0) {
+export function createArena(canvas, appearance, partnerOutfit = undefined, alley=false,seat=0,stilts=false) {
   const renderer = new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(52,1,.08,140)
   const projected=new T.Vector3()
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-  const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced,alley,seat)
+  const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced,alley,seat,stilts)
   renderer.localClippingEnabled=true
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight

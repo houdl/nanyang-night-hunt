@@ -1,6 +1,7 @@
 import type { Battle, Boss, BossSkill } from './combat.ts'
 
 export const twinNames=['金瞳','紫瞳']
+export const stiltMoves=['slam','curse','claws'] as const
 export const pairRange=4.8
 export const ambushMoves=['blink','curse','claws','pounce'] as const
 export const toyolEmpowered=(b:Boss)=>b.attacks>=2 && b.hp<=b.maxHp*.6
@@ -52,7 +53,7 @@ export const bossTactics = {
 export type BossPlan = {choice:number, step:number}
 
 export function queueBossPlan(state:Battle,boss:Boss,choice:number):boolean {
-  if(state.status!=='playing' || !boss || (boss!==state.boss && boss!==state.twin) ||
+  if(state.stilts || state.status!=='playing' || !boss || (boss!==state.boss && boss!==state.twin) ||
       !boss.hp || boss.action==='dead' || boss.action==='escape' ||
       (boss.kind && (boss.kind==='minyak')!==!!state.alley)) return false
   const options=bossTactics[state.alley ? 2 : 1]

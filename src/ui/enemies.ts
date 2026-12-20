@@ -1,5 +1,5 @@
 import { ALLEY, inGuardArc, isMinyak, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
-import { ambushMoves, bossTactics, responseNames, skillNames, toyolEmpowered, toyolPressing } from '../game/bossTactics.ts'
+import { ambushMoves, bossTactics, responseNames, skillNames, stiltMoves, toyolEmpowered, toyolPressing } from '../game/bossTactics.ts'
 import { bossLabel } from '../game/battleLog.ts'
 
 type Boss = Battle['boss']
@@ -16,6 +16,7 @@ function timed(node:HTMLElement, label:string, seconds:number) {
 export function bossPhase(b:Boss,alley:boolean) {
   if(!b.hp)return ''
   if(b.enraged)return '狂暴'
+  if(b.kind==='penanggal')return ''
   return !alley && toyolEmpowered(b)?'强化':''
 }
 
@@ -26,6 +27,22 @@ export function guardHint(b:Boss,p:Player) {
   if(b.action!=='guard' || p.job!=='pendekar')return ''
   if(!inGuardArc(b,p))return '已绕开格挡，趁机进攻'
   return raisingGuard(b) ? '小鬼抬臂，停手或绕后' : '正面格挡中，绕后或等它收招'
+}
+
+export function stiltStrategy(state:Battle,pending:boolean) {
+  const h=state.stilts
+  if(!h)return
+  if(!state.boss.hp)return {status:'已击败',note:'引魂灯重燃'}
+  if(h.phase==='exposed') {
+    let note=state.player.hp && state.partner?.hp?'月印将在下一轮转移':'失衡 · 集中攻击'
+    if(h.tactic!==undefined)note='AI 预选 · '+skillNames[stiltMoves[h.tactic]]
+    else if(pending)note='AI 正在筹划下轮'
+    return {status:'合体失衡',note}
+  }
+  if(h.phase==='return' || h.light)return {status:'回返',note:'灯火召回飞头'}
+  if(h.executing!==undefined)return {status:'AI 执行中',note:skillNames[stiltMoves[h.executing]]}
+  if(h.tactic!==undefined)return {status:'AI 已选招',note:'准备'+skillNames[stiltMoves[h.tactic]]}
+  return {note:'追击'+(h.marked===0?'你':'队友')+' · 分离减伤'}
 }
 
 // 右侧区分已排好的建议、本地反制与实际执行。反制期间计划保留，不能拿它预测下一招。
@@ -132,10 +149,19 @@ export function alleyIntent(b:Boss) {
 
 export function enemyTitle(s:Battle,b:Boss) {
   const name=bossLabel(s,b)
+  if(s.stilts)return name
   return name==='油鬼仔' || name==='小鬼' ? name : name+'小鬼'
 }
 
 export function enemyIntent(s:Battle,b:Boss) {
+  if(s.stilts && b.hp) {
+    const {phase,marked,light}=s.stilts
+    if(phase==='exposed')return '合体失衡 · '+Math.max(.1,b.duration*(1-b.progress)).toFixed(1)+' 秒'
+    if(phase==='return')return '飞头回返'
+    if(b.action==='windup' || b.action==='pounce')return toyolIntent(b,false,0)
+    if(light)return '灯火引魂'
+    return '月印 · 追击'+(marked===0?'你':'队友')
+  }
   if(!isMinyak(s,b))return toyolIntent(b,!!s.twin,s.shades.length)
   if(!b.hp)return ''
   if(s.twin && b.action==='windup') {
@@ -168,7 +194,7 @@ export function enemyBars(root: HTMLElement) {
       const oil=isMinyak(state,b)
       set(bar.name,enemyTitle(state,b))
       bar.en.hidden=multiple
-      if(!multiple)set(bar.en,oil?'ORANG MINYAK':'TOYOL')
+      if(!multiple)set(bar.en,state.stilts?'PENANGGAL':oil?'ORANG MINYAK':'TOYOL')
       const dead=!b.hp
       const warning=b.action==='windup' || b.action==='pounce' || b.action==='guard' || b.action==='escape'
       bar.item.classList.toggle('locked',multiple && !dead && index===target)

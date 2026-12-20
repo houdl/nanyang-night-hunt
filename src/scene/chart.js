@@ -1,11 +1,8 @@
 import * as T from 'three'
+import { nightRoute } from '../game/nightRoute.ts'
 import { disposeModel } from './surfaces.js'
 
 // 斜俯视海图。岛屿、建筑、椰林、灯窗和山脊都写入同一批三角面。
-const islands = [
-  [-5,3.38,2.3,1.77], [-.82,2.71,2.57,2.2], [4.31,3.09,2.32,1.74],
-  [5.15,-1.67,2.23,2.24], [.82,-3.54,2.48,2.18], [-4.28,-2.27,2.86,2.33],
-]
 export function archipelago() {
   const positions=[],colors=[]
   let seed=4961
@@ -35,9 +32,10 @@ export function archipelago() {
       side(tip(0,0),tip(.42,.23),tip(.83,-.07),0x91bf71,.68+.32*random(),tip(.42,.13,-.22))
     }
   }
-  function house(x,z,s,roof){
-    const corner=(u,v,t)=>[x+u*s,.28+v*s,z+t*s]
+  function house(x,z,s,roof,lift=0){
+    const corner=(u,v,t)=>[x+u*s,.28+lift+v*s,z+t*s]
     for(const sign of [-1,1]){
+      if(lift) for(const end of [-1,1]) column(x+sign*.43*s,.28,z+end*.34*s,.046,lift,.046,0xbb895c,1,4)
       side(corner(-.5,0,sign*.4),corner(.5,0,sign*.4),corner(.5,.72,sign*.4),0x99634b,.83,corner(-.5,.72,sign*.4))
       side(corner(-.65,.62,sign*.53),corner(.65,.62,sign*.53),corner(.65,1.07,0),roof,sign>0?1:.65,corner(-.65,1.07,0))
       side(corner(sign*.5,0,-.4),corner(sign*.5,0,.4),corner(sign*.5,.72,.4),0x724330,1,corner(sign*.5,.72,-.4))
@@ -45,7 +43,8 @@ export function archipelago() {
       for(const u of [-.32,0,.32]) side(corner(u-.08,.17,.41),corner(u+.08,.17,.41),corner(u+.08,.45,.41),0xffd875,1.6,corner(u-.08,.45,.41))
     }
   }
-  for(const [id,[x,z,rx,rz]] of islands.entries()){
+  for(const [id,{island:[x,z,rx,rz],landmark}] of nightRoute.entries()){
+    const alley=landmark==='alley'
     const contour=Array.from({length:32},(_,i)=> {
       const a=i*Math.PI/16, r=.84+.17*random()+.058*Math.sin(a*4+id)
       return [rx*Math.cos(a)*r,rz*Math.sin(a)*r]
@@ -55,7 +54,7 @@ export function archipelago() {
       side(at(i,.01,1.13),at(i+1,.01,1.13),at(i+1,.02,1),0x208687,.64+.25*random(),at(i,.02,1))
       side(at(i,.02,1),at(i+1,.02,1),at(i+1,.08,.94),0xe6bb72,.67,at(i,.08,.94))
       side(at(i,.08,.94),at(i+1,.08,.94),at(i+1,.28,.84),0x294e47,.6+.5*random(),at(i,.28,.84))
-      side(at(i,.28,.84),at(i+1,.28,.84),[x,.28,z],id===1 ? 0x44757b:0x287465,.68+.26*random())
+      side(at(i,.28,.84),at(i+1,.28,.84),[x,.28,z],alley ? 0x44757b:0x287465,.68+.26*random())
       if(i%3===0) {
         const [u,,v]=at(i,0,1.22+.1*random())
         column(u,.01,v,.08+.08*random(),.14,.039,0x47736c)
@@ -65,23 +64,24 @@ export function archipelago() {
       const a=2.4*i
       const u=x+rx*(.48+.22*random())*Math.sin(a),v=z+rz*.59*Math.cos(a)
       if (v>z && Math.abs(u-x)<1.06) continue
-      if(i%4===0 || id===3) palm(u,v,.4+random()*.59)
+      if(i%4===0) palm(u,v,.4+random()*.59)
       else column(u,.28,v,.26,.33+random()*.46,.07,random()>.5?0x31956a:0x16725b)
     }
-    if(id<3){
-      for(let i=0;i<5;i++) house(x+.56*(i%3-1),z-.26-.56*Math.floor(i/3),id===1?.55:.43,id===1?0xc45268:0xde7b46)
-      if(id===1) for(let i=0;i<3;i++){
+    if(landmark==='market' || alley){
+      for(let i=0;i<5;i++) house(x+.56*(i%3-1),z-.26-.56*Math.floor(i/3),alley ? .55 : .43,alley ? 0xc45268 : 0xde7b46)
+      if(alley) for(let i=0;i<3;i++){
         column(x+.61,.24+.49*i,z-.76,.28,.52,.22,0xe7b16f,1,5)
         column(x+.61,.68+.49*i,z-.76,.47,.29,.06,0xc54c43,1,5)
       }
-    }
-    if(id===4 || id===5){
+    } else if(landmark==='stilts'){
+      for(let i=-1;i<=1;i++) house(x+.84*i,z-.65+.33*Math.abs(i),.64,0xe8a852,.44)
+    } else if(landmark==='lake'){
       for(let i=0;i<4;i++) {
         const peak=i===2 ? 1.65 : .91
-        column(x+i*.57-1,.28,z-.52,.74,peak,.08,0x41857e)
-        column(x+i*.57-1,.28+peak*.72,z-.52,.27,.32*peak,0,0xa8c1a2)
+        column(x+i*.67-1,.28,z-.96,.74,peak,.08,0x41857e)
+        column(x+i*.67-1,.28+peak*.72,z-.96,.27,.32*peak,0,0xa8c1a2)
       }
-      if(id===5) column(x,.285,z+.27,1.16,.018,1.16,0x189eac,.55,16)
+      column(x,.285,z+.22,1.55,.018,1.55,0x189eac,.55,16)
     }
   }
   const geo=new T.BufferGeometry()
@@ -91,11 +91,17 @@ export function archipelago() {
 }
 
 export function chart(canvas, pins) {
-  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true})
   const scene=new T.Scene(),camera=new T.OrthographicCamera(-8,8,5,-5,.1,80)
   camera.position.set(0,20,15)
   camera.lookAt(0,0,0)
   camera.updateMatrixWorld()
+  // WebGL 不可用时，仍然保留各自可点击的地名。
+  nightRoute.forEach(({island:[x,z]},i)=>{
+    const point=new T.Vector3(x,.39,z+.32).project(camera)
+    pins[i].style.left=(point.x+1)*50+'%'
+    pins[i].style.top=(1-point.y)*50+'%'
+  })
+  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true})
   const sea=new T.Mesh(new T.PlaneGeometry(18,14),new T.ShaderMaterial({
     transparent:true,uniforms:{t:{value:0}},
     vertexShader:`varying vec2 v; void main(){v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
@@ -112,20 +118,17 @@ export function chart(canvas, pins) {
   sea.rotation.x=-Math.PI/2
   const ring=new T.Mesh(new T.RingGeometry(.74,.78,56),new T.MeshBasicMaterial({color:0xffce77,transparent:true,depthWrite:false}))
   ring.rotation.x=-Math.PI/2
-  const dots=new T.InstancedMesh(new T.OctahedronGeometry(.044),new T.MeshBasicMaterial({color:0xf4c97b}),60)
+  const steps=16
+  const dots=new T.InstancedMesh(new T.OctahedronGeometry(.044),new T.MeshBasicMaterial({color:0xf4c97b}),(nightRoute.length-1)*(steps-1))
   let n=0
-  islands.forEach(([x,z],i)=>{
-    const point=new T.Vector3(x,.39,z+.32).project(camera)
-    pins[i].style.left=(point.x+1)*50+'%'
-    pins[i].style.top=(1-point.y)*50+'%'
+  nightRoute.forEach(({island:[x,z]},i)=>{
     if(!i)return
-    const [a,b]=islands[i-1]
-    for(let k=1;k<=11;k++){
-      const f=k/12
+    const [a,b]=nightRoute[i-1].island
+    for(let k=1;k<steps;k++){
+      const f=k/steps
       dots.setMatrixAt(n++,new T.Matrix4().makeTranslation(a+(x-a)*f,.36,b+(z-b)*f+.32+.29*Math.sin(f*Math.PI)))
     }
   })
-  dots.count=n
   scene.add(sea,archipelago(),dots,ring)
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   let frame=0,last=-Infinity
@@ -153,7 +156,7 @@ export function chart(canvas, pins) {
   if(!reduced)frame=requestAnimationFrame(animate)
   return {
     select(i){
-      const [x,z]=islands[i]
+      const [x,z]=nightRoute[i].island
       ring.position.set(x,.38,z+.32)
       render(0)
     },

@@ -36,6 +36,19 @@ test('沿用旧版小鬼通关记录，双人胜利不写入单人用时，两�
   assert.equal(readBest(1),13.5)
 })
 
+test('第三关战绩与旧版记录隔离，双人首通不写最佳时间', t => {
+  const bag = new Map([[stageKey,'19'],['nanyang-night-hunt.minyak.v1','21']])
+  withStore(t, { getItem:key => bag.get(key), setItem:(key,value) => bag.set(key,value) })
+  assert.equal(cleared(3),false)
+  markCleared(3)
+  assert.equal(cleared(3),true)
+  assert.equal(readBest(3),null)
+  assert.equal(bag.get('nanyang-night-hunt.cleared.3.v1'),'1')
+  assert.equal(recordWin(54.2,3),54.2)
+  assert.equal(recordWin(55.4,3),54.2)
+  assert.deepEqual([readBest(1),readBest(2),readBest(3)],[19,21,54.2])
+})
+
 test('禁用存储时读取和结算不抛出异常', t => {
   const blocked = () => { throw new Error('unavailable') }
   withStore(t, {getItem: blocked, setItem: blocked})

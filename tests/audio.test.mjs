@@ -22,12 +22,14 @@ function phrase(place, section, start = 0) {
   return notes
 }
 
-test('营地、夜市和雨巷各有乐句，八小节循环，狂暴后提速并加密鼓点', () => {
+test('营地、夜市、雨巷和高脚屋各有乐句，八小节循环，狂暴后提速并加密鼓点', () => {
   const camp = phrase('camp', 'ready')
   assert.ok(camp.some(([, id]) => id === 'flute'))
   assert.ok(!camp.some(([, id]) => id === 'drum'))
   assert.notDeepEqual(phrase('market', 'battle'), phrase('alley', 'battle'))
-  for (const place of ['market', 'alley']) {
+  assert.notDeepEqual(phrase('stilts','battle'),phrase('alley','battle'))
+  assert.notDeepEqual(phrase('stilts','battle'),phrase('market','battle'))
+  for (const place of ['market', 'alley', 'stilts']) {
     const drums = section => phrase(place, section).filter(([, id]) => id === 'drum').length
     assert.deepEqual(phrase(place, 'battle', 64), phrase(place, 'battle'))
     assert.equal(drums('ready'), 0)

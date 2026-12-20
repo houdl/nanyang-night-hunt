@@ -6,6 +6,8 @@ import { duplexPair } from 'node:stream'
 import { setImmediate as flush } from 'node:timers/promises'
 import { WebSocket } from 'ws'
 import { attachCoop, inviteOrigin } from '../server/network.mjs'
+import { allyInput } from '../src/game/combat.ts'
+import { fromMySeat } from '../src/game/duo.ts'
 
 const origin = 'http://localhost:4173'
 
@@ -141,6 +143,56 @@ test('合击双圈亮起时断线，重连保留落点与剩余时间，接招�
   assert.deepEqual(host.last('room'),guest.last('room'))
   host.send('leave')
   await flush()
+  await Promise.all([guest.drop(),host.drop()])
+})
+
+test('WebSocket 双端各自按月印分工，轮换点灯后结算，双确认再战重置机关', async t => {
+  t.mock.timers.enable({apis:['Date','setInterval'],now:1000})
+  t.mock.method(performance,'now',()=>Date.now())
+  const connect=service(t)
+  const host=await connect(), guest=await connect()
+  host.send('create',{stage:3,character:{profession:'pendekar'}})
+  await flush()
+  guest.send('join',{code:host.last('seat').code,character:{profession:'ranger'}})
+  await flush()
+  host.send('start')
+  await flush()
+  for(const peer of [host,guest])peer.send('ready')
+  await flush()
+  const initial=host.last('frame').state
+  assert.equal(host.last('room').stage,3)
+  for(let seq=0;seq<20*100 && host.last('frame').state.status==='playing';seq++) {
+    for(const peer of [host,guest]) {
+      const {round,state}=peer.last('frame')
+      const view=fromMySeat(structuredClone(state),peer.last('seat').seat)
+      peer.send('input',{seq,round,input:allyInput(view,0)})
+    }
+    await flush()
+    t.mock.timers.tick(50)
+    await flush()
+    assert.deepEqual(host.last('frame'),guest.last('frame'))
+  }
+  assert.equal(host.last('frame').state.status,'won')
+  assert.deepEqual(host.last('room'),guest.last('room'))
+  const lamps=host.messages.flatMap(m=>m.state?.events.filter(e=>e.type==='lamp')??[])
+  assert.deepEqual(lamps.slice(0,2).map(e=>e.seat),[1,0])
+  host.send('next')
+  guest.send('next')
+  await flush()
+  assert.equal(host.last('room').stage,3)
+  assert.deepEqual(host.last('room').next,[false,false])
+  host.send('retry')
+  await flush()
+  assert.equal(guest.last('room').phase,'settled')
+  guest.send('retry')
+  await flush()
+  assert.equal(host.last('room').phase,'ready')
+  assert.equal(host.last('frame').round,2)
+  assert.deepEqual(host.last('frame').state,initial)
+  assert.deepEqual(host.last('frame'),guest.last('frame'))
+  host.send('leave')
+  await flush()
+  assert.equal(guest.last('closed').type,'closed')
   await Promise.all([guest.drop(),host.drop()])
 })
 

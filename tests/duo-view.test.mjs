@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDuoBattle } from '../src/game/combat.ts'
+import { createDuoBattle, createStiltBattle } from '../src/game/combat.ts'
 import { fromMySeat, tweenBattle } from '../src/game/duo.ts'
 
 test('两端以自身为主角显示受击、锁定与能量球，看到相同的 Boss 和全队结果', () => {
@@ -33,6 +33,21 @@ test('两端以自身为主角显示受击、锁定与能量球，看到相同�
   assert.equal(guest.player.targetBoss,host.partner.targetBoss)
   assert.equal(guest.twin.x,host.twin.x)
   assert.deepEqual(guest.events.map(e=>e.seat),[0,1,undefined])
+})
+
+test('高脚屋月印与首领锁定一起换算，客席能看到自己的点灯事件，灯与躯体位置一致',()=>{
+  const s=createStiltBattle('bomoh','ranger')
+  for(const marked of [0,1]) {
+    s.stilts.marked=s.boss.targetSeat=marked
+    s.stilts.light=.4
+    s.events=[{type:'lamp',target:'player',seat:1-marked,...s.stilts.lamp}]
+    const host=fromMySeat(structuredClone(s),0)
+    const guest=fromMySeat(structuredClone(s),1)
+    assert.deepEqual(host,s)
+    assert.deepEqual(guest.stilts,{...host.stilts,marked:1-marked})
+    assert.equal(guest.stilts.marked,guest.boss.targetSeat)
+    assert.deepEqual(guest.events,[{...s.events[0],seat:marked}])
+  }
 })
 
 test('插值沿最短方向旋转，已破幻影不重现，数值只取新快照', () => {

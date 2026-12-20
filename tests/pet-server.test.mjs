@@ -214,16 +214,21 @@ test('最长合法摘要均可传送，只有双宠接口扩大正文上限，�
     dodges:99,ward:false,weak:false,history,team:{kind:'ranger',move:'feathers',same:false,tactic:null}}
   const base={job,gap:99,travel:99,dodges:99,hits:99,attacks:99,hurt:99,history}
   const oil={...base,stage:2,side:99,approach:99,slips:99,sand:false,oily:false,rage:false}
+  const head={...base,stage:3,cycle:99,bodyGap:99,lampGap:99,rage:false,planning:false}
+  const villagePets={...pets,stage:3,stiltRole:'strike'}
+  const companion={stage:3,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,hits:99,hurt:99,
+    cycle:99,lampGap:99,weak:false,rage:false,targeted:false,phase:'exposed'}
   const toyol={...base,stage:1,phase:2,misses:99,retreats:99,intercepts:99}
   const twins={...toyol,team:{self:1,playerGap:21.9,allyAction:'windup',allyMove:'pounce',allyNext:'pounce'}}
   const ally={stage:2,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,ropeCd:99,hits:99,hurt:99,slips:99,
     sand:false,weak:false,rage:false,targeted:false,move:'return'}
   assert.ok(Buffer.byteLength(JSON.stringify(pets))>256)
   assert.equal(await planner.boss(twins),0)
-  for(const [path,payload] of [['/api/pet/order',pets],['/api/boss/order',oil],['/api/boss/order',toyol],[allyPath,ally]]) {
+  for(const [path,payload] of [['/api/pet/order',pets],['/api/boss/order',oil],['/api/boss/order',toyol],[allyPath,ally],
+    ['/api/pet/order',villagePets],['/api/boss/order',head],[allyPath,companion]]) {
     const size=Buffer.byteLength(JSON.stringify(payload))
     assert.deepEqual(await post(api,payload,{'content-length':String(size)},path),[200,'{"choice":0}'])
-    const limit=path==='/api/pet/order' ? 288 : 256
+    const limit=path==='/api/pet/order' ? 320 : 256
     assert.deepEqual(await post(api,payload,{'content-length':String(limit+1)},path),[413,''])
     assert.deepEqual(await post(api,{...payload,extra:'x'.repeat(limit)}, {},path),[413,''])
   }

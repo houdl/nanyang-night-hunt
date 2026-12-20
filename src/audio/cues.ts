@@ -104,6 +104,10 @@ export function combatCues(play:PlayEffect) {
       const side=pan(victim)
       const at=e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : e.target==='boss' ? side : pan(actor)
       switch (e.type) {
+        case 'lamp':
+          play('ward',at,.75,1.24)
+          play('summon',at,.48,1.04)
+          break
         case 'ability': {
           const sound=e.ability && abilitySounds[e.ability]
           if (e.ability==='fire' && actor.charged) play('kindle',at,1.14*gain,.74)
