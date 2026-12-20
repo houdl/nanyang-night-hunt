@@ -206,7 +206,7 @@ const bossView={stage:1,job:'ranger',gap:3,travel:7,dodges:2,hits:8,attacks:4,hu
 const allyView={stage:2,job:'healer',mate:'ranger',hp:100,allyHp:42,gap:6,mateGap:4,ropeCd:2,hits:3,hurt:1,
   slips:1,sand:false,weak:false,rage:true,targeted:true,move:'return'}
 const allyPath='/api/ally/order'
-test('最长合法摘要均可传送，只有双宠接口扩大正文上限，双鬼配合仍由房间直传',async()=>{
+test('最长合法摘要均可传送，双宠和首领接口支持组队摘要，双鬼配合仍由房间直传',async()=>{
   const planner=petPlanner(model,async()=>answer('{"choice":0}'))
   const api=petMiddleware(planner)
   const job='pendekar',history=Array(6).fill(99)
@@ -215,9 +215,16 @@ test('最长合法摘要均可传送，只有双宠接口扩大正文上限，�
   const base={job,gap:99,travel:99,dodges:99,hits:99,attacks:99,hurt:99,history}
   const oil={...base,stage:2,side:99,approach:99,slips:99,sand:false,oily:false,rage:false}
   const head={...base,stage:3,cycle:99,bodyGap:99,lampGap:99,rage:false,planning:false}
+  const haunt={...head,pairGap:99,recent:['thread','walker']}
   const villagePets={...pets,stage:3,stiltRole:'strike'}
+  const lakePets={...pets,stage:4}
+  const dragon={...base,stage:4,cycle:3,broken:12,pairGap:20,casts:99,rage:true,radius:10,heals:99,petHits:99,
+    partner:job,partnerGap:21,partnerDodges:99,recent:['mirror','vortex']}
+  const lakeAlly={stage:4,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,hits:99,hurt:99,
+    cycle:3,broken:12,weak:false,rage:true,targeted:false,phase:'rage'}
   const companion={stage:3,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,hits:99,hurt:99,
     cycle:99,lampGap:99,weak:false,rage:false,targeted:false,phase:'exposed'}
+  const rescuer={...companion,phase:'hunt',move:'thread',aimed:false,lit:false}
   const toyol={...base,stage:1,phase:2,misses:99,retreats:99,intercepts:99}
   const twins={...toyol,team:{self:1,playerGap:21.9,allyAction:'windup',allyMove:'pounce',allyNext:'pounce'}}
   const ally={stage:2,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,ropeCd:99,hits:99,hurt:99,slips:99,
@@ -225,13 +232,47 @@ test('最长合法摘要均可传送，只有双宠接口扩大正文上限，�
   assert.ok(Buffer.byteLength(JSON.stringify(pets))>256)
   assert.equal(await planner.boss(twins),0)
   for(const [path,payload] of [['/api/pet/order',pets],['/api/boss/order',oil],['/api/boss/order',toyol],[allyPath,ally],
-    ['/api/pet/order',villagePets],['/api/boss/order',head],[allyPath,companion]]) {
+    ['/api/pet/order',villagePets],['/api/boss/order',head],[allyPath,companion],
+    ['/api/boss/order',haunt],[allyPath,rescuer],
+    ['/api/pet/order',lakePets],['/api/boss/order',dragon],[allyPath,lakeAlly]]) {
     const size=Buffer.byteLength(JSON.stringify(payload))
     assert.deepEqual(await post(api,payload,{'content-length':String(size)},path),[200,'{"choice":0}'])
-    const limit=path==='/api/pet/order' ? 320 : 256
+    const limit=path==='/api/pet/order' || path==='/api/boss/order' ? 320 : 256
     assert.deepEqual(await post(api,payload,{'content-length':String(limit+1)},path),[413,''])
     assert.deepEqual(await post(api,{...payload,extra:'x'.repeat(limit)}, {},path),[413,''])
   }
+})
+
+test('飞头降起手、队友应对和近期招式分别校验，新的战况不能命中旧缓存',async()=>{
+  const prompts=[]
+  const planner=petPlanner(model,async(_,req)=>{
+    const messages=JSON.parse(req.body).messages
+    prompts.push({system:messages[0].content,...JSON.parse(messages[1].content)})
+    return answer('{"choice":1}')
+  })
+  const api=petMiddleware(planner)
+  const head={...bossView,stage:3,cycle:2,bodyGap:5,lampGap:2,rage:false,planning:false,pairGap:8,recent:['gaze','night']}
+  const companion={stage:3,job:'healer',mate:'ranger',hp:94,allyHp:36,gap:4,mateGap:8,hits:1,hurt:2,
+    cycle:2,lampGap:3,weak:false,rage:false,targeted:false,phase:'hunt',move:'thread',aimed:false,lit:false}
+  for(const change of [{},{},{pairGap:5},{recent:['wisps','leech']}])assert.equal(await planner.boss({...head,...change}),1)
+  assert.equal(prompts.length,3)
+  assert.deepEqual(prompts[0].choices.map(c=>c.招式),['血丝缠绕','摄魂凝视','鬼火追魂'])
+  assert.deepEqual(prompts[0].近期招式,['摄魂凝视','百鬼夜行'])
+  assert.equal(prompts[1].两人间距米,5)
+  assert.doesNotMatch(prompts[0].system,/重砸|噬灵环|爪击/)
+  for(const change of [{},{},{move:'ritual'},{aimed:true},{lit:true}])assert.equal(await planner.ally({...companion,...change}),1)
+  assert.equal(prompts.length,7)
+  assert.equal(prompts[3].当前招式,'血丝缠绕')
+  assert.equal(prompts[4].当前招式,'血祭重生')
+  assert.equal(prompts[5].自己是目标,true)
+  assert.equal(prompts[6].引魂灯已点亮,true)
+  for(const change of [{recent:['slam']},{recent:['gaze','night','thread']},{recent:[['walker']]},
+    {pairGap:-1},{pairGap:24},{pairGap:undefined},{recent:undefined}])
+    assert.deepEqual(await post(api,{...head,...change},{},'/api/boss/order'),[400,''])
+  for(const change of [{move:'claws'},{move:'toString'},{move:['thread']},{aimed:1},{lit:undefined},
+    {move:'idle',aimed:true},{phase:'return'}])
+    assert.deepEqual(await post(api,{...companion,...change},{},allyPath),[400,''])
+  assert.equal(prompts.length,7)
 })
 
 function reply(usage,content='{"choice":0}',finish_reason='stop',status=200) {
@@ -466,7 +507,7 @@ test('第二关 AI 队友只选战术，分清两人的职业与生命，逐项�
   assert.deepEqual(await metered(api,allyPath,allyView),[200,'{"choice":2}',{source:'model',total:34}])
 })
 
-test('AI 队友拒绝任何缺项、额外字段和非第二关输入，离线或建议无效时保留本地判断',async()=>{
+test('AI 队友拒绝任何缺项、额外字段和关卡不匹配的输入，离线或建议无效时保留本地判断',async()=>{
   let calls=0
   const planner=petPlanner(model,async()=>{calls++;return reply({total_tokens:16},'{"choice":3}')})
   const api=petMiddleware(planner)

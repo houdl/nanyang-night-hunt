@@ -5,6 +5,7 @@ const seconds = {
   cackle: .74, slide: .76, sand: .64, slip: .52, warning: .45, rage: .88, splash: .58,
   kindle:.33, blowpipe:.21, seed:.29, vines:.48, lightning:.84, bloom:.69, ward:.65,
   vanish:.56, blink:.39, block:.32, burst:.57,
+  thread:.62, leech:.66, gaze:.86, night:.95, walker:.72, wisps:.73, ritual:.92,
 } as const
 export type Effect = keyof typeof seconds
 
@@ -99,6 +100,50 @@ export function foley(id: Effect, rate: number): Float32Array {
   }
 
   switch (id) {
+    // 飞头降蓄力。由绷紧的弦、脉搏、偏音铜铃、远处回声、木板脚步、三点鬼火和血祭低吟辨招。
+    case 'thread':
+      noise(0,.41,.38,370,1830,.68,2)
+      for (const [i,hz] of [247,370,554].entries()) {
+        ring(i*.08,.43,.59,hz,-159)
+        ring(i*.08,.26,.21,hz*2.11,-214)
+      }
+      break
+    case 'leech':
+      noise(0,.58,.36,190,835,.46,3)
+      for (const t of [0,.38]) {
+        thump(t,.25,.74,74)
+        thump(t+.096,.18,.54,93)
+      }
+      break
+    case 'gaze':
+      for (const hz of [493,499,738])ring(0,.84,.38,hz,-64)
+      noise(.03,.77,.32,670,1980,.53,4)
+      ring(.33,.53,.57,985,22)
+      break
+    case 'night':
+      noise(0,.94,.39,1640,190,.28,1.85)
+      voice(.11,.59,.48,257,652)
+      voice(.24,.68,.46,189,565)
+      break
+    case 'walker':
+      for (const t of [0,.32]) {
+        thump(t,.39,.83,t?87:103)
+        ring(t+.014,.31,.37,288,98)
+        noise(t+.047,.27,.42,970,342,.06,1.6)
+      }
+      break
+    case 'wisps':
+      for (const [i,hz] of [293,440,587].entries()) {
+        noise(i*.16,.39,.46,240,1420,.28,3)
+        add(i*.16,.38,(t,u)=>.34*sin(Math.PI*u)**2*sin(tau*t*hz*(1-.42*u)))
+      }
+      break
+    case 'ritual':
+      ring(0,.88,.53,147,69)
+      ring(.01,.82,.46,218,86)
+      voice(.025,.89,.8,145,458)
+      thump(.49,.41,.58,66)
+      break
     case 'vanish':
       // 闪现前的吸气和上行泛音，在落点爆发前短暂收静。
       noise(0,.49,.7,310,2440,.78,3)

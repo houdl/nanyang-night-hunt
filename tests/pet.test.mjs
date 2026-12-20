@@ -243,13 +243,13 @@ test('接战建议只领悟一次，刷新后立即复用，独立记录同职�
   next.dispose()
 })
 
-test('战术册每职业按三关分为 4 + 3 + 3 项，剑客扑击训练和远程挡盾均可单人触发',async()=>{
+test('战术册每职业按四关分为 4 + 3 + 3 + 3 项，剑客扑击训练和远程挡盾均可单人触发',async()=>{
   for(const job of Object.keys(petNames)) {
     const book=petMemory(testStore())
     const rows=book.list(job,job)
-    assert.deepEqual(rows.map(item=>item.stage),[1,1,1,1,2,2,2,3,3,3])
+    assert.deepEqual(rows.map(item=>item.stage),[1,1,1,1,2,2,2,3,3,3,4,4,4])
     const suggestions=rows.flatMap(tactics)
-    assert.equal(new Set(suggestions).size,30)
+    assert.equal(new Set(suggestions).size,39)
     const special=job==='pendekar'?'parry':'ward'
     assert.equal(rows[1].situation,special)
     const state=createBattle({job})
@@ -261,7 +261,7 @@ test('战术册每职业按三关分为 4 + 3 + 3 项，剑客扑击训练和远
     await flush()
     assert.equal(book.list(job,job)[1].text,tactics(rows[1])[0])
     for(const row of rows) assert.equal(book.learn(job,row,2),row.situation!==special)
-    assert.equal(book.list(job,job).filter(item=>item.text).length,10)
+    assert.equal(book.list(job,job).filter(item=>item.text).length,13)
     guide.dispose()
   }
 })

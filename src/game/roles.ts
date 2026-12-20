@@ -33,6 +33,9 @@ export type Field = Owned & {
   kind:FieldKind, radius:number, remaining:number, pulse:number
 }
 type Effects = {
+  dragonHidden:(s:Battle)=>boolean
+  mirrorStrike:(s:Battle,p:Player)=>boolean
+  mirrorTarget:(s:Battle,p:Player)=>Point
   emit:(s:Battle, p:Player, event:BattleEvent, b?:Boss)=>void
   hurt:(s:Battle, p:Player, b:Boss, damage:number, stagger:number, ability:Ability)=>void
   shatter:(s:Battle, p:Player, radius:number, center:Point)=>boolean
@@ -73,6 +76,12 @@ export function cast(s:Battle,p:Player,b:Boss,fx:Effects) {
     type:'ability', ability, x:at.x, z:at.z, target:'player',
   },b)
   const basic=p.action==='attack'
+  const targeted=basic || job==='bomoh' || (job==='ranger' && p.action==='castE')
+  if(targeted && s.lake && fx.dragonHidden(s) && !fx.mirrorStrike(s,p)) {
+    const focus=fx.mirrorTarget(s,p)
+    fx.emit(s,p,{type:'block',target:'boss',x:focus.x,z:focus.z},b)
+    return
+  }
   if(basic || (job==='ranger' && p.action==='castE')) {
     const shade=basic ? nearestShade(s,p) : undefined
     const target=shade ?? b, distance=gap(target,p)
@@ -112,7 +121,9 @@ export function cast(s:Battle,p:Player,b:Boss,fx:Effects) {
 
 // 穿盾距离以发射点为准。格挡发生在命中前，挡下的弹体不回能、不施加标记或毒伤。
 function blocked(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
-  if(!b.ward || Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)<=KITS.pendekar.range) return false
+  const decoy=s.lake && fx.dragonHidden(s) && !fx.mirrorStrike(s,p)
+  const guarded=b.ward && Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)>KITS.pendekar.range
+  if(!decoy && !guarded)return false
   fx.emit(s,p,{type:'block',target:'boss',x:b.x,z:b.z,ability:shot.kind},b)
   return true
 }
@@ -136,7 +147,7 @@ function hitBasic(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
     s.fields.push({kind:'venom',id:s.nextId++,seat:shot.seat,x:b.x,z:b.z,duration,radius,remaining:duration,pulse:1})
   }
   // 同一只小鬼在短时间内连续挨远射才开盾，失衡与逃跑时仍可追击。
-  if(!s.stilts && !isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
+  if(!s.stilts && !s.lake && !isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
      Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)>3.5) {
     b.rangedHits++
     b.hitWindow=2

@@ -5,7 +5,8 @@ import { petFor, petNames } from '../game/petPlans'
 import { symbols } from './skills'
 import type { Stage } from '../game/progress'
 import type { Battle } from '../game/combat'
-import { fromMySeat } from '../game/duo'
+import { fromMySeat, readInvitation, roomInvitation } from '../game/duo'
+import { nightRoute } from '../game/nightRoute'
 import type { Party, Room, Seat } from '../game/duo'
 import type { AgentUsage } from '../game/agentUsage'
 import './party.css'
@@ -85,11 +86,14 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     stage=id
     pursuit=id===1 && linked
     dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=pursuit?'两关联战　·　夜市追入雨巷':
-      id===3?'第三关　·　高脚屋':
-      id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
-    entry.querySelector('p')!.textContent=pursuit?'打伤援军，追击逃跑的小鬼，两关合计用时':
-      id===3?'一人引开飞头，一人点亮引魂灯，回返时集火':
-      id===2?'拉绳铺沙，合力讨伐油鬼仔':'合力迎战金瞳、紫瞳两只小鬼'
+      '第'+'一二三四'[id-1]+'关　·　'+nightRoute[id-1].name
+    const brief={
+      1:'合力迎战金瞳、紫瞳两只小鬼',
+      2:'拉绳铺沙，合力讨伐油鬼仔',
+      3:'引开飞头，搭档点灯。普攻断血丝，合体后集火',
+      4:'穿过浪墙，认出倒影，联手打断灭世',
+    }
+    entry.querySelector('p')!.textContent=pursuit?'打伤援军，追击逃跑的小鬼，两关合计用时':brief[id]
   }
 
   function busy(pending:boolean) {
@@ -160,7 +164,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     })
     const invite = byId('invite-info')
     invite.hidden = !owner || !!room.characters[1]
-    link.value = (host || location.origin)+'/?room='+party.code+(room.pursuit?'&pursuit=1':room.stage===1?'':'&stage='+room.stage)
+    link.value = roomInvitation(host || location.origin,party.code,room)
     invite.querySelector('label')!.textContent = !host ? '仅限本机，另开一个标签页即可联调' :
       location.protocol === 'https:' ? '将邀请链接发给队友' : '将链接发给同一网络的伙伴'
     byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
@@ -288,14 +292,13 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   }
   open.onclick = () => inviteTo(1)
   const url = new URL(location.href)
-  const invite = url.searchParams.get('room')
+  const invite = readInvitation(url.searchParams)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  if (web && invite && /^\d{6}$/.test(invite)) {
-    const id=url.searchParams.get('stage')
-    showStage(id==='3'?3:id==='2'?2:1,url.searchParams.get('pursuit')==='1')
+  if (web && invite) {
+    showStage(invite.stage,invite.pursuit)
     url.searchParams.delete('pursuit')
     url.searchParams.delete('stage')
-    code.value=invite
+    code.value=invite.code
     url.searchParams.delete('room')
     history.replaceState(null,'',url)
     menu()

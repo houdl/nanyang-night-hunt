@@ -146,11 +146,12 @@ test('合击双圈亮起时断线，重连保留落点与剩余时间，接招�
   await Promise.all([guest.drop(),host.drop()])
 })
 
-test('WebSocket 双端各自按月印分工，轮换点灯后结算，双确认再战重置机关', async t => {
+test('WebSocket 双端轮换点灯，血丝、行尸、鬼火期间重连后继续，双确认再战重置机关', async t => {
   t.mock.timers.enable({apis:['Date','setInterval'],now:1000})
   t.mock.method(performance,'now',()=>Date.now())
   const connect=service(t)
-  const host=await connect(), guest=await connect()
+  const host=await connect()
+  let guest=await connect()
   host.send('create',{stage:3,character:{profession:'pendekar'}})
   await flush()
   guest.send('join',{code:host.last('seat').code,character:{profession:'ranger'}})
@@ -161,7 +162,27 @@ test('WebSocket 双端各自按月印分工，轮换点灯后结算，双确认�
   await flush()
   const initial=host.last('frame').state
   assert.equal(host.last('room').stage,3)
+  const resumed=new Set()
   for(let seq=0;seq<20*100 && host.last('frame').state.status==='playing';seq++) {
+    const current=host.last('frame').state
+    const cast=current.stilts.cast
+    if(cast && current.boss.action==='pounce' && ['thread','walker','wisps'].includes(cast.move) &&
+        !resumed.has(cast.move)) {
+      const {code,token}=guest.last('seat')
+      await guest.drop()
+      // 断开时服务端立即补发最后的模拟步，最多比上一帧多两步。
+      const frozen=host.last('frame').state
+      assert.equal(frozen.stilts.cast.move,cast.move)
+      assert.ok(frozen.time-current.time<=2/60+1e-9)
+      t.mock.timers.tick(900)
+      await flush()
+      assert.deepEqual(host.last('frame').state,frozen)
+      guest=await connect()
+      guest.send('resume',{code,token})
+      await flush()
+      assert.deepEqual(guest.last('frame').state,{...frozen,events:[]})
+      resumed.add(cast.move)
+    }
     for(const peer of [host,guest]) {
       const {round,state}=peer.last('frame')
       const view=fromMySeat(structuredClone(state),peer.last('seat').seat)
@@ -174,13 +195,11 @@ test('WebSocket 双端各自按月印分工，轮换点灯后结算，双确认�
   }
   assert.equal(host.last('frame').state.status,'won')
   assert.deepEqual(host.last('room'),guest.last('room'))
+  assert.deepEqual([...resumed].sort(),['thread','walker','wisps'])
+  const moves=host.messages.flatMap(m=>m.state?.events.filter(e=>e.type==='hauntCast').map(e=>e.hauntMove)??[])
+  assert.equal(new Set(moves).size,7)
   const lamps=host.messages.flatMap(m=>m.state?.events.filter(e=>e.type==='lamp')??[])
   assert.deepEqual(lamps.slice(0,2).map(e=>e.seat),[1,0])
-  host.send('next')
-  guest.send('next')
-  await flush()
-  assert.equal(host.last('room').stage,3)
-  assert.deepEqual(host.last('room').next,[false,false])
   host.send('retry')
   await flush()
   assert.equal(guest.last('room').phase,'settled')
@@ -193,6 +212,103 @@ test('WebSocket 双端各自按月印分工，轮换点灯后结算，双确认�
   host.send('leave')
   await flush()
   assert.equal(guest.last('closed').type,'closed')
+  await Promise.all([guest.drop(),host.drop()])
+})
+
+test('WebSocket 直开珍尼湖，浪墙、龙影、灭世、合击期间断线重连，两端同步且只结算一次，终关仅可再战',async t=>{
+  t.mock.timers.enable({apis:['Date','setInterval'],now:1000})
+  t.mock.method(performance,'now',()=>Date.now())
+  const connect=service(t)
+  const host=await connect()
+  let guest=await connect()
+  host.send('create',{stage:4,character:{profession:'pendekar'}})
+  await flush()
+  const {code}=host.last('seat')
+  guest.send('join',{code,character:{profession:'ranger'}})
+  await flush()
+  host.send('start')
+  await flush()
+  for(const peer of [host,guest])peer.send('ready')
+  await flush()
+  const state=()=>host.last('frame').state
+  const initial=state()
+  let resumed=false
+  const resumedSkills=new Set()
+  assert.equal(guest.last('room').stage,4)
+  assert.equal(initial.lake.phase,'hunt')
+  for(let seq=0;seq<20*120 && state().status==='playing';seq++) {
+    const {lake,boss}=state()
+    const move=lake.move
+    const freeze=move==='wave' && boss.action==='pounce' && boss.progress>.4 ||
+      move==='mirror' && boss.action==='windup' || move==='doom' && boss.action==='windup' && lake.meter>0
+    if(freeze && !resumedSkills.has(move)){
+      const {token}=guest.last('seat')
+      await guest.drop()
+      const paused=state()
+      t.mock.timers.tick(850)
+      await flush()
+      assert.deepEqual(state(),paused)
+      guest=await connect()
+      guest.send('resume',{code,token})
+      await flush()
+      // 断线前已经结算的命中事件不能重播，技能进度和每人贡献都必须保留。
+      assert.deepEqual(guest.last('frame').state,{...paused,events:[]})
+      assert.deepEqual(host.last('frame'),guest.last('frame'))
+      resumedSkills.add(move)
+    }
+    if(!resumed && state().lake.ready[0]) {
+      const {token}=guest.last('seat')
+      await guest.drop()
+      const paused=state()
+      assert.equal(paused.lake.phase,'finish')
+      assert.deepEqual(paused.lake.ready,[true,false])
+      t.mock.timers.tick(1700)
+      await flush()
+      guest=await connect()
+      guest.send('resume',{code,token})
+      await flush()
+      assert.deepEqual(guest.last('frame').state,{...paused,events:[]})
+      assert.deepEqual(host.last('frame'),guest.last('frame'))
+      resumed=true
+    }
+    for(const peer of [host,guest]) {
+      const {round,state}=peer.last('frame')
+      const view=fromMySeat(structuredClone(state),peer.last('seat').seat)
+      const input=allyInput(view,0)
+      if(state.lake.phase==='finish')input.interact=peer===host || resumed
+      peer.send('input',{seq,round,input})
+    }
+    await flush()
+    t.mock.timers.tick(50)
+    await flush()
+    assert.deepEqual(host.last('frame'),guest.last('frame'))
+  }
+  assert.ok(resumed)
+  assert.deepEqual([...resumedSkills],['wave','mirror','doom'])
+  assert.equal(state().lake.combined,true)
+  assert.equal(state().status,'won')
+  assert.deepEqual(host.last('room'),guest.last('room'))
+  const events=host.messages.flatMap(m=>m.state?.events??[])
+  assert.deepEqual(events.filter(e=>e.type==='resonate').map(e=>e.seat),[0,1])
+  assert.deepEqual(events.filter(e=>['dragonPhase','rage'].includes(e.type)).map(e=>e.type),['dragonPhase','rage'])
+  assert.ok(state().lake.broken.length>0)
+  assert.equal(events.filter(e=>e.type==='collapse').length,state().lake.broken.length)
+  for(const type of ['finalRage','finish','won'])assert.equal(events.filter(e=>e.type===type).length,1)
+  for(const p of [host,guest])p.send('next')
+  await flush()
+  assert.deepEqual(host.last('room').next,[false,false])
+  assert.equal(host.last('room').stage,4)
+  host.send('retry')
+  await flush()
+  assert.equal(guest.last('room').phase,'settled')
+  guest.send('retry')
+  await flush()
+  assert.equal(host.last('room').phase,'ready')
+  assert.equal(host.last('frame').round,2)
+  assert.deepEqual(host.last('frame').state,initial)
+  assert.deepEqual(host.last('frame'),guest.last('frame'))
+  host.send('leave')
+  await flush()
   await Promise.all([guest.drop(),host.drop()])
 })
 

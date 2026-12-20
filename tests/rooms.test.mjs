@@ -617,18 +617,18 @@ function playTogether(a,b,tick) {
   }
 }
 
-test('只可创建已开放的关卡，不能用预览编号或字符串进入其他关卡',()=>{
+test('仅开放四关，非法编号或字符串不能进入其他关卡',()=>{
   const {a}=session()
-  for(const stage of [0,'3',4,1.5,null]) {
+  for(const stage of [0,'3','4',5,1.5,null]) {
     a.command('create',{stage})
     assert.match(a.last('error').message,/尚未开放/)
     assert.equal(a.seat,undefined)
   }
-  a.command('create',{stage:3})
-  assert.equal(a.room.stage,3)
+  a.command('create',{stage:4})
+  assert.equal(a.room.stage,4)
 })
 
-test('雨巷普通房和联战房胜利后均可双确认进入高脚屋，沿用原席位，清空联战和旧输入',()=>{
+test('雨巷普通房和联战房均可双确认接连打到高脚屋和珍尼湖，沿用原席位和本趟战绩',()=>{
   for(const pursuit of [false,true]) {
     const {a,b,tick,peer}=session()
     a.command('create',{stage:pursuit?1:2,pursuit,character:{profession:'pendekar',skin:0,cloth:2}})
@@ -681,7 +681,83 @@ test('雨巷普通房和联战房胜利后均可双确认进入高脚屋，沿�
     assert.equal(a.room.phase,'ready')
     back.input(1,{interact:true})
     assert.equal(a.room.phase,'active')
+    playTogether(a,back,tick)
+    assert.equal(a.state.status,'won')
+    const throughStilts=[...a.state.tour.times,a.state.time]
+    assert.equal(throughStilts.length,pursuit?3:2)
+    const toLake=a.room.round
+    a.command('next',{round:toLake})
+    back.command('next',{round})
+    assert.equal(a.room.stage,3)
+    assert.deepEqual(back.room.next,[true,false])
+    back.command('next',{round:toLake})
+    assert.deepEqual([a.room.stage,a.room.round,a.room.phase],[4,toLake+1,'intro'])
+    assert.deepEqual(a.room.characters,initial)
+    assert.deepEqual([a.seat.code,a.seat.seat,back.seat.code,back.seat.seat],[code,0,code,1])
+    assert.deepEqual(a.state.tour.times,throughStilts)
+    assert.equal(a.state.time,0)
+    assert.equal(a.state.stilts,undefined)
+    assert.equal(a.state.boss.kind,'naga')
+    assert.equal(a.state.lake.phase,'hunt')
+    const start=a.state
+    assert.deepEqual(back.state,start)
+    a.command('ready')
+    back.command('ready')
+    playTogether(a,back,tick)
+    assert.equal(a.state.status,'won')
+    assert.equal(a.state.boss.hp,0)
+    assert.equal(a.state.lake.combined,undefined)
+    assert.deepEqual(a.state.lake.ready,[false,false])
+    assert.deepEqual(a.state.tour.current.map(row=>row.assists),[0,0])
+    assert.equal(a.state.tour.current.reduce((sum,row)=>sum+row.damage+row.pet,0),a.state.boss.maxHp)
+    assert.deepEqual(a.state.tour.times,throughStilts)
+    assert.deepEqual(a.state,back.state)
+    for(const p of [a,back])p.command('next')
+    assert.equal(a.room.stage,4)
+    assert.deepEqual(a.room.next,[false,false])
+    for(const p of [a,back])p.command('retry')
+    assert.deepEqual(a.state,start)
+    assert.deepEqual(back.state,start)
   }
+})
+
+test('直开珍尼湖，开场掉线需重新确认，巨龙攻势与碎岸状态在断线期间冻结',()=>{
+  const {a,b,peer,tick}=session()
+  a.command('create',{stage:4,pursuit:true})
+  b.command('join',{code:a.seat.code,stage:2})
+  a.command('start')
+  assert.equal(a.room.stage,4)
+  assert.equal(a.room.pursuit,undefined)
+  assert.deepEqual(a.state.tour.times,[])
+  const {code,token}=b.seat
+  b.command('ready')
+  b.disconnect()
+  a.command('ready')
+  assert.equal(a.room.phase,'intro')
+  const back=peer()
+  back.command('resume',{code,token})
+  back.command('ready')
+  assert.equal(a.room.phase,'ready')
+  back.input(0,{interact:true,lake:{phase:'finish',ready:[true,true]}})
+  tick(6)
+  assert.equal(a.room.phase,'active')
+  assert.equal(a.state.lake.phase,'hunt')
+  assert.deepEqual(a.state.lake.ready,[false,false])
+  assert.ok(a.state.lake.broken.length===0)
+  back.disconnect()
+  const paused=a.state
+  a.input(2,{interact:true})
+  tick(29*60)
+  assert.deepEqual(a.state,paused)
+  const resumed=peer()
+  resumed.command('resume',{code,token:back.seat.token})
+  assert.deepEqual(resumed.state,paused)
+  tick(3)
+  assert.ok(a.state.time>paused.time)
+  assert.deepEqual(resumed.state,a.state)
+  resumed.disconnect()
+  tick(30*60+1)
+  assert.match(a.last('closed').message,/重连/)
 })
 
 test('高脚屋开战等双方就绪，点灯中掉线会冻结机关，重连后延续这一轮并交换月印',()=>{
@@ -727,7 +803,7 @@ test('高脚屋开战等双方就绪，点灯中掉线会冻结机关，重连�
   const back=peer()
   back.command('resume',{code,token:lighter.seat.token})
   assert.deepEqual(back.state,paused)
-  for(let k=0;k<200 && a.state.stilts.cycle===1;k++) tick(3)
+  for(let k=0;k<400 && a.state.stilts.cycle===1;k++) tick(3)
   assert.deepEqual(a.state,back.state)
   assert.equal(a.state.stilts.cycle,2)
   assert.equal(a.state.stilts.marked,1)

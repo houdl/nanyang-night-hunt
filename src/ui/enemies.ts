@@ -1,6 +1,7 @@
 import { ALLEY, inGuardArc, isMinyak, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
-import { ambushMoves, bossTactics, responseNames, skillNames, stiltMoves, toyolEmpowered, toyolPressing } from '../game/bossTactics.ts'
+import { ambushMoves, bossTactics, responseNames, skillNames, dragonChoices, dragonPhaseNames, dragonNames, hauntNames, stiltMoves, toyolEmpowered, toyolPressing } from '../game/bossTactics.ts'
 import { bossLabel } from '../game/battleLog.ts'
+import { LAKE } from '../game/lake.ts'
 
 type Boss = Battle['boss']
 
@@ -16,7 +17,7 @@ function timed(node:HTMLElement, label:string, seconds:number) {
 export function bossPhase(b:Boss,alley:boolean) {
   if(!b.hp)return ''
   if(b.enraged)return '狂暴'
-  if(b.kind==='penanggal')return ''
+  if(b.kind==='penanggal'||b.kind==='naga')return ''
   return !alley && toyolEmpowered(b)?'强化':''
 }
 
@@ -29,19 +30,38 @@ export function guardHint(b:Boss,p:Player) {
   return raisingGuard(b) ? '小鬼抬臂，停手或绕后' : '正面格挡中，绕后或等它收招'
 }
 
+export function lakeStrategy(state:Battle) {
+  const lake=state.lake
+  if(!lake)return
+  const {phase,tactic,executing,move,follow,combo}=lake
+  if(!state.boss.hp)return {status:'已击败',note:'风暴散去，湖面归静'}
+  const {intel}=lake
+  const sample=intel ? '选招时 · '+(intel.pairGap===99?'目标距龙 '+intel.gap+' 米':'两人相距 '+intel.pairGap+' 米')+'\n' : ''
+  if(move) {
+    const note=(executing===undefined?'':sample)+dragonNames[move]+(follow?' → '+dragonNames[follow]:combo===2?' · 追击':'')
+    return {status:executing===undefined?'本地':'AI 执行中',note}
+  }
+  if(executing!==undefined && follow)return {status:'AI 执行中',note:'追击 · '+dragonNames[follow]}
+  if(tactic!==undefined)return {status:'AI 已选招',note:sample+'准备'+dragonNames[dragonChoices[tactic]]}
+  const {player:p,partner:q}=state
+  const space=p.hp && q?.hp?'猎人间距 '+Math.round(Math.hypot(p.x-q.x,p.z-q.z))+' 米':'剩余 1 人'
+  return {note:space+' · '+(phase==='rage' || phase==='finish'?'半径 '+Math.round(lake.radius)+' 米':dragonPhaseNames[phase])}
+}
+
 export function stiltStrategy(state:Battle,pending:boolean) {
   const h=state.stilts
   if(!h)return
   if(!state.boss.hp)return {status:'已击败',note:'引魂灯重燃'}
   if(h.phase==='exposed') {
     let note=state.player.hp && state.partner?.hp?'月印将在下一轮转移':'失衡 · 集中攻击'
-    if(h.tactic!==undefined)note='AI 预选 · '+skillNames[stiltMoves[h.tactic]]
+    if(h.tactic!==undefined)note='AI 预选 · '+hauntNames[stiltMoves[h.tactic]]
     else if(pending)note='AI 正在筹划下轮'
     return {status:'合体失衡',note}
   }
-  if(h.phase==='return' || h.light)return {status:'回返',note:'灯火召回飞头'}
-  if(h.executing!==undefined)return {status:'AI 执行中',note:skillNames[stiltMoves[h.executing]]}
-  if(h.tactic!==undefined)return {status:'AI 已选招',note:'准备'+skillNames[stiltMoves[h.tactic]]}
+  if(h.cast)return {status:h.executing!==undefined?'AI 执行中':'本地',note:(h.light?'灯下反击 · ':'')+hauntNames[h.cast.move]}
+  if(h.phase==='return')return {status:'回返',note:'灯火召回飞头'}
+  if(h.light)return {note:'灯已亮 · 提防反击'}
+  if(h.tactic!==undefined)return {status:'AI 已选招',note:'准备'+hauntNames[stiltMoves[h.tactic]]}
   return {note:'追击'+(h.marked===0?'你':'队友')+' · 分离减伤'}
 }
 
@@ -149,16 +169,43 @@ export function alleyIntent(b:Boss) {
 
 export function enemyTitle(s:Battle,b:Boss) {
   const name=bossLabel(s,b)
-  if(s.stilts)return name
+  if(s.stilts || s.lake)return name
   return name==='油鬼仔' || name==='小鬼' ? name : name+'小鬼'
 }
 
 export function enemyIntent(s:Battle,b:Boss) {
-  if(s.stilts && b.hp) {
-    const {phase,marked,light}=s.stilts
+  if(s.lake) {
+    if(!b.hp)return ''
+    const {phase,move,follow}=s.lake
+    if(move && (b.action==='windup'||b.action==='pounce')){
+      const h=s.lake
+      if(h.success)return dragonNames[move]+' · 已化解'
+      const active=b.action==='pounce'
+      if(active && (h.goal || move==='storm'))return dragonNames[move]
+      const progress=move==='storm' && s.partner ?
+        Math.hypot(s.player.x-s.partner.x,s.player.z-s.partner.z).toFixed(1)+' / '+LAKE.linkDistance+' 米' :
+        h.goal && move!=='mirror'?h.meter+' / '+h.goal:''
+      const countdown=Math.max(.1,b.duration*(1-b.progress)).toFixed(1)+' 秒'
+      return [dragonNames[move],progress,active?'持续 '+countdown:countdown].filter(Boolean).join(' · ')
+    }
+    if(follow)return '准备追击 · '+dragonNames[follow]
+    return dragonPhaseNames[phase]
+  }
+  if(s.stilts) {
+    if(!b.hp)return ''
+    const {phase,marked,light,cast}=s.stilts
     if(phase==='exposed')return '合体失衡 · '+Math.max(.1,b.duration*(1-b.progress)).toFixed(1)+' 秒'
     if(phase==='return')return '飞头回返'
-    if(b.action==='windup' || b.action==='pounce')return toyolIntent(b,false,0)
+    if(cast) {
+      const {move,hits,goal,target}=cast
+      const left=Math.max(.1,b.duration*(1-b.progress)).toFixed(1)+' 秒'
+      const aim=target===0?'你':'队友'
+      const meter=move==='gaze'?'石化 '+Math.floor(100*hits/goal)+'%':
+        move==='thread'||move==='leech'||move==='ritual'?hits+' / '+goal:
+        move==='wisps' && cast.fires?'剩 '+cast.fires.length+' 团':''
+      const prep=move==='gaze'||move==='thread'||move==='leech'?'锁定'+aim:'蓄力'
+      return [hauntNames[move],b.action==='windup'?prep:meter,left].filter(Boolean).join(' · ')
+    }
     if(light)return '灯火引魂'
     return '月印 · 追击'+(marked===0?'你':'队友')
   }
@@ -194,15 +241,25 @@ export function enemyBars(root: HTMLElement) {
       const oil=isMinyak(state,b)
       set(bar.name,enemyTitle(state,b))
       bar.en.hidden=multiple
-      if(!multiple)set(bar.en,state.stilts?'PENANGGAL':oil?'ORANG MINYAK':'TOYOL')
+      if(!multiple)set(bar.en,state.lake?'NAGA TASIK CHINI':state.stilts?'PENANGGAL':oil?'ORANG MINYAK':'TOYOL')
       const dead=!b.hp
       const warning=b.action==='windup' || b.action==='pounce' || b.action==='guard' || b.action==='escape'
       bar.item.classList.toggle('locked',multiple && !dead && index===target)
       bar.item.classList.toggle('defeated',dead)
       set(bar.value,multiple && dead?oil && !state.alley?'已撤离':'已击败':Math.ceil(100*b.hp/b.maxHp)+'%')
       bar.hp.style.transform='scaleX('+b.hp/b.maxHp+')'
-      bar.stagger.style.transform='scaleX('+(dead?0:b.stagger/b.maxStagger)+')'
-      const phase=bossPhase(b,oil)
+      const lake=state.lake
+      const challenge=lake && b.action==='windup' && (lake.move==='storm'||lake.move==='coil'||lake.move==='doom')
+      const haunt=state.stilts?.cast
+      const progress=haunt && b.action==='pounce' && haunt.goal>0 &&
+        (haunt.move==='thread'||haunt.move==='leech'||haunt.move==='ritual'||haunt.move==='gaze')
+      bar.item.classList.toggle('challenge',!!challenge || !!progress)
+      bar.item.classList.toggle('petrifying',haunt?.move==='gaze')
+      const armor=progress?Math.min(1,haunt.hits/haunt.goal):challenge ? lake.move==='storm' && state.partner ?
+        Math.min(1,Math.hypot(state.player.x-state.partner.x,state.player.z-state.partner.z)/LAKE.linkDistance) :
+        (lake.meter??0)/(lake.goal??1) : b.stagger/b.maxStagger
+      bar.stagger.style.transform='scaleX('+(dead?0:armor)+')'
+      const phase=!dead && lake?.phase==='finish'?dragonPhaseNames.finish:bossPhase(b,oil)
       bar.rage.hidden=!phase
       set(bar.rage,phase)
       bar.debuff.hidden=dead || !(b.ward>0 || b.mark>0 || b.poison>0 || b.slow>0)

@@ -18,7 +18,7 @@ export const situations = {
   rage:'敌人生命低于三成，进入狂暴',
 } as const
 export type Situation=keyof typeof situations
-export type Encounter={stage:1|2|3, job:Profession, situation:Situation}
+export type Encounter={stage:1|2|3|4, job:Profession, situation:Situation}
 
 // 剑客单独出战时无法触发远射盾，改学如何应对扑击。
 export function lessonsFor(job:Profession):Encounter[] {
@@ -26,7 +26,8 @@ export function lessonsFor(job:Profession):Encounter[] {
   const second:Situation[]=['engage','hurt','rage']
   return [...first.map(situation=>({stage:1 as const,job,situation})),
     ...second.map(situation=>({stage:2 as const,job,situation})),
-    ...second.map(situation=>({stage:3 as const,job,situation}))]
+    ...second.map(situation=>({stage:3 as const,job,situation})),
+    ...second.map(situation=>({stage:4 as const,job,situation}))]
 }
 
 const moves={
@@ -41,11 +42,18 @@ const moves={
 } as const
 export function tactics({stage,job,situation}:Encounter) {
   const kit=moves[job]
+  if(stage===4) {
+    switch(situation) {
+      case 'engage': return ['跟我找浪墙的缺口','拉开七米挣断雷链','巨龙收招时集火龙首']
+      case 'hurt': return ['先避开龙息再回头','逆着水流冲出漩涡','看倒影，贴近真龙出招']
+      case 'rage': return ['继续攻击，也能合击收尾','狂暴后向湖心靠拢','一起攻击打断灭世']
+    }
+  }
   if(stage===3) {
     switch(situation) {
-      case 'engage': return ['带月印就引开飞头','分开站位，给搭档留出灯位','飞头回返再交技能']
-      case 'hurt': return ['躲过爪击再接近灯架','避开外环，留意月印','带着飞头绕灯架外侧走']
-      case 'rage': return ['狂暴后先引开再反击','集火时留一步闪避','月印换人，及时交换位置']
+      case 'engage': return ['带月印就引开飞头','搭档被缠，普攻割断血丝','鬼火追来，引它撞向躯体']
+      case 'hurt': return ['入夜快回灯光里','被寄生就连闪两次','被凝视时背向飞头跑']
+      case 'rage': return ['血祭时用普攻打断回血','躲开行尸，别被夹击','月印换人，及时交换位置']
     }
   }
   if(stage===2) {

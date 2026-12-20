@@ -2,6 +2,7 @@ import * as T from 'three'
 import { assembleOutfit, makeBones } from './skinning.js'
 import { groundRing, contactShadow } from './surfaces.js'
 import { lampUnlocked, STILTS } from '../game/stilts.ts'
+import { penanggalHaunt } from './penanggalHaunt.js'
 
 const {PI,sin,cos}=Math
 const {lerp,smoothstep}=T.MathUtils
@@ -265,6 +266,9 @@ export function createPenanggal(root,reduced=false) {
   const halo=groundRing(STILTS.reach,gold),shade=contactShadow(2.65,.013)
   const moon=moonSeal(),flame=soulFlame()
   const ring=groundRing(.762,0xbe8cff)
+  const shadow=contactShadow(2.14,.018)
+  const omen=groundRing(.68,rose)
+  const haunt=penanggalHaunt(root,head.model,reduced)
   const star=new T.Mesh(new T.OctahedronGeometry(.16),new T.MeshBasicMaterial({color:0xfff099}))
   star.name='lampSpark'
   const light=new T.PointLight(0xffbd53,0,4)
@@ -273,7 +277,7 @@ export function createPenanggal(root,reduced=false) {
   }))
   aura.rotation.x=-PI/2
   aura.name='lampMeter'
-  root.add(body.model,lamp.model,moon,flame,halo,ring,shade,star,light,aura)
+  root.add(body.model,lamp.model,moon,flame,halo,ring,shade,star,light,aura,shadow,omen)
   let hp=0,lastHit=-10,death
   function update(b,time,state,pose) {
     const s=state.stilts
@@ -294,34 +298,49 @@ export function createPenanggal(root,reduced=false) {
     const joined=down ? 1 : returning ? smoothstep(b.progress,.63,1) : 1-split
     const bow=down ? smoothstep(b.progress,0,.12)*(1-smoothstep(b.progress,.86,1)):0
     const lift=returning ? .91*sin(b.progress*PI):.974*(1-detached)
-    const slam=b.skill==='slam'
-    head.model.position.y=lerp(1.75+.151*sin(t*3.28)+lift+charge*.47+strike*(slam?1.75:-.3),
+    const cast=s.cast,move=cast?.move,active=b.action==='pounce'
+    const attached=move==='leech' && active
+    const ritual=move==='ritual',walker=cast?.walker
+    const lunge=walker && active ? smoothstep(.17-Math.abs((cast.pulse??.9)-b.progress*b.duration),0,.17):0
+    const rise=move==='night'?.81:ritual?1.04:move==='gaze'?.31:move==='thread'?.42:-.23
+    head.model.position.y=lerp(1.75+.151*sin(t*3.28)+lift+charge*.47+strike*rise-.47*lunge,
       2.011-.308*bow,joined)+.215*sin(split*PI)
+    if(attached)head.model.position.y=2.77+.127*cos(t*7.2)
     head.model.position.z=bow*.41
-    head.model.rotation.set(.07+.14*strike+.436*bow-.169*charge-.094*hit,
-      b.skill==='claws'?strike*.72:0,.117*sin(t*2.65)+.17*hit+.31*charge)
+    head.model.rotation.set(.07+.14*strike+.436*bow-.169*charge-.094*hit+(attached?.45:0)+.48*lunge,
+      move==='night'?-.44*strike:0,.117*sin(t*2.65)+.17*hit+.31*charge)
     head.model.scale.setScalar((1-.85*fade)*(.875+.125*split))
     if(returning)actor.rotation.y=lerp(b.yaw,0,smoothstep(b.progress,.57,1))+(reduced ? 0 : Math.PI*2*b.progress)
     if(down)actor.rotation.y=0
-    head.fire.emissive.setHex(b.enraged ? 0xff656a : jade)
+    head.fire.emissive.setHex(attached || ritual || move==='thread' ? 0xff296a : b.enraged ? 0xff656a : jade)
     head.fire.emissiveIntensity=.91+charge*2.66+.264*sin(t*4)
     head.silk.emissive.setRGB(hit*.41+charge*.13,.021,.042+charge*.17)
     silk.update(t,(1-joined)*(returning ? .97 : .63+strike*.26),.13*sin(t*2.61)+strike*.49)
-    body.model.position.set(s.body.x,0,s.body.z)
+    const legs=walker??s.body
+    const stride=walker && active ? sin(t*10.63):0
+    body.model.position.set(legs.x,.081*Math.abs(stride),legs.z)
+    body.model.rotation.y=walker?.yaw??0
     const j=body.joints
-    j.torso.rotation.x=.49*bow
-    j.left.rotation.z=.29+.151*sin(t*1.7)+.91*(1-joined)
+    j.torso.rotation.x=walker?.19+.43*lunge:.49*bow
+    j.torso.rotation.y=stride*.153
+    j.left.rotation.z=walker?.11:.29+.151*sin(t*1.7)+.91*(1-joined)
     j.right.rotation.z=-j.left.rotation.z
+    j.left.rotation.x=walker?-1.33+.16*stride-.29*lunge:0
+    j.right.rotation.x=walker?-1.33-.16*stride-.29*lunge:0
     body.model.scale.setScalar(1-.976*fade)
-    body.silk.emissive.setRGB(hit*joined*.56,.022,.05)
+    body.silk.emissive.setRGB(hit*joined*.56+(ritual?.36:walker?.14:0),.022,.05)
+    shadow.visible=omen.visible=!dead && !pose
+    shadow.position.set(b.x,.018,b.z)
+    omen.position.set(b.x,.045,b.z)
+    omen.material.uniforms.tint.value.setHex(down?gold:b.enraged?0xff5019:rose)
     ring.position.set(s.body.x,.051,s.body.z)
-    shade.position.set(s.body.x,.013,s.body.z)
-    ring.visible=!down && !pose && !dead && detached>.01
+    shade.position.set(legs.x,.013,legs.z)
+    ring.visible=!down && !pose && !dead && (detached>.01 || !!walker)
     shade.visible=ring.visible
-    flame.visible=ring.visible
-    flame.position.set(s.body.x,2.217,s.body.z)
+    flame.visible=ring.visible && !ritual
+    flame.position.set(legs.x,2.217,legs.z)
     flame.material.uniforms.time.value=t
-    flame.material.uniforms.power.value=detached*(.84+s.light)
+    flame.material.uniforms.power.value=walker ? 1.51 : detached*(.84+s.light)
     const open=lampUnlocked(state)
     const {x,z}=s.lamp
     const level=s.light
@@ -330,14 +349,17 @@ export function createPenanggal(root,reduced=false) {
     lamp.fire.emissive.copy(lamp.fire.color)
     lamp.fire.emissiveIntensity=level ? 2.5 : open ? .9+.24*sin(t*5):.21
     halo.position.set(x,.052,z)
-    halo.visible=!pose && !dead && s.phase==='hunt'
+    halo.visible=!pose && !dead && s.phase==='hunt' && move!=='night'
     halo.material.uniforms.intensity.value=open ? .91+.24*sin(t*4) : .54
     aura.position.set(x,.062,z)
-    aura.visible=star.visible=!dead && level>0 && s.phase==='hunt'
+    aura.visible=!dead && level>0 && s.phase==='hunt'
+    star.visible=aura.visible && level<1
     aura.geometry.setDrawRange(0,6*Math.ceil(48*level))
     star.position.set(lerp(x,s.body.x,level),1.49+sin(level*PI),lerp(z,s.body.z,level))
-    light.position.copy(star.position)
-    light.intensity=level ? 6.9 : open ? 2.7:.46
+    if(star.visible)light.position.copy(star.position)
+    else light.position.set(x,1.62,z)
+    light.intensity=move==='night'?24:level ? 6.9 : open ? 2.7:.46
+    haunt(state,time,pose)
   }
   function mark(state,camera,time,pose) {
     flame.quaternion.copy(camera.quaternion)
@@ -345,7 +367,8 @@ export function createPenanggal(root,reduced=false) {
     const player=marked===0 ? state.player : state.partner
     moon.visible=!!player?.hp && !pose && phase==='hunt' && state.status==='playing'
     if(!moon.visible)return
-    moon.position.set(player.x,3.172+(reduced ? 0:.072*sin(time*3)),player.z)
+    const height=state.stilts.cast?.move==='leech'?4.03:3.172
+    moon.position.set(player.x,height+(reduced ? 0:.072*sin(time*3)),player.z)
     moon.quaternion.copy(camera.quaternion)
     moon.scale.setScalar(T.MathUtils.clamp(camera.position.distanceTo(moon.position)/14,.87,1.62))
   }

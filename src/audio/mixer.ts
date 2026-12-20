@@ -5,7 +5,7 @@ import { cadence, score, stepSeconds, type Note, type Place, type Section } from
 
 const rate=24000
 type Sample = Ambience | Effect | Instrument
-const beds:Record<Place,Ambience> = {camp:'shore',market:'breeze',alley:'rain',stilts:'shore'}
+const beds:Record<Place,Ambience> = {camp:'shore',market:'breeze',alley:'rain',stilts:'shore',lake:'shore'}
 const nature = new Set<Sample>([...Object.values(beds),'cricket','drip','thunder'])
 const levels:Record<Effect,number> = {
   slash:.185, dash:.28, dodge:.185, hit:.36, heavy:.448, hurt:.29, guard:.375, break:.345,
@@ -13,6 +13,7 @@ const levels:Record<Effect,number> = {
   warning:.176, rage:.22, splash:.23,
   kindle:.166, blowpipe:.137, seed:.153, vines:.216, lightning:.355, bloom:.16, ward:.203,
   vanish:.167, blink:.314, block:.184, burst:.328,
+  thread:.208, leech:.31, gaze:.16, night:.26, walker:.295, wisps:.178, ritual:.22,
 }
 
 // 短促的双声道混响。左右侧有不同的早期反射，音尾衰减后留出脚步与格挡的空间。

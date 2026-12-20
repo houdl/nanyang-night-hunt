@@ -8,6 +8,23 @@ type Reply={text:string, online:boolean, remembered?:boolean}
 const silence={text:'',online:false}
 const local=(text:string):Reply=>({text,online:false})
 
+// 按自己的席位提示。模型记忆只能补充通用建议，不能覆盖正在结算的机制。
+function hauntWarning(state:Battle) {
+  const cast=state.stilts?.cast
+  if(!cast)return
+  const mine=cast.target===0
+  switch(cast.move) {
+    case 'thread':return !mine ? '靠近搭档，普攻割断血丝！' :
+      state.partner?.hp ? '搭档能用普攻救你！' : '普攻击断血丝自救！'
+    case 'leech':return mine ? cast.hits?'再闪一次，甩开飞头！':'被寄生后连闪两次！' : undefined
+    case 'gaze':return mine ? '背向飞头跑，别盯着它！' : undefined
+    case 'night':return '快进灯光里，躲开百鬼！'
+    case 'walker':return '别被行尸和飞头夹住！'
+    case 'wisps':return '把鬼火引向飞头或躯体！'
+    case 'ritual':return '普攻躯体，打断回血！'
+  }
+}
+
 export const requestHint=requestChoice<Encounter>('/api/pet')
 
 // 机关与滑行路线由当前帧决定，不能等模型回复，也不写进跨局战术册。
@@ -90,27 +107,29 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
     }).catch(()=>{}).finally(()=>{clearTimeout(timer);pending.delete(call)})
   }
   function prepare(state:Battle) {
-    if(!state.time) decide({stage:state.stilts?3:state.alley?2:1,job:state.player.job,situation:'engage'},0)
+    if(!state.time) decide({stage:state.lake?4:state.stilts?3:state.alley?2:1,job:state.player.job,situation:'engage'},0)
   }
   function read(state:Battle,touch:boolean):Reply {
     const {player:p,time}=state
     if(!p.hp || state.status!=='playing' || state.shades.length || !time) return silence
-    const warning=state.alley && state.boss.hp && alleyWarning(state)
+    const warning=state.stilts ? hauntWarning(state) : state.alley && state.boss.hp && alleyWarning(state)
     if(time<nextRead) return warning?local(warning):visible
     nextRead=time+.1
     const b=p.targetBoss===1 && state.twin ? state.twin : state.boss
     if(b.action==='escape')return visible=local('快打出失衡，阻止它逃走！')
     if(!state.alley && isMinyak(state,b))return visible=local(b.action==='windup'?'侧移避开援军滑行！':'打伤援军，雨巷里更轻松！')
     if(state.alley && !isMinyak(state,b))return visible=local(warning||'集火小鬼，完成追击！')
-    const parry=!state.alley && !state.stilts && p.job==='pendekar' && b.action==='windup' && !b.skill
+    const parry=!state.alley && !state.stilts && !state.lake && p.job==='pendekar' && b.action==='windup' && !b.skill
     const situation=parry ? 'parry' : b.ward && p.job!=='pendekar' ? 'ward'
       : p.hp<p.maxHp*.4 ? 'hurt' : b.enraged ? 'rage' : 'engage'
-    decide({stage:state.stilts?3:state.alley?2:1, job:p.job, situation},time)
+    decide({stage:state.lake?4:state.stilts?3:state.alley?2:1, job:p.job, situation},time)
     if(b.action==='windup' && b.skill==='blink') visible=local('快离开眼纹圈')
     else if(b.action==='guard' && p.job==='pendekar') visible=local(inGuardArc(b,p)?'先停手，绕到背后！':'它背对你，趁机出刀！')
     else if(b.action==='windup' && b.toyol?.response==='riposte') visible=local(inSkillArea(b,p)?'快躲开反击！':'避开正面的爪击')
     else if(b.action==='windup' && b.predicted) visible=local(touch?'立即变向或侧闪':'变向或按空格侧闪')
     else if(p.petTarget) visible=local('我来捡回能量')
+    else if(state.lake?.phase==='finish') visible=local(state.lake.ready[1] && !state.lake.ready[0] ?
+      (touch?'点合击回应搭档！':'按 F 回应搭档！') : '小心反扑，我跟你一起打！')
     else if(state.stilts?.phase==='return') visible=local('飞头回返，去躯体旁集火')
     else if(b.action==='flee') visible=local('击中小鬼，夺回能量')
     else if(b.action==='stunned') visible=local('趁失衡，集火！')

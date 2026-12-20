@@ -8,6 +8,7 @@ const effects = [
   'pickup', 'summon', 'cackle', 'slide', 'sand', 'slip', 'warning', 'rage', 'splash',
   'kindle', 'blowpipe', 'seed', 'vines', 'lightning', 'bloom', 'ward',
   'vanish', 'blink', 'block', 'burst',
+  'thread', 'leech', 'gaze', 'night', 'walker', 'wisps', 'ritual',
 ]
 
 function rms(pcm) {

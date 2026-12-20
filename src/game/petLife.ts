@@ -1,5 +1,6 @@
 import type { Battle, BattleEvent, Boss, Player } from './combat'
 import { petSkills } from './petCombat.ts'
+import { LAKE, lakeDanger } from './lake.ts'
 
 export const PET_LIFE = {
   homeX:1.38, alleyZ:-1.35,
@@ -130,7 +131,13 @@ function advance(s:Battle,p:Player,dt:number,world:World,threats:Boss[]) {
   if(pet.dodge)move(pet,pet.dodge,8*dt)
   else if(p.petTarget)move(pet,p.petTarget,10*dt)
   else if(p.petAttack)Object.assign(pet,attacking(p,home,world.radius))
-  else move(pet,home,9.6*dt)
+  else {
+    // 漩涡里若仍每帧全速贴回主人，下一次吸力就会被完全抵消。超过牵引距离再加速跟上。
+    const b=s.boss
+    const trapped=s.lake?.move==='vortex' && b.action==='pounce' &&
+      Math.hypot(pet.x-b.targetX,pet.z-b.targetZ)<LAKE.pullRadius && gap(pet,home)<3.2
+    move(pet,home,(trapped?1.2:9.6)*dt)
+  }
 }
 
 function assist(s:Battle,giver:Player,owner:Player,emit:Emit) {
@@ -146,8 +153,12 @@ function assist(s:Battle,giver:Player,owner:Player,emit:Emit) {
 }
 
 export function stepPetLife(s:Battle,enemies:Boss[],dt:number,world:World) {
+  if(s.lake) {
+    const {move}=s.lake
+    world={...world,inSkillArea:(_,p)=>(move==='wave' || move==='vortex' || move==='breath') && lakeDanger(s,p)}
+  }
   const threats=enemies.filter(b=>{
-    if(!b.hp || !b.skill || b.skill==='rush' || b.skill==='return')return false
+    if(!b.hp || (!b.skill && !s.lake) || b.skill==='rush' || b.skill==='return')return false
     const t=world.timeToImpact(b)
     return t>0 && t<=.6
   })

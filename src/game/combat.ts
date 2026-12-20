@@ -1,10 +1,13 @@
 import type { Profession } from './character'
-import { ambushMoves, bossTactics, pairRange, stiltMoves, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
+import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
+import { beginHaunt, ritualDue, stepHaunt, hauntFocus, boundByThread, hitHaunt, type HauntMove } from './haunt.ts'
 import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { hitPet, stepPetLife, PET_LIFE, type PetLife } from './petLife.ts'
 import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
 import { isMinyak, pursuitLog, updatePursuit, withdraw, PURSUIT, type PursuitState } from './pursuit.ts'
 import { STILTS, stiltOpening, canLightLamp, lampUnlocked, nextMarked, stiltAlly, type StiltState } from './stilts.ts'
+import { LAKE, lakeOpening, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden, dragonSeat, dragonAttacks, aimDragon, clearDragonAttack, lakeAlly, trackDragonCast, dragonGoal, mirrorTarget, mirrorStrike, type DragonMove, type LakeState } from './lake.ts'
+export { LAKE, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden } from './lake.ts'
 export { STILTS, canLightLamp, lampUnlocked } from './stilts.ts'
 export { isMinyak } from './pursuit.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
@@ -71,6 +74,8 @@ type Actor = Point & {
 export type Player = Actor & {
   job: Profession, shield:number, shieldTime:number
   oilFocus?: Point & {since:number}
+  floodedAt?: number
+  stoneUntil?:number
   allyTactic?: AllyTactic
   charged?:boolean
   petLife?:PetLife
@@ -86,7 +91,7 @@ export type Player = Actor & {
   targetBoss?: BossId
 }
 export type Boss = Actor & {
-  kind?:'minyak'|'toyol'|'penanggal'
+  kind?:'minyak'|'toyol'|'penanggal'|'naga'
   escapedFrom?:BossId
   plan?: BossPlan
   toyol?:ToyolMemory
@@ -117,6 +122,11 @@ export type BattleEvent = {
     | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain' | 'lamp'
     | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
     | 'petCast' | 'petHurt' | 'petHeal' | 'petDown' | 'petRevive' | 'petAid' | 'petDodge'
+    | 'collapse' | 'dragonPhase' | 'finalRage' | 'resonate' | 'finish' | 'dragonCast' | 'dragonBreak'
+    | 'hauntCast' | 'hauntBreak' | 'hauntFail' | 'hauntHit' | 'hauntHeal'
+  hauntMove?:HauntMove
+  dragonMove?: DragonMove
+  flood?: boolean
   petMove?:PetMove, petSource?:PetSource, petFirst?:boolean, petFollow?:PetMove
   skill?: AreaSkill
   ability?: Ability
@@ -127,11 +137,13 @@ export type BattleEvent = {
   shadeId?: number, x?: number, z?: number
 }
 export type Battle = {
+  tour?:import('./tour.ts').Tour
   agentUsage?:import('./agentUsage.ts').AgentUsage
   shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost' | 'escaped', player: Player, partner?: Player, boss: Boss
   pursuit?:PursuitState
   stilts?:StiltState
+  lake?:LakeState
   shades: Shade[], shattered: number
   alley?: {
     sand: number, cooldown: number, ropeX: number, hits: number
@@ -210,8 +222,15 @@ export function createStiltBattle(job:Profession='pendekar', partner:Profession=
   const state=pair(false,STILTS.bossHp,job,partner)
   const stilts=stiltOpening()
   Object.assign(state.boss,stilts.body,{kind:'penanggal', targetSeat:stilts.marked})
-  pose(state.boss,'chase',.72)
+  pose(state.boss,'chase',.96)
   return {...state,stilts}
+}
+
+export function createLakeBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
+  const state=pair(false,LAKE.bossHp,job,partner)
+  state.boss.kind='naga'
+  pose(state.boss,'chase',.56)
+  return {...state,lake:lakeOpening(ARENA_RADIUS)}
 }
 
 export function createPursuitBattle(job:Profession='pendekar',partner?:Profession):Battle {
@@ -331,6 +350,31 @@ function stopOilCombo(b:Boss) {
   delete b.oilCounter
 }
 
+function advanceDragonPhase(state:Battle,p:Player) {
+  const lake=state.lake!,b=state.boss
+  if(lake.phase==='finish')return
+  const ratio=b.hp/b.maxHp
+  if(b.hp<=Math.ceil(b.maxHp*LAKE.finishRatio)) {
+    // 最后 10% 只开放合击。保留当前预警、连招、伤害冷却及玩家施加的持续效果。
+    lake.phase='finish'
+    lake.cycle=4
+    b.enraged=true
+    delete lake.tactic
+    if(lake.executing===undefined)delete lake.intel
+    emit(state,p,{type:'finalRage',target:'boss'},b)
+  } else if(lake.goal || lake.move==='storm') {
+    // 盘龙与狂暴阶段有固定首招，等当前的协作判定和反馈结束再切换。
+    return
+  } else if(lake.phase==='hunt' && ratio<=LAKE.diveRatio || lake.phase==='dive' && ratio<=LAKE.rageRatio) {
+    clearDragonAttack(lake,true)
+    lake.cycle++
+    b.enraged=lake.cycle===3
+    lake.phase=b.enraged?'rage':'dive'
+    pose(b,'chase',.52)
+    emit(state,p,{type:b.enraged?'rage':'dragonPhase',target:'boss'},b)
+  }
+}
+
 function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, ability?:Ability, pet?:PetAttack) {
   if(!b.hp || state.status!=='playing')return
   if (b.mark>0) damage *= 1.25
@@ -344,6 +388,12 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   const run=state.pursuit
   const assisting=oil && !state.alley && run?.assistUntil
   let cap=assisting ? b.maxHp*PURSUIT.injuryCap-run.wounds : b.hp
+  const lake=state.lake
+  const direct=!pet && p.hp>0 && ability!=='poison' && ability!=='venom' && ability!=='bind'
+  if(lake) {
+    if(dragonHidden(state) && (!direct || !mirrorStrike(state,p)))return
+    stagger=0
+  }
   // 离体时头部只能受轻伤。各职业、持续伤害和灵宠共用这个上限，失衡只由点灯触发。
   if(state.stilts && state.stilts.phase!=='exposed') {
     cap=Math.max(0,b.hp-state.stilts.hpFloor)
@@ -355,11 +405,21 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     stagger=0
   }
   const amount = Math.min(cap, Math.round(damage * (weak ? RULES.weaknessBonus : 1)))
+  if(lake?.goal && b.action==='windup' && direct) {
+    const seat=p===state.player?0:1
+    if(lake.contributed)lake.contributed[seat]=true
+    lake.meter=Math.min(lake.goal,lake.meter!+Math.round(damage))
+  }
+  if(lake && !amount)return
   b.hp -= amount
   const event:BattleEvent = {type:'hit', target:'boss', amount}
   if(ability) event.ability=ability
   if(pet) Object.assign(event,{petMove:pet.move,petSource:pet.source,petFirst:!pet.hit,x:b.x,z:b.z})
   emit(state,p,event,b)
+  if(lake && b.hp) {
+    advanceDragonPhase(state,p)
+    return
+  }
   if(assisting) {
     run.wounds+=amount
     if(amount>=cap) {
@@ -434,7 +494,7 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
   // 闪避和技能可取消普攻。定身格挡、受击和翻滚中不接受新的动作。
   const moving = !!(input.x || input.z)
   const target = aim(state,p)
-  const facing = heading(p,target)
+  const facing = heading(p,dragonHidden(state)?mirrorTarget(state,p):target)
   if (input.dodge && !p.dodgeCd) {
     p.yaw = moving ? Math.atan2(input.x, input.z) : facing + Math.PI / 2
     p.dodgeCd = RULES.dodgeCd
@@ -481,7 +541,11 @@ function preparePlayer(state: Battle, p: Player, input: BattleInput, dt: number)
   p.dodgeCd = cooldown(p.dodgeCd, dt)
   p.counterCd = cooldown(p.counterCd, dt)
   p.dashCd = cooldown(p.dashCd, dt)
-  chooseAction(state, p, input)
+  if(p.stoneUntil!==undefined && p.stoneUntil<=state.time)delete p.stoneUntil
+  if(boundByThread(state,p)){
+    if(p.action==='dodge' || p.action==='dash')pose(p,'idle')
+    chooseAction(state,p,{x:0,z:0,attack:input.attack,counter:false,dash:false,dodge:false})
+  }else chooseAction(state,p,input)
   if(p.action!=='attack') delete p.charged
 }
 
@@ -503,12 +567,21 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
   }
   if (p.action === 'hurt') return
   if (p.action === 'run' || p.action === 'attack') {
-    const strength = Math.min(1, Math.hypot(input.x, input.z))
+    const strength = boundByThread(state,p)?0:Math.min(1, Math.hypot(input.x, input.z))
     const speed = moveSpeed(p,b) * (inOil(state,p) ? ALLEY.oilSpeed : 1)
     move(p, Math.atan2(input.x, input.z), strength * speed * dt)
   }
-  p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p, b)
+  const anchor=p.action==='attack'?hauntFocus(state,p):undefined
+  const focus=anchor ?? (dragonHidden(state)?mirrorTarget(state,p):b)
+  p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p,focus)
 
+  if(anchor){
+    if(!p.struck && p.progress>=(p.charged?CHARGE.release:.4)-1e-9){
+      p.struck=true
+      hitHaunt(state,p,anchor,hauntEffects)
+    }
+    return
+  }
   if (p.job!=='pendekar' && (p.action==='attack' || p.action==='castQ' || p.action==='castE')) {
     const release=p.action==='attack' && p.charged ? CHARGE.release : .4
     if(!p.struck && p.progress>=release-1e-9) {
@@ -516,7 +589,7 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
       cast(state,p,b,abilityEffects)
     }
   } else if (p.action === 'dash') {
-    move(p, p.yaw, Math.min(RULES.dashRange * (p.progress - previous), Math.max(0, distance(p, b) - 1.25)))
+    move(p, p.yaw, Math.min(RULES.dashRange * (p.progress - previous), Math.max(0, distance(p,focus) - 1.25)))
     const range = state.shades.length ? RULES.attackRange : 1.5
     if (!p.struck && p.progress >= .4 && distance(p, b) <= range) {
       p.struck = true
@@ -526,6 +599,10 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
   } else if ((p.action === 'attack' || p.action === 'counter') && !p.struck && p.progress >= .4) {
     p.struck = true
     const cutShade = shatterNearby(state, p, RULES.attackRange)
+    if(focus!==b && distance(p,focus)<=RULES.attackRange) {
+      emit(state,p,{type:'block',target:'boss',x:focus.x,z:focus.z},b)
+      return
+    }
     const inRange = distance(p, b) <= RULES.attackRange
     if (inRange && p.action==='attack' && guardMelee(state,b,p)) return
     if (p.action === 'attack' && (cutShade || inRange)) {
@@ -573,8 +650,10 @@ function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
     delete owner.allyTactic
   }
   state.status = result
+  if(state.lake)clearDragonAttack(state.lake,true)
   if(state.stilts) {
     delete state.stilts.tactic
+    delete state.stilts.cast
     delete state.stilts.executing
   }
   if (state.alley) {
@@ -584,18 +663,18 @@ function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
   state.shades.length = state.shots.length = state.fields.length = 0
 }
 
-function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss) {
+function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, terrain?:Pick<BattleEvent,'flood'>) {
   if (p.shield>0) {
     const absorbed = Math.min(p.shield, damage)
     p.shield -= absorbed
     if (!p.shield) p.shieldTime=0
     damage -= absorbed
-    emit(state,p,{type:'absorb',target:'player',amount:absorbed,x:p.x,z:p.z},source)
+    emit(state,p,{type:'absorb',target:'player',amount:absorbed,x:p.x,z:p.z,...terrain},source)
     if (!damage) return
   }
   const amount = Math.min(p.hp, damage)
   p.hp -= amount
-  emit(state, p, { type: 'hit', target: 'player', amount }, source)
+  emit(state, p, { type: 'hit', target: 'player', amount,...terrain }, source)
   if (p.hp === 0) {
     pose(p, 'dead')
     if (state.player.hp || state.partner?.hp) return
@@ -645,7 +724,8 @@ function collide(state: Battle, p: Player, b: Boss) {
   }
 }
 
-const abilityEffects = {emit, hurt:hurtBoss, shatter:shatterNearby}
+const hauntEffects={emit,hurt:hurtPlayer,reflect:hurtBoss,pose}
+const abilityEffects = {emit, hurt:hurtBoss, shatter:shatterNearby,dragonHidden,mirrorTarget,mirrorStrike}
 const petEffects = {
   emit,
   strike:(s:Battle,p:Player,b:Boss,amount:number,stagger:number,attack:PetAttack)=>
@@ -861,7 +941,7 @@ function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
   return true
 }
 
-// 一次按键即可点灯，之后不需要继续按住或站在灯旁。光传到躯体前飞头仍能伤人。
+// 一次点灯即可离开。每轮两次妖术，已经释放的招数算入本轮，点灯不会清掉追魂的鬼火。
 function updateLamp(state:Battle,first:BattleInput,second:BattleInput|undefined,dt:number) {
   const {boss:b,player,partner}=state
   const s=state.stilts!
@@ -872,12 +952,15 @@ function updateLamp(state:Battle,first:BattleInput,second:BattleInput|undefined,
       second?.interact && partner && canLightLamp(state,partner) ? partner : undefined
     if(!lighter)return
     emit(state,lighter,{type:'lamp',target:'player',...s.lamp})
-    delete s.tactic
+    // 已选好的起手即使比点灯晚一帧也有效，尚未返回的模型请求由决策器取消。
+    if(s.casts)delete s.tactic
   }
   s.light=Math.min(1,s.light+dt/STILTS.lightTime)
   if(s.light<1-1e-9)return
   s.light=1
+  if(s.cast || s.casts<2 || ritualDue(state))return
   s.phase='return'
+  delete s.tactic
   delete s.executing
   delete b.skill
   b.targetX=s.body.x
@@ -913,26 +996,24 @@ function updatePenanggal(state:Battle,dt:number,first:BattleInput,second?:Battle
       s.cycle++
       s.light=0
       delete s.soloUnlocked
+      s.casts=0
       s.hpFloor=Math.max(1,b.hp-STILTS.huntLimit)
       b.targetSeat=s.marked=nextMarked(state)
       b.stagger=0
-      pose(b,'chase',.72)
+      pose(b,'chase',.96)
     }
     return
   }
-  if(updateArea(state,b,target,before)) {
-    if(!target.hp && state.status==='playing') {
-      b.targetSeat=s.marked=player.hp ? 0 : 1
-      delete s.tactic
-    }
+  if(s.cast) {
+    stepHaunt(state,dt,hauntEffects)
     return
   }
   if(b.action==='recover') {
-    delete s.executing
-    if(b.progress===1) {
-      delete b.skill
-      pose(b,'chase',.65)
-    }
+    if(b.progress===1)pose(b,'chase',s.light?.15:.62)
+    return
+  }
+  if(s.light && b.progress===1) {
+    if(s.casts<2 || ritualDue(state))beginHaunt(state,hauntEffects)
     return
   }
   b.yaw=heading(b,target)
@@ -947,32 +1028,164 @@ function updatePenanggal(state:Battle,dt:number,first:BattleInput,second?:Battle
     pose(b,'recover',.85)
     return
   }
-  if(b.progress<1 || gap>9 || s.light)return
+  if(b.progress===1 && gap<=9)beginHaunt(state,hauntEffects)
+}
 
-  // 环可以压制正往灯架跑的搭档，也可以封住月印者的退路。只在亮出预警前预判走位。
-  const covers=(point:Point)=>distance(b,point)>=SKILLS.curseInner && distance(b,point)<=SKILLS.curseOuter
-  const retreat=(p:Player,input?:BattleInput)=>covers(p) || !!input && covers(anticipate(b,p,input,.5))
-  const inRing=player.hp && retreat(player,first) || partner?.hp && retreat(partner,second)
-  const close=distance(b,target)<=SKILLS.clawRange
-  const next=s.tactic
-  const planned=next!==undefined && (next===0 || next===1 && inRing || next===2 && close)
-  // 第一招教玩家躲落点。此后优先封退路，每第三轮优先近身压制，本地选招避免连出同一招。
-  const claws=close && s.lastMove!==2
-  const ring=inRing && s.lastMove!==1 && (!claws || s.cycle%3!==0)
-  const moveId=planned ? next : !b.attacks ? 0 : ring ? 1 : claws ? 2 : 0
-  if(planned)s.executing=next
-  s.lastMove=moveId
-  delete s.tactic
-  b.attacks++
-  windArea(state,b,target,stiltMoves[moveId])
-  const input=s.marked ? second : first
-  if(input && b.attacks>1 && moveId!==1) {
-    const lead=anticipate(b,target,input,.42)
-    b.yaw=heading(b,lead)
-    if(moveId===0) {
-      b.targetX=lead.x
-      b.targetZ=lead.z
+// 先响应的猎人仍可攻击和闪避。只在所有幸存者确认后分摊此刻剩余生命。
+function tryLakeFinish(state:Battle) {
+  const {lake:h,boss:b,player,partner}=state
+  if(h?.phase!=='finish' || state.status!=='playing' ||
+    (player.hp && !h.ready[0]) || (partner?.hp && !h.ready[1]))return
+  h.combined=true
+  const p=player.hp?player:partner!
+  const amount=b.hp
+  const first=state.player.hp ? state.partner?.hp ? Math.ceil(amount/2) : amount : 0
+  if(first)emit(state,state.player,{type:'hit',target:'boss',amount:first},b)
+  if(amount>first)emit(state,state.partner!,{type:'hit',target:'boss',amount:amount-first},b)
+  b.hp=0
+  pose(b,'dead')
+  endBattle(state,'won')
+  emit(state,p,{type:'finish',target:'boss',amount,x:b.x,z:b.z},b)
+  emit(state,p,{type:'won',target:'boss'},b)
+}
+
+function collapseShore(state:Battle) {
+  const h=state.lake!
+  if(h.cracking===undefined)return
+  const angle=(h.cracking+.5)*Math.PI*2/LAKE.sectors
+  const d=(ARENA_RADIUS+LAKE.innerRadius)/2
+  h.broken.push(h.cracking)
+  delete h.cracking
+  emit(state,state.player,{type:'collapse',target:'boss',x:d*Math.cos(angle),z:d*Math.sin(angle)},state.boss)
+}
+
+function applyDragonHit(state:Battle,p:Player,damage:number) {
+  if(p.action==='dodge')emit(state,p,{type:'evade',target:'player'},state.boss)
+  else if(p.action==='guard')parry(state,p,state.boss)
+  else hurtPlayer(state,p,damage,state.boss)
+}
+
+// 破链、击鳞、识影与打断在蓄力期即时响应，成功后不再等倒计时，也不会补结算伤害。
+function resolveChallenge(state:Battle) {
+  const h=state.lake!,b=state.boss
+  const move=h.move!
+  const goal=dragonGoal(state)
+  if(goal)h.goal=goal
+  const pair=state.player.hp && state.partner!.hp
+  const broken=move==='storm' ? !pair || distance(state.player,state.partner!)>=LAKE.linkDistance :
+    h.meter!>=goal! && (!pair || !h.contributed || h.contributed.every(Boolean))
+  if(!broken && b.progress<1)return
+  if(move==='coil' || move==='doom' && !broken)collapseShore(state)
+  else delete h.cracking
+  h.success=broken
+  const spec=dragonAttacks[move]
+  if(broken) {
+    emit(state,state.player.hp?state.player:state.partner!,{type:'dragonBreak',dragonMove:move,target:'boss',x:b.x,z:b.z},b)
+  } else {
+    const damage=spec.damage+(b.enraged?2:0)
+    // 雷链两端同时结算。先锁定名单，防止第一席倒地后第二席被误判为独自生还。
+    const affected=[state.player,state.partner!].filter(p=>p.hp && lakeDanger(state,p))
+    for(const p of affected) {
+      // 雷链与灭世针对整队，格挡和滚动无法替代分离或打断。护盾可以吸收伤害。
+      if(move==='coil')applyDragonHit(state,p,damage)
+      else hurtPlayer(state,p,damage,b)
+      if(state.status!=='playing')return
     }
+  }
+  pose(b,'pounce',spec.release)
+}
+
+// 浪墙逐帧扫过场地，每个实体只判定一次。火与漩涡按各自上一次接触计时，避免逐帧扣血。
+function dragonCurrent(state:Battle,dt:number) {
+  const h=state.lake!,b=state.boss,spell=h.move!
+  const center={x:b.targetX,z:b.targetZ}
+  if(spell==='breath') {
+    const {net}=firstNet(state,b,b.targetX,b.targetZ)
+    if(net) {
+      state.fields.splice(state.fields.indexOf(net),1)
+      emit(state,net.seat===0?state.player:state.partner!,{type:'snare',target:'boss',x:net.x,z:net.z},b)
+      h.success=true
+      b.progress=1
+      return
+    }
+  }
+  const hits=h.nextHit!
+  const damage=dragonAttacks[spell].damage+(b.enraged?2:0)
+  function contact(at:Point,index:number) {
+    if(spell==='vortex') {
+      const d=distance(at,center)
+      if(d>0 && d<=LAKE.pullRadius)
+        move(at,heading(at,center),Math.min(d,dt*(3.65-1.95*d/LAKE.pullRadius)))
+    }
+    if(hits[index]>state.time+1e-9 || !lakeDanger(state,at))return false
+    hits[index]=state.time+(spell==='wave'?b.duration:LAKE.pulse)
+    return true
+  }
+  for(const [i,p] of [state.player,state.partner!].entries()) {
+    if(!p.hp)continue
+    if(p.petLife?.hp && contact(p.petLife,i+2))hitPet(state,p,b,damage,emit)
+    if(contact(p,i))applyDragonHit(state,p,damage)
+    if(state.status!=='playing')return
+  }
+}
+
+function updateDragon(state:Battle,dt:number) {
+  const h=state.lake!,b=state.boss
+  advance(b,dt)
+  const final=h.phase==='finish'
+  if(h.phase==='rage' || final)h.radius=Math.max(LAKE.minRadius,h.radius-(ARENA_RADIUS-LAKE.minRadius)*dt/LAKE.shrinkTime)
+  // 离开险地即清空计时。掉进湖水后保留一秒反应时间，伤害沿用护盾和倒地规则。
+  for(const p of [state.player,state.partner]) {
+    if(!p?.hp)continue
+    if(!lakeUnsafe(state,p))delete p.floodedAt
+    else {
+      p.floodedAt??=state.time
+      if(state.time-p.floodedAt+1e-9>=LAKE.floodTime) {
+        p.floodedAt=state.time
+        hurtPlayer(state,p,LAKE.floodDamage,b,{flood:true})
+        if(state.status!=='playing')return
+      }
+    }
+  }
+  if(b.action==='chase') {
+    const seat=b.targetSeat=dragonSeat(state)
+    const p=seat===0?state.player:state.partner!
+    b.yaw=heading(b,p)
+    const speed=(final?6.2:b.enraged?5.4:4.45)*(b.slow ? .5 : 1)
+    // 停在剑客可触及的距离，留出翻滚和近战反击的空间。
+    const travel=Math.min(Math.max(0,distance(b,p)-2.2),speed*dt)
+    if(travel)move(b,b.yaw,travel)
+    const limit=Math.min(h.radius-.7,LAKE.innerRadius+.5),r=Math.hypot(b.x,b.z)
+    if(r>limit){b.x*=limit/r;b.z*=limit/r}
+  }
+  if(b.action==='windup' || b.action==='pounce') {
+    trackDragonCast(state,ARENA_RADIUS)
+    if(b.action==='windup' && (h.goal || h.move==='storm')) {
+      resolveChallenge(state)
+      return
+    }
+    if(b.action==='pounce' && h.nextHit) {
+      dragonCurrent(state,dt)
+      if(state.status!=='playing')return
+    }
+  }
+  if(b.progress<1)return
+  if(b.action==='windup') {
+    pose(b,'pounce',dragonAttacks[h.move!].release)
+  } else if(b.action==='pounce') {
+    const rest=h.success ? 1.2 : final ? .22 : h.follow ? .32 : b.enraged ? .47 : .7
+    const challenge=h.goal || h.move==='storm'
+    clearDragonAttack(h)
+    pose(b,'recover',rest)
+    if(challenge)advanceDragonPhase(state,state.player.hp?state.player:state.partner!)
+  } else if(b.action==='recover') {
+    pose(b,'chase',final ? .14 : h.follow ? .18 : b.enraged ? .4 : .53)
+  } else {
+    // 先进入蓄力。盘绕的龙身、喷火方向和相机均从第零帧读取相同坐标。
+    pose(b,'windup')
+    const target=aimDragon(state,ARENA_RADIUS)
+    b.duration=dragonAttacks[h.move!].windup
+    emit(state,target,{type:'dragonCast',target:'boss',dragonMove:h.move,x:b.targetX,z:b.targetZ},b)
   }
 }
 
@@ -1319,7 +1532,7 @@ function stopAmbush(b:Boss) {
 
 // 仅处理剑客的普攻、踏影。回锋已经是成功防御的奖励，不会再被小鬼反制。
 function guardMelee(state:Battle,b:Boss,p:Player) {
-  if(state.stilts || isMinyak(state,b) || b.action==='escape' || state.shades.length)return false
+  if(state.stilts || state.lake || isMinyak(state,b) || b.action==='escape' || state.shades.length)return false
   const m=toyolMemory(b)
   if(b.action==='guard') {
     if(b.progress+1e-9<RULES.guardAt)return false
@@ -1663,8 +1876,10 @@ function separate(a: Point, b: Point, split = false) {
 
 function resolvePositions(state: Battle, enemies: Boss[]) {
   const { player, partner } = state
+  // 分身不能通过碰撞暴露真身，悬空投影和发光龙鳞也不阻挡玩家。
+  const airborne=!!state.stilts?.cast || dragonHidden(state) || state.lake?.move==='doom' || state.lake?.move==='coil'
   // 四人挤在一起时，推开一对可能又撞上另一对；只在有重叠时继续修正。
-  const solid = enemies.filter(b => b.hp && (b.action !== 'pounce' || (isAreaSkill(b.skill) && b.skill !== 'slam')))
+  const solid = airborne ? [] : enemies.filter(b => b.hp && (state.lake || b.action !== 'pounce' || (isAreaSkill(b.skill) && b.skill !== 'slam')))
   for (let pass = 0; pass < (state.twin ? 6 : 1); pass++) {
     let moved = false
     for (let i = 0; i < solid.length; i++) {
@@ -1731,6 +1946,16 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   advanceAbilityTimers(state,dt,enemies)
   if (state.alley) updateSand(state, first, second, dt)
   if (state.stilts) updateLamp(state,first,second,dt)
+  if(state.lake?.phase==='finish') {
+    for(const seat of [0,1] as const) {
+      const p=seat===0?player:partner
+      if(!(seat===0?first:second)?.interact || !p || !canLakeInteract(state,p))continue
+      state.lake.ready[seat]=true
+      emit(state,p,{type:'resonate',target:'boss'},state.boss)
+    }
+    tryLakeFinish(state)
+    if(state.status!=='playing')return
+  }
   // 先读取双方操作并扣费，再依次结算命中，避免同帧破阵奖励改变另一人的施法条件。
   if (player.hp) preparePlayer(state, player, first, dt)
   if (partner?.hp && second) preparePlayer(state, partner, second, dt)
@@ -1740,7 +1965,12 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   stepPetLife(state,enemies,dt,petWorld)
   resolveAbilities(state,enemies,abilityEffects)
   if (state.status!=='playing') return
-  if (state.stilts) updatePenanggal(state,dt,first,second)
+  if (state.lake) {
+    updateDragon(state,dt)
+    // 一人倒地后按幸存者重新判定，先结清同一招对双方的伤害，防止团灭被误判胜利。
+    if(!player.hp || !partner?.hp)tryLakeFinish(state)
+  }
+  else if (state.stilts) updatePenanggal(state,dt,first,second)
   else if (state.shades.length) updateShades(state)
   else for (const b of enemies) {
     if(!b.hp || state.status!=='playing')continue
@@ -1785,7 +2015,8 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   const p = seat === 0 ? state.player : state.partner
   const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
   if (!p?.hp || state.status !== 'playing') return keys
-  if(state.stilts)return stiltAlly(state,seat,p,keys,tactic,timeToImpact(b),inSkillArea(b,p))
+  if(state.lake)return lakeAlly(state,seat,p,keys,tactic)
+  if(state.stilts)return stiltAlly(state,seat,p,keys,tactic)
   if (!alley) return keys
   const walk = (x: number, z: number) => {
     const scale = Math.max(1, Math.hypot(x-p.x,z-p.z))

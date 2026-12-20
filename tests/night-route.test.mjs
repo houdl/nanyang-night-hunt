@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { nightRoute } from '../src/game/nightRoute.ts'
 import { archipelago } from '../src/scene/chart.js'
 
-test('比赛地图前三关开放，双人高脚屋可以携 AI，珍尼湖保留预览', () => {
+test('四关地图全部开放，雨巷、高脚屋和珍尼湖均可携 AI', () => {
   assert.deepEqual(nightRoute.map(({ name, boss, stage }) => [name, boss, stage]), [
     ['村口夜市', '小鬼', 1],
     ['雨后巷道', '油鬼仔', 2],
     ['高脚屋', '飞头降', 3],
-    ['珍尼湖', '珍尼湖巨龙', null],
+    ['珍尼湖', '珍尼湖巨龙', 4],
   ])
-  assert.deepEqual(nightRoute.slice(2).map(stop => stop.slots), ['双人 · 可带 AI 伙伴', '双人猎龙'])
+  assert.ok(nightRoute.slice(1).every(stop => stop.slots==='双人 · 可带 AI 伙伴'))
 })
 
 test('每个地图坐标都落在有地标的岛上，海图没有多余的岛屿', t => {

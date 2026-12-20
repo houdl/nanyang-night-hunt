@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { ARENA_RADIUS } from '../game/combat.ts'
+import { HAUNT } from '../game/haunt.ts'
 
 const { PI, cos, sin }=Math
 const tau=2*PI
@@ -153,9 +154,9 @@ const random=`
 `
 
 // 湖面与天空共用一张远景，视线和水面相交处用波纹折射月影与沿岸灯光。
-function inlet(clock,omen) {
+function inlet(clock,omen,night) {
   const sky=new T.Mesh(new T.SphereGeometry(1,24,16),new T.ShaderMaterial({
-    uniforms:{clock,omen},side:T.BackSide,depthWrite:false,
+    uniforms:{clock,omen,night},side:T.BackSide,depthWrite:false,
     vertexShader:`
       varying vec3 direction;
       void main(){
@@ -163,7 +164,7 @@ function inlet(clock,omen) {
         gl_Position=(projectionMatrix*vec4(mat3(viewMatrix)*position,1.)).xyww;
       }`,
     fragmentShader:`
-      uniform float clock,omen;
+      uniform float clock,omen,night;
       varying vec3 direction;
       ${random}
       void main(){
@@ -176,15 +177,19 @@ function inlet(clock,omen) {
         vec3 col;
         if(d.y<0.){
           vec2 p=cameraPosition.xz-d.xz*(cameraPosition.y+1.35)/d.y;
+          // 地平线附近每像素跨过多道细波，压低高频扰动和反光，避免眩光碎成盐粒。
+          float nearWater=1.-smoothstep(.085,.51,length(fwidth(p)));
           float wave=noise(p*vec2(1.7,14.)+vec2(t,2.*t));
           float fine=noise(p*vec2(6.,41.)-t);
-          float offset=(wave-.5)*.16+(fine-.5)*.08;
+          wave=mix(.5,wave,nearWater);
+          fine=mix(.5,fine,nearWater*nearWater);
+          float offset=(wave-.5)*.11+(fine-.5)*.043;
           float banks=atan(p.x,-p.y)+offset;
           float glint=smoothstep(.32,.82,wave+.22*fine);
           float gold=pow(max(0.,-cos(12.*banks)),10.)*glint;
           float silver=exp(-abs(a+.03+offset)*12.)*glint;
           col=vec3(.008,.067,.101)*(.76+.58*wave)+.088*mist;
-          col+=vec3(1.,.358,.081)*gold*.73+vec3(.34,.76,1.)*silver*.83;
+          col+=(vec3(1.,.358,.081)*gold*.43+vec3(.34,.76,1.)*silver*.57)*(.112+.888*nearWater);
           col=mix(col,mist*.43,smoothstep(-.062,0.,d.y));
         }else {
           float h=d.y,dist=length(d-moon);
@@ -202,7 +207,7 @@ function inlet(clock,omen) {
           if(h<ridge)col=mist*.46;
           if(h<.026+.009*sin(a*21.)+.003*sin(a*117.))col=mist*.19;
         }
-        gl_FragColor=vec4(col,1.);
+        gl_FragColor=vec4(col*mix(vec3(1.),vec3(.18,.038,.28),night),1.);
         #include <colorspace_fragment>
       }`,
   }))
@@ -213,9 +218,9 @@ function inlet(clock,omen) {
 }
 
 // 柚木板缝、木节、铆钉和黄铜嵌花在地面坐标生成。顶部始终在 y=0，不遮挡技能预警。
-function pier(omen) {
+function pier(omen,night,refuge) {
   const deck=new T.Mesh(new T.CircleGeometry(rim,96).rotateX(-PI/2),new T.ShaderMaterial({
-    uniforms:{omen},
+    uniforms:{omen,night,refuge},
     vertexShader:`
       varying vec2 p;
       void main(){
@@ -223,7 +228,8 @@ function pier(omen) {
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
-      uniform float omen;
+      uniform float omen,night;
+      uniform vec2 refuge;
       varying vec2 p;
       ${random}
       float line(float d,float w) {
@@ -259,6 +265,11 @@ function pier(omen) {
         float glow=exp(-abs(r-11.5)*.53)*(.47+.43*cos(16.*a+3.14159));
         col+=vec3(.68,.201,.038)*glow*wear;
         col=mix(col,col*vec3(.73,.58,1.31),omen);
+        float d=length(p-refuge);
+        float sheltered=1.-smoothstep(${HAUNT.lightRadius}-.17,${HAUNT.lightRadius}+.14,d);
+        vec3 dark=col*vec3(.071,.044,.143)+vec3(.013,.002,.036)*wear;
+        vec3 lit=col+vec3(.72,.29,.031)*exp(-d*.57);
+        col=mix(col,mix(dark,lit,sheltered),night);
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }`,
@@ -269,17 +280,18 @@ function pier(omen) {
 
 export function createStiltVillage(scene,reduced=false) {
   const {props,bulbs}=village()
+  const night={value:0},refuge={value:new T.Vector2()}
   const clock={value:0},omen={value:0},cut={value:new T.Vector4(0,0,0,1)}
   const lights=new T.Points(bulbs,new T.ShaderMaterial({
-    uniforms:{clock,cut},transparent:true,blending:T.AdditiveBlending,depthWrite:false,
+    uniforms:{clock,cut,night},transparent:true,blending:T.AdditiveBlending,depthWrite:false,
     vertexShader:`
-      uniform float clock;
+      uniform float clock,night;
       uniform vec4 cut;
       attribute float size;
       varying float power;
       void main(){
         vec4 p=modelViewMatrix*vec4(position,1.);
-        power=smoothstep(0.,.63,dot(cut,vec4(position,1.)))*(.83+.087*sin(clock*4.+position.x*7.));
+        power=(1.-night)*smoothstep(0.,.63,dot(cut,vec4(position,1.)))*(.49+.046*sin(clock*4.+position.x*7.));
         gl_PointSize=clamp(1200.*size/max(1.,-p.z),1.,128.);
         p.z+=.25;
         gl_Position=projectionMatrix*p;
@@ -297,13 +309,23 @@ export function createStiltVillage(scene,reduced=false) {
   rimLight.position.set(2,5,-7)
   scene.fog=new T.Fog(0x125369,15,47)
   scene.background=new T.Color(0x12263d)
-  scene.add(new T.HemisphereLight(0xd1dbff,0x9a83b8,1.58),key,rimLight,
-    props,inlet(clock,omen),pier(omen),lights)
+  const fill=new T.HemisphereLight(0xd1dbff,0x9a83b8,1.58)
+  scene.add(fill,key,rimLight,props,inlet(clock,omen,night),pier(omen,night,refuge),lights)
   return {
     props,
-    update(time,camera,intensity) {
+    update(time,camera,intensity,alley,state) {
       clock.value=reduced ? 0 : time
       omen.value=intensity
+      const {stilts:s,boss:b}=state
+      const amount=s.cast?.move==='night' && state.status==='playing' ?
+        (b.action==='windup'?T.MathUtils.smoothstep(b.progress,0,.94):1-T.MathUtils.smoothstep(b.progress,.94,1)):0
+      night.value=amount
+      refuge.value.set(s.lamp.x,s.lamp.z)
+      props.material.color.setRGB(1-.906*amount,1-.955*amount,1-.79*amount)
+      key.intensity=2.49-1.78*amount
+      fill.intensity=1.58-.88*amount
+      rimLight.color.setRGB(.212+.112*amount,.716-.642*amount,1)
+      scene.fog.color.setRGB(.006-.003*amount,.087-.082*amount,.141-.08*amount)
       const plane=props.material.clippingPlanes?.[0]
       if(plane)cut.value.copy(plane.normal).setW(plane.constant)
     },

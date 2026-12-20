@@ -7,8 +7,11 @@ const cards = [
   { start: 0, end: INTRO.sword, sub:'第一关', title:'村口夜市', caption:'PASAR MALAM', side:'left' },
   { start: INTRO.landing-.05, end: INTRO.split+.34, sub:'窃能者', title:'小鬼', caption:'TOYOL', side:'right' },
 ]
-export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, job:Profession, alley=false, twins=false, stilts=false) {
-  const scenes = stilts ? [
+export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, job:Profession, alley=false, twins=false, stilts=false, lake=false) {
+  const scenes = lake ? [
+    {...cards[0],sub:'终章',title:'珍尼湖',caption:'TASIK CHINI'},
+    {...cards[1],sub:'巨龙苏醒',title:'湖中巨龙',caption:'NAGA TASIK CHINI'},
+  ] : stilts ? [
     {...cards[0],sub:'第三关',title:'高脚屋',caption:'RUMAH PANGGUNG'},
     {...cards[1],sub:'月印追魂',title:'飞头降',caption:'PENANGGAL'},
   ] : alley && twins ? [
@@ -32,9 +35,9 @@ export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, 
     [INTRO.sword, ()=>sound.play(draw[job],-.25,.52,.89)],
     [INTRO.slash-.05, ()=>sound.play(strike[job],.1,job==='pendekar'?1.2:1)],
     [INTRO.arrival, ()=>sound.play('summon',0,.94)],
-    [INTRO.landing, ()=>sound.play(stilts?'ward':alley?'splash':'heavy',0,.92)],
-    [INTRO.landing+.3, ()=>sound.play(stilts?'vanish':alley?'rage':'cackle',twins?-.43:0,.87)],
-    [INTRO.split, ()=>sound.play(stilts?'summon':alley?'slide':twins?'cackle':'steal',twins ? .47 : 0,.71,twins?1.21:.91)],
+    [INTRO.landing, ()=>sound.play(lake?'splash':stilts?'ward':alley?'splash':'heavy',0,.92)],
+    [INTRO.landing+.3, ()=>sound.play(lake?'rage':stilts?'vanish':alley?'rage':'cackle',twins?-.43:0,.87)],
+    [INTRO.split, ()=>sound.play(lake?'lightning':stilts?'summon':alley?'slide':twins?'cackle':'steal',twins ? .47 : 0,.71,twins?1.21:.91)],
   ]
   return {
     draw(t:number){

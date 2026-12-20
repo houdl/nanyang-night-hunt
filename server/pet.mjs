@@ -3,9 +3,10 @@ import { parseEnv } from 'node:util'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
-import { allyTactics, stiltAllyTactics } from '../src/game/allyDirector.ts'
-import { bossTactics, stiltMoves, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
+import { allyTactics, stiltAllyTactics, lakeAllyTactics } from '../src/game/allyDirector.ts'
+import { bossTactics, hauntNames, stiltMoves, dragonNames, dragonPhaseNames, dragonChoices, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
 import { ALLEY, ARENA_RADIUS } from '../src/game/combat.ts'
+import { LAKE } from '../src/game/lake.ts'
 import { PURSUIT } from '../src/game/pursuit.ts'
 import { AGENT_CONFIG } from '../src/game/agentConfig.ts'
 
@@ -40,6 +41,11 @@ const allyFields=['stage','job','mate','hp','allyHp',...allyMetrics,...allyFlags
 const stiltAllyMetrics=['gap','mateGap','hits','hurt','cycle','lampGap']
 const stiltAllyFlags=['weak','rage','targeted']
 const stiltAllyFields=['stage','job','mate','hp','allyHp',...stiltAllyMetrics,...stiltAllyFlags,'phase']
+const hauntAllyFields=[...stiltAllyFields,'move','aimed','lit']
+const lakeAllyMetrics=['gap','mateGap','hits','hurt','cycle','broken']
+const lakeAllyFields=['stage','job','mate','hp','allyHp',...lakeAllyMetrics,...stiltAllyFlags,'phase']
+const lakePhases=['hunt','dive','rage','finish']
+const lakeBossFields=['cycle','broken','pairGap','casts','rage','radius','heals','petHits']
 const stiltBossFields=['cycle','bodyGap','lampGap','rage','planning']
 const stiltRoles={lure:'引开飞头',light:'点亮引魂灯',strike:'合体集火'}
 const allyMoves=['idle','slide','rush','return','spin','jets']
@@ -52,10 +58,14 @@ const bossFields=['stage','job',...bossMetrics,'history']
 const bossKeys=[...bossFields].sort().join(',')
 const toyolKeys=[...bossFields,'phase',...toyolMetrics].sort().join(',')
 const oilKeys=[...bossFields,...oilMetrics,...oilFlags].sort().join(',')
+const lakeBossKeys=[...bossFields,...lakeBossFields].sort().join(',')
+const dragonKeys=[...bossFields,...lakeBossFields,'partner','partnerGap','partnerDodges','recent'].sort().join(',')
 const stiltBossKeys=[...bossFields,...stiltBossFields].sort().join(',')
+const hauntBossKeys=[...bossFields,...stiltBossFields,'recent','pairGap'].sort().join(',')
+const hauntMove=move=>typeof move==='string' && Object.hasOwn(hauntNames,move)
 const counter=n=>Number.isInteger(n)&&n>=0&&n<=99
 function validObservation({stage,job,history}) {
-  return (stage===1 || stage===2 || stage===3) && professions.some(p=>p.id===job) &&
+  return (stage===1 || stage===2 || stage===3 || stage===4) && professions.some(p=>p.id===job) &&
     Array.isArray(history) && history.length===6 && history.every((n,i)=>counter(n) && (i%2===0 || n<=history[i-1]))
 }
 function validOrder(input) {
@@ -73,7 +83,7 @@ function validOrder(input) {
   if(keys!==pairKeys || !team || Object.keys(team).sort().join(',')!=='kind,move,same,tactic')return false
   return team.kind!==kind && professions.some(p=>p.id===team.kind) &&
     (team.move===null || petMoves[team.kind].includes(team.move)) && typeof team.same==='boolean' &&
-    (team.tactic===null || ((stage===2 || stage===3) && allyChoices.some(c=>c.id===team.tactic)))
+    (team.tactic===null || ((stage===2 || stage===3 || stage===4) && allyChoices.some(c=>c.id===team.tactic)))
 }
 const twinActions={chase:'追击',windup:'蓄力',pounce:'出招',guard:'正面格挡',stunned:'失衡',flee:'逃跑',recover:'收招'}
 const twinMove=move=>['pounce','blink','slam','curse','claws'].includes(move)
@@ -89,7 +99,19 @@ function validBoss(input) {
   if(!input || !validObservation(input) || !bossMetrics.every(k=>counter(input[k])))return false
   const keys=Object.keys(input).sort().join(',')
   // 旧版单机页仍能发送原有摘要。扩展统计只能按关卡整组发送。
-  if(input.stage===3)return keys===stiltBossKeys && typeof input.rage==='boolean' && typeof input.planning==='boolean' &&
+  if(input.stage===4)return (keys===lakeBossKeys || keys===dragonKeys &&
+    (input.partner===null ? input.partnerGap===99 && input.pairGap===99 && input.partnerDodges===0 :
+      professions.some(p=>p.id===input.partner) && counter(input.partnerGap) && counter(input.partnerDodges)) &&
+    Array.isArray(input.recent) && input.recent.length<=2 &&
+    input.recent.every(move=>typeof move==='string' && Object.hasOwn(dragonNames,move))) &&
+    typeof input.rage==='boolean' && [1,2,3,4].includes(input.cycle) &&
+    input.rage===(input.cycle>=3) && counter(input.broken) && input.broken<=LAKE.sectors &&
+    counter(input.radius) && input.radius>=Math.round(LAKE.minRadius) && input.radius<=ARENA_RADIUS &&
+    [input.pairGap,input.casts,input.heals,input.petHits].every(counter)
+  if(input.stage===3)return (keys===stiltBossKeys || keys===hauntBossKeys &&
+    Array.isArray(input.recent) && input.recent.length<=2 && input.recent.every(hauntMove) &&
+    counter(input.pairGap) && (input.pairGap===99 || input.pairGap<=ARENA_RADIUS*2)) &&
+    typeof input.rage==='boolean' && typeof input.planning==='boolean' &&
     counter(input.cycle) && input.cycle>0 && counter(input.bodyGap) && counter(input.lampGap)
   if(keys===bossKeys)return true
   if(input.stage===2)return keys===oilKeys && oilMetrics.every(k=>counter(input[k])) &&
@@ -98,16 +120,25 @@ function validBoss(input) {
     toyolMetrics.every(k=>counter(input[k])) && input.retreats<=input.misses
 }
 
+function allyKeys(input) {
+  if(input.stage===4)return lakeAllyFields
+  if(input.stage===3)return Object.hasOwn(input,'move') ? hauntAllyFields : stiltAllyFields
+  return allyFields
+}
+
 function validAlly(input) {
-  if(!input || (input.stage!==2 && input.stage!==3))return false
-  const stilts=input.stage===3
-  const fields=stilts?stiltAllyFields:allyFields
+  if(!input || ![2,3,4].includes(input.stage))return false
+  const lake=input.stage===4, stilts=input.stage===3
+  const fields=allyKeys(input)
   if(Object.keys(input).length!==fields.length || !fields.every(k=>Object.hasOwn(input,k)))return false
+  if(fields===hauntAllyFields && (typeof input.lit!=='boolean' || typeof input.aimed!=='boolean' ||
+    (input.move==='idle' ? input.aimed : input.phase!=='hunt' || !hauntMove(input.move))))return false
   return [input.job,input.mate].every(job=>professions.some(p=>p.id===job)) &&
     [input.hp,input.allyHp].every(n=>Number.isInteger(n) && n>=0 && n<=100) &&
-    (stilts?stiltAllyMetrics:allyMetrics).every(k=>counter(input[k])) &&
-    (stilts?stiltAllyFlags:allyFlags).every(k=>typeof input[k]==='boolean') &&
-    (stilts ? input.cycle>0 && ['hunt','return','exposed'].includes(input.phase) : allyMoves.includes(input.move))
+    (lake?lakeAllyMetrics:stilts?stiltAllyMetrics:allyMetrics).every(k=>counter(input[k])) &&
+    (lake||stilts?stiltAllyFlags:allyFlags).every(k=>typeof input[k]==='boolean') &&
+    (lake ? input.cycle>0 && input.broken<=LAKE.sectors && lakePhases[input.cycle-1]===input.phase :
+      stilts ? input.cycle>0 && ['hunt','return','exposed'].includes(input.phase) : allyMoves.includes(input.move))
 }
 
 function validPursuit(input) {
@@ -132,10 +163,17 @@ function pursuitPrompt(o) {
 }
 
 function allyPrompt(o) {
+  if(o.stage===4)return {
+    真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
+    阶段:dragonPhaseNames[o.phase],已碎湖岸:o.broken,收招中:o.weak,
+    被锁定:o.targeted,距龙首米数:o.gap,队友距离米数:o.mateGap,巨龙狂暴:o.rage,真人命中:o.hits,真人受击:o.hurt,
+    choices:lakeAllyTactics.map((战术,id)=>({id,战术})),
+  }
   if(o.stage===3)return {
     真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
     轮次:o.cycle,阶段:{hunt:'离体追击',return:'回返',exposed:'合体失衡'}[o.phase],
     自己有月印:o.targeted,自己距灯米数:o.lampGap,自己距首领米数:o.gap,队友距离米数:o.mateGap,
+    引魂灯已点亮:o.lit,当前招式:o.move==='idle'?'未出招':hauntNames[o.move],自己是目标:o.aimed,
     首领狂暴:o.rage,真人命中:o.hits,真人受击:o.hurt,
     choices:stiltAllyTactics.map((战术,id)=>({id,战术})),
   }
@@ -157,11 +195,11 @@ function orderPrompt(o) {
     ...(o.stage===3 ? {主人分工:stiltRoles[o.stiltRole]} : {}),
     ...(t ? {双宠配合:{
       同伴:petSpecies[t.kind],同伴出招或待发:partner?.name??null,招式效果:partner?.description??null,
-      同一目标:t.same,队友战术:t.tactic===null ? null : (o.stage===3?stiltAllyTactics:allyTactics)[t.tactic],
+      同一目标:t.same,队友战术:t.tactic===null ? null : (o.stage===4?lakeAllyTactics:o.stage===3?stiltAllyTactics:allyTactics)[t.tactic],
     }} : {}),
     最近数秒:{主人移动米数:o.walk,其中横移米数:o.side,首领移动米数:o.chase,
       起始距离:o.near,当前距离:o.far,主人命中:o.strikes,首领起手:o.threats,
-      主人受击:o.hurt,主人闪避:o.dodges,首领远程盾:o.ward,首领露出破绽:o.weak},
+      主人受击:o.hurt,主人闪避:o.dodges,[o.stage===4?'巨龙分身中':'首领远程盾']:o.ward,首领露出破绽:o.weak},
     choices:petMoves[o.kind].map((move,id)=>{
       const spec=petSkills[move]
       return {id,招式:spec.name,效果:spec.description,弹体可被盾挡:spec.kind==='projectile',
@@ -173,13 +211,24 @@ function orderPrompt(o) {
 const bossMoves={
   slam:'跳起重砸',pounce:'直线扑击',curse:'环形诅咒',claws:'近身扇形爪击',
   slide:'直线滑行',spin:'近身旋转攻击',jets:'三道油浪',rush:'折返滑行',
+  thread:'束缚目标，迫使搭档靠近并普攻解救',gaze:'凝视目标，迫使其背身跑动或借灯架遮挡',
+  wisps:'三团鬼火追踪猎人，可被引回飞头或躯体',
 }
 function bossPrompt(o) {
   const t=o.team
+  if(o.stage===4)return {
+    阶段:dragonPhaseNames[lakePhases[o.cycle-1]],阶段首招:o.cycle===4?'延续攻势':dragonNames[['wave','coil','doom'][o.cycle-1]],
+    可用半径米:o.radius,已碎湖岸:o.broken,猎人治疗次数:o.heals,灵宠命中次数:o.petHits,两名猎人间距米:o.pairGap===99?null:o.pairGap,
+    近期招式:o.recent?.map(m=>dragonNames[m]),
+    搭档:o.partner ? {职业:professions.find(p=>p.id===o.partner).name,距龙首米数:o.partnerGap,闪避:o.partnerDodges} : undefined,
+    目标:{距龙首米数:o.gap,移动米数:o.travel,职业技能使用:o.casts,闪避:o.dodges,命中:o.hits,受击:o.hurt,巨龙出招:o.attacks},
+    choices:dragonChoices.map((move,id)=>({id,招式:dragonNames[move],执行:o.history[2*id],命中:o.history[2*id+1]})),
+  }
   if(o.stage===3)return {
     追击轮次:o.cycle,失衡中预选下轮:o.planning,狂暴:o.rage,飞头距躯体米数:o.bodyGap,搭档距灯米数:o.lampGap===99?null:o.lampGap,
+    两人间距米:o.pairGap===99?null:o.pairGap,近期招式:o.recent?.map(m=>hauntNames[m]),
     月印目标:{距离米数:o.gap,移动米数:o.travel,闪避:o.dodges,命中:o.hits,受击:o.hurt,首领起手:o.attacks},
-    choices:stiltMoves.map((move,id)=>({id,招式:skillNames[move],效果:bossMoves[move],
+    choices:stiltMoves.map((move,id)=>({id,招式:hauntNames[move],效果:bossMoves[move],
       执行:o.history[2*id],命中:o.history[2*id+1]})),
   }
   const oil=o.rage!==undefined
@@ -230,7 +279,8 @@ function readChoice(answer) {
 
 async function choose(model,encounter,send) {
   const {stage,job,situation}=encounter
-  const boss=stage===3 ? '高脚屋飞头降，离体追击月印目标，另一人点灯迫使其回返失衡' : stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
+  const boss=stage===4 ? '珍尼湖巨龙，穿过浪墙、击碎龙鳞、靠倒影识破分身，协力打断灭世，最终狂暴时可继续攻击或双灵合击' :
+    stage===3 ? '高脚屋飞头降，离体追击月印目标，另一人点灯迫使其回返失衡' : stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
   let context,task
   if(encounter.decision) {
     context=pursuitPrompt(encounter)
@@ -245,16 +295,19 @@ async function choose(model,encounter,send) {
   } else if(encounter.kind) {
     context=orderPrompt(encounter)
     task='你是南洋夜狩玩家的灵宠战术助手。根据双方走位、近期攻防和各招出击成功记录，选择下一次应优先使用的攻击。快速移动时偏向范围技，开盾避开弹体，遇到破绽重击。'
-    if(stage===3)task+='根据主人分工牵制飞头，回返后集中输出。'
+    if(stage===4)task+='配合搭档灵宠，分身期间等待主人辨认真身，收招时集中攻击。'
+    else if(stage===3)task+='配合主人引离飞头或守灯，合体失衡后集中输出。破血丝和打断血祭需要猎人亲自普攻。'
     else if(encounter.team)task+='结合另一只灵宠的招式与队友战术互补。同一目标时交替打失衡与输出，单体重击和范围技相互配合。目标分开时优先应付自己的目标，有机会用范围技支援。守绳时配合截停，集火时抓破绽，支援时优先牵制。只选自己的招式编号。'
   } else if(encounter.mate) {
     context=allyPrompt(encounter)
-    task=stage===3 ? '你是高脚屋的 AI 队友。优先引魂，有月印则引开飞头，搭档有月印则点灯。回返或失衡后集火，队友危险时可支援。只选战术编号。' :
+    task=stage===4 ? '你是珍尼湖的 AI 队友。找浪墙缺口并挣断雷链，优先击鳞、识破真身和协力打断灭世，巨龙收招时集火龙首，搭档危急时支援。只选战术编号。' :
+      stage===3 ? '你是高脚屋的 AI 队友。有月印则引开飞头，否则尽快点灯。搭档被缠或低血时支援，血祭及合体时集火。游戏实时处理割丝、连闪、背身避视、夜行避险、躲行尸和引鬼火。只选战术编号。' :
       '你是南洋夜狩第二关的 AI 队友。role 是你的职业。根据两人的血量、距离、职业与战况选择下一段战术。真人血量低或频繁受击时优先支援，首领露出破绽时配合集火。首领滑行且场上有沙或即将能铺沙时可守绳，旋刃和油浪无法用沙截停。只选战术编号，走位、闪避、铺沙和技能时机由游戏实时决定。'
   } else {
     context=bossPrompt(encounter)
     task='你是南洋夜狩的首领战术助手。结合目标玩家的职业、移动、距离和各套连招的命中记录，选择下一套最有机会命中的连招。'
-    if(stage===3)task='你是高脚屋的飞头降。按月印目标走位、你离躯体的距离、搭档点灯威胁及各招命中记录选择下一招。用重砸追击，噬灵环封路或近身爪击。距离与预警由游戏判定。'
+    if(stage===4)task='你是珍尼湖巨龙。观察间距、治疗、灵宠命中、空间收缩、目标走位和连招记录。焚湖龙息旋转扫射，压制远程和站桩。双生雷链要两人拉开七米才可挣断，优先对付靠近的双人，单人生还时禁用。深渊漩涡持续吸附，限制走位。结合两人的职业和闪避习惯，避开最近两招，只选连招起手编号，游戏负责预警和命中判定。'
+    else if(stage===3)task='你是高脚屋的飞头降。两人离得远时血丝缠绕能迫使搭档离开灯架救人，目标站桩输出时用摄魂凝视，频繁走位时用鬼火追魂逼其改道。参考月印目标的职业、近期出招、命中和点灯威胁，避开最近两招。只选起手编号，后续反击和血祭由游戏判定。'
     else if(encounter.rage!==undefined)task+='油鬼仔对主动靠近或近身目标优先旋刃起手，远处横移频繁时用三道油浪封路，直线退避或踩油减速时可滑行追击。场上有沙或近期被沙地截停时，偏向不含滑行的旋浪封巷。参考执行次数和整套命中率，未执行过的组合没有命中率。狂暴三连由游戏执行，只选后续普通组合。'
     if(encounter.phase!==undefined)task+='对频繁后撤的玩家优先封路，连续落空时换用更可能命中的组合。'
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
@@ -322,7 +375,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     return run(id,input,60000,signal,onUsage)
   }
   plan.ally=(input,signal,onUsage)=>{
-    const id=validAlly(input) && ['ally',...(input.stage===3?stiltAllyFields:allyFields).map(k=>input[k])].join('/')
+    const id=validAlly(input) && ['ally',...allyKeys(input).map(k=>input[k])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.pursuit=(input,signal,onUsage)=>{
@@ -336,7 +389,8 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     const id=valid && ['boss',input.stage,input.job,
       ...bossMetrics.map(k=>input[k]),...input.history,
       ...(input.phase===undefined ? [] : [input.phase,...toyolMetrics.map(k=>input[k])]),
-      ...(input.stage===3 ? stiltBossFields.map(k=>input[k]) :
+      ...(input.stage===4 ? [...lakeBossFields.map(k=>input[k]),input.partner,input.partnerGap,input.partnerDodges,...(input.recent??[])] :
+        input.stage===3 ? [...stiltBossFields.map(k=>input[k]),input.pairGap,...(input.recent??[])] :
         input.rage===undefined ? [] : [...oilMetrics,...oilFlags].map(k=>input[k])),
       ...(team ? [team.self,team.playerGap,team.allyAction,team.allyMove,team.allyNext] : [])].join('/')
     return run(id,input,60000,signal,onUsage)
@@ -348,7 +402,7 @@ export function petMiddleware(plan,host) {
   const routes=new Map([
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
     ['/api/pet/order',[validOrder,plan.order,320]],
-    ['/api/boss/order',[validBoss,plan.boss]],
+    ['/api/boss/order',[validBoss,plan.boss,320]],
     ['/api/boss/pursuit',[validPursuit,plan.pursuit]],
     ['/api/ally/order',[validAlly,plan.ally]],
   ])

@@ -5,19 +5,17 @@ import { battleLog, bossLabel, type LogEntry } from '../game/battleLog'
 import { type AgentUsage, type UsageBucket, usageSummary } from '../game/agentUsage'
 import { isMinyak } from '../game/combat'
 import { pursuitStrategy } from './pursuitHud'
-import { bossPhase, bossStrategy, stiltStrategy } from './enemies'
+import { bossPhase, bossStrategy, lakeStrategy, stiltStrategy } from './enemies'
 import { allyTokens } from './allyHud'
 import { petRoster, petVitals } from './petLifeHud'
 import { petNames, petSpecies } from '../game/petPlans'
 import { petSkills } from '../game/petCombat'
+import { battleClock } from './battleClock.ts'
 import './agentHud.css'
 
 type Tip={text:string,online:boolean,remembered?:boolean}
 function set(el:Node,value:string) {
   if (el.textContent!==value) el.textContent=value
-}
-function time(t:number) {
-  return [Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
 }
 function status(usage:UsageBucket,picked:boolean) {
   if(usage.pending) return 'AI 分析中'
@@ -53,7 +51,7 @@ function feed(node:HTMLElement,title:string,pet?:Profession) {
       row.hidden=!item
       if(!item)return
       const [at,name,result,detail]=row.children
-      set(at,time(item.time))
+      set(at,battleClock(item.time))
       set(name,item.name)
       set(result,item.result)
       set(detail,item.detail)
@@ -125,9 +123,9 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
     const oil=isMinyak(state,selected)
     const phase=bossPhase(selected,oil)
     // 极窄屏会收起“首领”前缀，强化和狂暴仍跟着当前目标的名字显示。
-    set(boss.role,phase?'':'首领 · ')
+    set(boss.role,phase||state.lake?'':'首领 · ')
     set(boss.name,(phase?phase+' · ':'')+bossLabel(state,selected))
-    const strategy=stiltStrategy(state,meter.boss.pending>0) ??
+    const strategy=lakeStrategy(state) ?? stiltStrategy(state,meter.boss.pending>0) ??
       pursuitStrategy(state,selected) ?? bossStrategy(selected,oil,state.shades.length,log.executingAI(id))
     set(boss.status,strategy.status??status(meter.boss,false))
     set(boss.note,strategy.note)
@@ -144,7 +142,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
       row.dataset.side=side
       row.innerHTML='<time></time><b></b><em></em><span></span>'
       const [at,name,result,detail]=row.children
-      set(at,time(item.time))
+      set(at,battleClock(item.time))
       set(name,side+' · '+item.name)
       set(result,item.result)
       set(detail,item.detail)
@@ -157,7 +155,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
   function review(meter:AgentUsage) {
     const usage=usageSummary(meter)
     const stats=[scope+' '+usage.total+' tokens']
-    if((initial.alley || initial.stilts) && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
+    if((initial.alley || initial.stilts || initial.lake) && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
     stats.push('输入 '+usage.input,'输出 '+usage.output)
     if(usage.cache)stats.push('缓存 '+usage.cache+' 次')
     if(usage.pending)stats.push('等待 '+usage.pending+' 项')

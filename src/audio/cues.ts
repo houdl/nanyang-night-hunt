@@ -1,6 +1,7 @@
 import type { Battle, Boss, BossSkill, Player } from '../game/combat'
 import type { Effect } from './foley'
 import type { Ability } from '../game/roles'
+import type { HauntMove } from '../game/haunt.ts'
 import type { PetMove } from '../game/petCombat'
 import { isMinyak } from '../game/pursuit.ts'
 
@@ -21,6 +22,11 @@ const abilitySounds:Record<Ability,Layer|null> = {
   poison:null, venom:null,
 }
 
+const hauntRelease:Record<HauntMove,Layer>={
+  thread:['vines',.73,.81],leech:['steal',.73,.65],gaze:['ward',.72,1.28],
+  night:['vanish',.74,.64],walker:['heavy',.45,.78],wisps:['kindle',.82,1.22],ritual:['summon',.78,.83],
+}
+
 // 起手保留统一的预警鼓点，用较轻的材质声提示招式。释放声按落点定位。
 const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
   slam:   {pitch:.8,   cue:['summon',.18,1.23], release:[['heavy',.48,.74], ['dodge',.23,1.33]]},
@@ -37,6 +43,7 @@ const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
 export function combatCues(play:PlayEffect) {
   const swings = ['', '']
   const threats = ['', '']
+  let stiltTime=-1
   return (state:Battle, yaw:number) => {
     const {player,partner,boss,twin}=state
     const listener=player.hp ? player : partner ?? player
@@ -62,10 +69,22 @@ export function combatCues(play:PlayEffect) {
       if (p.action==='counter') play('slash',side,gain,.87)
     }
     function enemy(b:Boss,id:number) {
-      const key=(b.kind??'')+b.action+(b.skill ?? '')
+      const cast=state.stilts?.cast
+      const key=(b.kind??'')+b.action+(cast?.move ?? b.skill ?? '')
       if (key===threats[id]) return
       threats[id]=key
       const gain=b.targetSeat===1 ? .54 : 1
+      if(cast) {
+        // 预警来自头部，发动声跟随鬼火、行尸、引魂灯或飞头，连线快照不重复起音。
+        if(b.action==='windup') {
+          play('warning',pan(b),.62,.82)
+          play(cast.move,pan(b),.96)
+        } else if(b.action==='pounce') {
+          const at=cast.walker??cast.fires?.[0]??(cast.move==='night'?state.stilts!.lamp:b)
+          layer(hauntRelease[cast.move],pan(at),1)
+        }
+        return
+      }
       if (b.action==='escape') {
         play('warning',pan(b),1,.74)
         play('vanish',pan(b),.73,1.16)
@@ -79,7 +98,10 @@ export function combatCues(play:PlayEffect) {
       }
       // 滑行在起滑时出声。范围招只听 cast，重砸的跳起与落地相隔约 440 毫秒。
       if (b.action==='pounce') {
-        if (!b.skill) play(isMinyak(state,b)?'slide':'dash',pan(b),isMinyak(state,b)?1:.64,.81)
+        if (state.lake?.move) {
+          if (!state.lake.success) play(state.lake.move==='wave'?'splash':'burst',pan(b),.62,.69)
+        }
+        else if (!b.skill) play(isMinyak(state,b)?'slide':'dash',pan(b),isMinyak(state,b)?1:.64,.81)
         else if (b.skill==='rush' || b.skill==='return') release(b.skill,pan(b),gain)
       }
     }
@@ -95,6 +117,10 @@ export function combatCues(play:PlayEffect) {
       if (twin) enemy(twin,1)
     }
 
+    if(state.stilts) {
+      if(state.time===stiltTime)return
+      stiltTime=state.time
+    }
     const events=partner && state.events.length>1
       ? [...state.events].sort((a,b)=>(a.seat ?? 0)-(b.seat ?? 0)) : state.events
     for (const e of events) {
@@ -104,6 +130,36 @@ export function combatCues(play:PlayEffect) {
       const side=pan(victim)
       const at=e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : e.target==='boss' ? side : pan(actor)
       switch (e.type) {
+        case 'hauntHit': play(e.hauntMove==='wisps'?'burst':'slash',at,.53,1.34); break
+        case 'hauntBreak': play('bloom',at,.94,1.13); break
+        case 'hauntFail': play('vanish',at,.78,.66); break
+        case 'hauntHeal': play('steal',at,.62,.87); break
+        case 'dragonPhase':
+          play('splash',0,.91,.72)
+          play('heavy',0,.6,.66)
+          break
+        case 'collapse':
+          play('break',at,.84,.71)
+          play('splash',at,.52,.67)
+          break
+        case 'resonate': play('summon',at,.73,gain===1?.91:1.34); break
+        case 'dragonBreak':
+          play(e.dragonMove==='mirror'?'vanish':'break',at,.8,1.32)
+          play('ward',0,.68,1.24)
+          break
+        case 'dragonCast':
+          if(e.dragonMove==='wave')play('splash',0,1,.56)
+          if(e.dragonMove==='coil')play('heavy',at,.88,.58)
+          if(e.dragonMove==='doom')play('rage',0,1,.59)
+          if(e.dragonMove==='mirror')play('summon',0,.92,1.13)
+          if(e.dragonMove==='storm')play('lightning',at,1,.8)
+          if(e.dragonMove==='breath')play('kindle',at,1,.59)
+          if(e.dragonMove==='vortex')play('splash',at,.91,1.2)
+          break
+        case 'finish':
+          play('lightning',0,.95,.79)
+          play('burst',0,.93,.81)
+          break
         case 'lamp':
           play('ward',at,.75,1.24)
           play('summon',at,.48,1.04)
@@ -146,6 +202,7 @@ export function combatCues(play:PlayEffect) {
         case 'pickup': play('pickup',pan(actor),gain); break
         case 'stun': play('guard',side,.64,.68); break
         case 'defeat': play('summon',side,.62,1.25); break
+        case 'finalRage': play('rage',side,.94,1.18); break
         case 'rage': play('rage',side); break
         case 'sand': play('sand',pan(actor)); break
         case 'slip': play('slip',side); break

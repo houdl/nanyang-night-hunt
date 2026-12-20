@@ -1,11 +1,14 @@
 // 单机战绩与角色外观分开存，换装和战败都不会抹掉首通记录。
 export const stageKey = 'nanyang-night-hunt.toyol.v1'
 
-export type Stage = 1 | 2 | 3
+export type Stage = 1 | 2 | 3 | 4
+const previous = {1:undefined,2:1,3:2,4:3} as const
+export const previousStage = (stage:Stage) => previous[stage]
 const bestKeys: Record<Stage,string> = {
   1: stageKey,
   2: 'nanyang-night-hunt.minyak.v1',
   3: 'nanyang-night-hunt.penanggal.v1',
+  4: 'nanyang-night-hunt.naga.v1',
 }
 const clearKey = (stage: Stage) => 'nanyang-night-hunt.cleared.'+stage+'.v1'
 const thisSession = new Set<Stage>()

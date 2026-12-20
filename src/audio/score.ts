@@ -1,5 +1,5 @@
 import type { Instrument } from './instruments'
-export type Place = 'camp' | 'market' | 'alley' | 'stilts'
+export type Place = 'camp' | 'market' | 'alley' | 'stilts' | 'lake'
 export type Section = 'intro' | 'ready' | 'battle' | 'rage' | 'won' | 'lost'
 export type Note = (id:Instrument, pitch:number, level:number, pan?:number, delay?:number, length?:number)=>void
 
@@ -15,11 +15,12 @@ const flute = new Map([
   [48,[24,1]], [51,[22,.54]], [53,[19,.9]], [56,[12,1.45]],
 ])
 const market = [[0,7,12,15],[0,7,12,19],[-2,5,10,17],[5,10,17,12]]
+const lake = [[0,7,12,19],[-5,2,10,17],[3,10,15,22],[-2,5,12,17]]
 const stilts = [[0,7,14,19],[-5,2,10,15],[-2,5,12,17],[-7,0,7,14]]
 const alley = [[0,7,15,12],[-5,3,7,10],[5,12,10,17],[-2,5,10,7]]
 
 export function stepSeconds(place:Place, section:Section) {
-  const bpm=place==='camp'?72:section==='ready'?78:place==='market'?108:place==='stilts'?100:94
+  const bpm=place==='camp'?72:section==='ready'?78:place==='lake'?114:place==='market'?108:place==='stilts'?100:94
   return 30/(bpm+(section==='rage'?22:0))
 }
 
@@ -40,11 +41,21 @@ export function score(place:Place, section:Section, step:number, note:Note) {
   }
 
   const wet=place==='alley', rage=section==='rage'
-  const [bass,mid,upper,reply]=(place==='stilts'?stilts:wet?alley:market)[bar%4]
+  const [bass,mid,upper,reply]=(place==='lake'?lake:place==='stilts'?stilts:wet?alley:market)[bar%4]
   if (section==='ready') {
     if (beat===0) note('lute',bass,.15,-.25)
     if (beat===3) note('lute',mid,.1,-.14)
     if (beat===5 && bar%2===0) note('bronze',upper,.078,.32)
+    return
+  }
+  if (place==='lake') {
+    // 湖面大鼓压住强拍，铜片琴在两岸应答。留出空拍给破水和碎岸声。
+    if (at%16===0) note('gong',bass-12,.17,0)
+    if (beat===0 || beat===3 || beat===6 || (rage && beat===7)) note('drum',beat===0?-4:1,beat===0?.32:.205,-.08)
+    if (beat===2 || beat===5) note('lute',beat===2?mid:upper,.145,-.35)
+    if (beat===4 || (rage && beat===1)) note('rim',1,.14,.25)
+    if (beat===7 || (bar%2===0 && beat===1)) note('bronze',beat===1?upper:reply,.10,beat===1?-.4:.4,.018)
+    if (bar%2===1 && beat===0) note('flute',reply,.089,.12,.02,1.22)
     return
   }
   if (place==='stilts') {

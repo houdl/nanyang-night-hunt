@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleared, markCleared, readBest, recordWin, stageKey } from '../src/game/progress.ts'
+import { cleared, markCleared, previousStage, readBest, recordWin, stageKey } from '../src/game/progress.ts'
 
 function withStore(t, storage) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -47,6 +47,23 @@ test('第三关战绩与旧版记录隔离，双人首通不写最佳时间', t 
   assert.equal(recordWin(54.2,3),54.2)
   assert.equal(recordWin(55.4,3),54.2)
   assert.deepEqual([readBest(1),readBest(2),readBest(3)],[19,21,54.2])
+})
+
+test('第四关按高脚屋进度解锁，巨龙首通与四关个人最佳分别保存', t => {
+  const bag = new Map([[stageKey,'17'],['nanyang-night-hunt.minyak.v1','40'],['nanyang-night-hunt.penanggal.v1','53']])
+  withStore(t, { getItem:key => bag.get(key), setItem:(key,value) => bag.set(key,value) })
+  assert.deepEqual([1,2,3,4].map(previousStage),[undefined,1,2,3])
+  assert.equal(cleared(previousStage(4)),true)
+  assert.equal(cleared(4),false)
+  markCleared(4)
+  assert.equal(cleared(4),true)
+  assert.equal(bag.get('nanyang-night-hunt.cleared.4.v1'),'1')
+  assert.equal(readBest(4),null)
+  assert.equal(recordWin(82,4),82)
+  assert.equal(recordWin(86,4),82)
+  assert.equal(recordWin(69,4),69)
+  assert.equal(bag.get('nanyang-night-hunt.naga.v1'),'69')
+  assert.deepEqual([1,2,3,4].map(readBest),[17,40,53,69])
 })
 
 test('禁用存储时读取和结算不抛出异常', t => {

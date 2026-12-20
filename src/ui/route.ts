@@ -3,7 +3,7 @@ import { nightRoute as route } from '../game/nightRoute'
 import { KITS, companionFor } from '../game/combat'
 import { getProfession, type Character } from '../game/character'
 import { guide } from './skills'
-import { cleared, readBest, type Stage } from '../game/progress'
+import { cleared, previousStage, readBest, type Stage } from '../game/progress'
 import './route.css'
 
 export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolean)=>void, invite:(id:Stage)=>void) {
@@ -34,12 +34,10 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
   document.body.append(dialog)
   const get=(id:string)=>dialog.querySelector<HTMLElement>('#'+id)!
   const islands=get('islands'), start=get('map-start'), coop=get('map-invite'), single=get('map-single')
-  const playableControls=[start,coop,get('map-depart-hint'),get('map-team')]
   let index=1, view:ReturnType<typeof chart>|undefined
-  const pins=route.map(({name,stage},i)=>{
+  const pins=route.map(({name},i)=>{
     const pin=document.createElement('button')
     pin.innerHTML='<span>'+'壹贰叁肆'[i]+'</span><strong>'+name+'</strong>'
-    pin.classList.toggle('future',stage===null)
     pin.onclick=()=>select(i)
     islands.append(pin)
     return pin
@@ -51,28 +49,27 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
     pins.forEach((pin,k)=>{
       const id=route[k].stage
       pin.setAttribute('aria-pressed',String(i===k))
-      pin.classList.toggle('passed',id!==null && cleared(id))
+      pin.classList.toggle('passed',cleared(id))
     })
     get('map-meta').textContent='第'+'一二三四'[i]+'关　 /　'+slots
     get('map-name').textContent=name
     get('map-enemy').innerHTML=boss+' <em>'+english+'</em>'
-    for(const control of playableControls) control.hidden=stage===null
     single.hidden=stage!==1
-    if(stage===null){
-      get('map-brief').textContent=brief
-      get('map-status').textContent='关卡预览 · 尚未开放'
-      return
-    }
-    const practice=stage===3 ? !cleared(2) : stage===2 && !cleared(1)
+    const gate=previousStage(stage)
+    const practice=gate!==undefined && !cleared(gate)
     const job=character.profession
     const touch=matchMedia('(pointer:coarse)').matches
     const tips=guide(job,KITS[job],touch)
-    get('map-brief').textContent=stage===1 ? brief+tips.opening+'。联战中小鬼可召来油鬼仔，残血时可逃往雨巷。' :
-      stage===3 ? brief+(touch?'点按灯架':'按 F 点灯')+'。飞头回返时一起反击，下一轮交换分工。' :
-      brief+tips.sand+'。引油鬼仔滑过巷心，等它跌倒后，'+tips.pressure+'。'
+    const instructions={
+      1:tips.opening+'。联战中小鬼可召来油鬼仔，残血时可逃往雨巷。',
+      2:tips.sand+'。引油鬼仔滑过巷心，等它跌倒后，'+tips.pressure+'。',
+      3:(touch?'点按灯架':'按 F 点灯')+'。普攻救队友，背对飞头避开凝视，合体后集火。',
+      4:'巨龙剩一成血时进入最终狂暴，可继续攻击或'+(touch?'点按合击。':'按 F 合击。'),
+    }
+    get('map-brief').textContent=brief+instructions[stage]
     get('map-team').textContent=getProfession(job).name+(stage===1?'　·　独行':'　＋　AI '+getProfession(companionFor(job)).name)
     const best=readBest(stage)
-    get('map-status').textContent=practice?(stage===3?'第二关':'首关')+'通关后解锁战绩，现可演练':
+    get('map-status').textContent=practice?['','首关','第二关','第三关'][gate]+'通关后解锁战绩，现可演练':
       best?'已通关　·　个人最佳 '+best.toFixed(1)+' 秒':cleared(stage)?'已通关':'已开放'
     start.textContent=stage===1?'单人联战':practice?'携 AI 伙伴演练':'携 AI 伙伴出发'
   }
@@ -98,15 +95,9 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
   trigger.onclick=show
   get('map-close').onclick=close
   dialog.oncancel=e=>{ e.preventDefault(); close() }
-  start.onclick=()=>{
-    const {stage}=route[index]
-    if(stage!==null){close(); launch(stage)}
-  }
+  start.onclick=()=>{close(); launch(route[index].stage)}
   single.onclick=()=>{if(route[index].stage===1){close(); launch(1,false)}}
-  coop.onclick=()=>{
-    const {stage}=route[index]
-    if(stage!==null){close(); invite(stage)}
-  }
+  coop.onclick=()=>{close(); invite(route[index].stage)}
   dialog.onkeydown=e=>{
     if(e.altKey||e.metaKey||e.ctrlKey||e.isComposing)return
     if(['ArrowLeft','ArrowRight'].includes(e.code)){

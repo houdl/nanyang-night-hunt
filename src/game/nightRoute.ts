@@ -1,4 +1,4 @@
-// stage 只对应已接入战斗与战绩的关卡。island 依次是海图中心 x、z 和两个半径。
+// stage 对应战斗与战绩的关卡。island 依次是海图中心 x、z 和两个半径。
 export const nightRoute = [
   {
     stage:1, landmark:'market', island:[-4.65,2.8,2.5,1.95],
@@ -16,8 +16,8 @@ export const nightRoute = [
     brief:'带月印的人沿栈桥引开飞头，搭档靠近躯体旁的引魂灯，',
   },
   {
-    stage:null, landmark:'lake', island:[-2.6,-2.55,3.2,2.38],
-    name:'珍尼湖', boss:'珍尼湖巨龙', english:'Naga Tasik Chini', slots:'双人猎龙',
-    brief:'看湖面涟漪，登上安全石台躲避浪潮。两人各击碎一枚发光鳞片，护盾破裂时集火龙首。',
+    stage:4, landmark:'lake', island:[-2.6,-2.55,3.2,2.38],
+    name:'珍尼湖', boss:'珍尼湖巨龙', english:'Naga Tasik Chini', slots:'双人 · 可带 AI 伙伴',
+    brief:'穿过浪墙缺口，击碎发光龙鳞。',
   },
 ] as const

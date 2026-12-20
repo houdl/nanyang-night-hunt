@@ -48,8 +48,11 @@ test('月印者不能替搭档点灯，飞头越过引离半径后才可在灯�
     tick(s,light,light)
     assert.equal(event(s,'lamp'),undefined)
   }
-  assert.equal(h.phase,'return')
+  assert.equal(h.phase,'hunt')
   assert.equal(h.light,1)
+  assert.equal(h.cast.move,'thread')
+  until(s,()=>h.phase==='return',12)
+  assert.equal(h.cast,undefined)
   assert.equal(b.skill,undefined)
   const replay=JSON.parse(JSON.stringify(s))
   until(s,()=>h.phase==='exposed',3,()=>{tick(s);tick(replay)})
@@ -88,30 +91,24 @@ test('离体伤害有上限，远射、毒伤、灵宠和高失衡攻击都不�
   assert.equal(s.boss.action==='stunned',false)
 })
 
-test('三个战术请求实际进入对应预警，命中一次后解除执行标记',()=>{
-  for(const [choice,skill] of ['slam','curse','claws'].entries()) {
+test('三个模型起手各自使用专属判定，老招式无法进入第三关',()=>{
+  for(const [choice,move] of ['thread','gaze','wisps'].entries()) {
     const s=createStiltBattle()
     const {stilts:h,boss:b}=s
     h.tactic=choice
-    if(skill==='curse')s.player.z=6
     until(s,()=>b.action==='windup')
-    assert.equal(b.skill,skill)
+    assert.equal(h.cast.move,move)
+    assert.equal(event(s,'hauntCast').hauntMove,move)
+    assert.equal(b.skill,undefined)
     assert.equal(h.executing,choice)
     assert.equal(h.tactic,undefined)
+    until(s,()=>b.action==='pounce')
     assert.equal(s.player.hp,100)
-    until(s,()=>!!event(s,'cast'))
-    assert.equal(event(s,'cast').skill,skill)
-    assert.ok(s.player.hp<100)
-    const hp=s.player.hp
-    until(s,()=>h.executing===undefined)
-    assert.equal(s.player.hp,hp)
+    until(s,()=>!h.cast)
+    assert.ok(event(s,'hauntFail')||event(s,'hauntBreak'))
+    assert.equal(h.executing,undefined)
+    assert.equal(b.skill,undefined)
   }
-  const s=createStiltBattle()
-  s.stilts.tactic=2
-  s.player.z=9
-  until(s,()=>s.boss.action==='windup')
-  assert.notEqual(s.boss.skill,'claws')
-  assert.equal(s.stilts.executing,undefined)
 })
 
 test('游侠藤网可以截停追击，但不会代替点灯或提前触发失衡',()=>{
@@ -126,7 +123,7 @@ test('游侠藤网可以截停追击，但不会代替点灯或提前触发失�
   until(s,()=>s.boss.action==='windup')
 })
 
-test('及时点灯打断未命中的战术，回返后清理预警和执行标记',()=>{
+test('点灯后血丝和行尸仍能攻击，回返只结算一次并清理动作',()=>{
   const s=createStiltBattle()
   const {stilts:h,boss:b}=s
   Object.assign(s.partner,h.lamp)
@@ -137,10 +134,18 @@ test('及时点灯打断未命中的战术，回返后清理预警和执行标�
   tick(s)
   assert.equal(h.executing,0)
   tick(s,idle,light)
-  until(s,()=>h.phase==='exposed')
+  const moves=[]
+  let stuns=0
+  until(s,()=>h.phase==='exposed',13,()=>{
+    if(h.cast && moves.at(-1)!==h.cast.move)moves.push(h.cast.move)
+    tick(s)
+    if(event(s,'stun'))stuns++
+  })
+  assert.deepEqual(moves,['thread','walker'])
   assert.equal(h.executing,undefined)
-  assert.equal(b.skill,undefined)
-  assert.equal(s.player.hp,s.player.maxHp)
+  assert.equal(h.cast,undefined)
+  assert.equal(stuns,1)
+  assert.ok(s.player.hp<s.player.maxHp && s.partner.hp<s.partner.maxHp)
 })
 
 test('仅剩一人时也要引离一次，返回灯架可以独自点灯，本轮结束重新上锁',()=>{
@@ -162,7 +167,7 @@ test('仅剩一人时也要引离一次，返回灯架可以独自点灯，本�
     until(s,()=>canLightLamp(s,survivor))
     tick(s,light,light)
     assert.equal(event(s,'lamp').seat,seat)
-    until(s,()=>h.cycle===2)
+    until(s,()=>h.cycle===2,19)
     assert.equal(h.marked,seat)
     assert.equal(h.soloUnlocked,undefined)
     assert.equal(lampUnlocked(s),false)
@@ -189,20 +194,29 @@ test('AI 引魂、集火、支援分别改变走位、攻击和施法，灯可�
   for(const choice of [0,1,2])assert.equal(allyInput(s,1,{choice}).interact,true)
 })
 
-test('四个职业均能与默认搭档通过普通输入轮换引头、点灯和集火',()=>{
-  for(const job of jobs) {
-    const s=createStiltBattle(job,companionFor(job))
+test('16 组职业只使用普通输入即可轮换引头、点灯和集火，七式不连发，回血与伤害守恒',()=>{
+  for(const job of jobs)for(const mate of jobs) {
+    const s=createStiltBattle(job,mate)
+    const casts=[]
+    let healing=0
     const lights=[],hits=[0,0]
-    until(s,()=>s.status!=='playing',65,()=>{
+    until(s,()=>s.status!=='playing',100,()=>{
       tick(s,allyInput(s,0),allyInput(s,1))
       for(const e of s.events) {
         if(e.type==='lamp')lights.push(e.seat)
+        if(e.type==='hauntCast'){
+          assert.ok(!casts.slice(-2).includes(e.hauntMove))
+          casts.push(e.hauntMove)
+        }
+        if(e.type==='hauntHeal')healing+=e.amount
         if(e.type==='hit' && e.target==='boss')hits[e.seat]+=e.amount
       }
     })
     assert.equal(s.status,'won',job)
     assert.ok(hits.every(n=>n>0))
-    assert.equal(hits[0]+hits[1],STILTS.bossHp)
+    assert.equal(hits[0]+hits[1],STILTS.bossHp+healing)
+    assert.equal(new Set(casts).size,7)
+    assert.equal(casts.filter(m=>m==='ritual').length,1)
     assert.ok(lights.length>=2)
     lights.forEach((seat,i)=>assert.equal(seat,(i+1)%2))
     assert.equal(s.boss.action,'dead')
@@ -211,7 +225,7 @@ test('四个职业均能与默认搭档通过普通输入轮换引头、点灯�
   }
 })
 
-test('两人只按提示移动、点灯和普攻即可通关，且能完整看到三招',()=>{
+test('只移动、点灯和普攻仍有通关机会，错误应对会付出生命代价',()=>{
   for(const job of jobs) {
     const s=createStiltBattle(job,companionFor(job))
     const moves=new Set()
@@ -225,11 +239,12 @@ test('两人只按提示移动、点灯和普攻即可通关，且能完整看�
       const interact=canLightLamp(s,p) && Math.floor(s.time*60)%26===0
       return {...idle,...direction,attack,interact}
     }
-    until(s,()=>s.status!=='playing',75,()=>{
+    until(s,()=>s.status!=='playing',110,()=>{
       tick(s,play(s.player,0),play(s.partner,1))
-      for(const e of s.events)if(e.type==='cast')moves.add(e.skill)
+      for(const e of s.events)if(e.type==='hauntCast')moves.add(e.hauntMove)
     })
     assert.equal(s.status,'won',job)
-    assert.deepEqual(moves,new Set(['slam','curse','claws']))
+    assert.ok(moves.size>=6)
+    assert.ok(s.player.hp<100 || s.partner.hp<100)
   }
 })

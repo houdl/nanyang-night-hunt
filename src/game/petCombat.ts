@@ -2,6 +2,7 @@ import type { Profession } from './character'
 import type { Battle, BattleEvent, Boss, Player } from './combat'
 import { petFor } from './petPlans.ts'
 import { KITS } from './roles.ts'
+import { dragonHidden } from './lake.ts'
 
 export const petMoves = {
   pendekar:['claw','pounce','roar'],
@@ -108,7 +109,7 @@ function launch(s:Battle,p:Player,enemies:Boss[],fx:Effects) {
 }
 
 export function stepPet(s:Battle,p:Player,enemies:Boss[],dt:number,fx:Effects) {
-  if(!p.hp || p.petTarget || (p.petLife && p.petLife.action!=='follow') || s.shades.length || s.status!=='playing') {
+  if(!p.hp || p.petTarget || dragonHidden(s) || (p.petLife && p.petLife.action!=='follow') || s.shades.length || s.status!=='playing') {
     delete p.petAttack
     return
   }
@@ -140,8 +141,8 @@ export function stepPet(s:Battle,p:Player,enemies:Boss[],dt:number,fx:Effects) {
     for(const target of enemies) {
       if(!target.hp || (!area && b!==target) || Math.hypot(attack.x-target.x,attack.z-target.z)>spec.radius) continue
       contact=true
-      if(spec.kind==='projectile' && target.ward &&
-          Math.hypot(target.x-attack.originX,target.z-attack.originZ)>KITS.pendekar.range) {
+      if(dragonHidden(s) || (spec.kind==='projectile' && target.ward &&
+          Math.hypot(target.x-attack.originX,target.z-attack.originZ)>KITS.pendekar.range)) {
         fx.emit(s,p,{type:'block',target:'boss',x:target.x,z:target.z,petMove:attack.move,petSource:attack.source},target)
         continue
       }

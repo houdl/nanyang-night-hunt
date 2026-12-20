@@ -270,23 +270,32 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #pull-rope:disabled { pointer-events:none; font-size:12px; padding:4px 8px; border-color:#ffc77688; color:#f8d28a; background:#060f27cc; box-shadow:none }
 #pull-rope:disabled kbd { display:none }
 #pull-rope:active { background:#694127 }
-.stilts #scene-card[data-side=right] { color:#c3edff }
-.stilts .enemy-title em { font-size:clamp(11px,1vw,15px); letter-spacing:.11em }
-.stilts #ally-order { background:linear-gradient(90deg,#102c3ce8,#081621b8) }
+:is(.stilts,.lake) #scene-card[data-side=right] { color:#c3edff }
+:is(.stilts,.lake) .enemy-title em { font-size:clamp(11px,1vw,15px); letter-spacing:.11em }
+:is(.stilts,.lake) #ally-order { background:linear-gradient(90deg,#102c3ce8,#081621b8) }
+.stilts #numbers .haunt-harm { color:#ff9a96; white-space:nowrap; font:700 18px var(--serif) }
+.stilts #enemy .challenge .poise { height:6px; background:#152838; box-shadow:0 0 0 1px #4a807d }
+.stilts #enemy .challenge .stagger { background:linear-gradient(90deg,#359faa,#a8ffdf) }
+.stilts #enemy .petrifying .stagger { background:linear-gradient(90deg,#b563d6,#ff8682) }
+.stilts #enemy .intent { text-wrap:balance; font-variant-numeric:tabular-nums }
+.stilts[data-response=attack] #actions [data-action=attack] i,
+.stilts[data-response=dodge] #actions [data-action=dodge] i {
+  border-color:#affff0; outline-color:#69f6d4; box-shadow:0 0 16px #26f6bdab;
+}
 .stilts[data-task=moon] #ally-order { border-color:#8ff8f1 }
 .stilts[data-task=moon] #ally-task { color:#a5f8f4 }
-.stilts[data-task=exposed] .intent { color:#98ffe0 }
-.stilts #pull-rope:enabled {
+:is(.stilts,.lake)[data-task=exposed] .intent:not(.warning) { color:#98ffe0 }
+:is(.stilts,.lake) #pull-rope:enabled {
   min-height:44px; border-color:#ffde9b; color:#221410;
   background:linear-gradient(130deg,#ffedbc,#ffba5f); box-shadow:0 0 22px #ffaf42a8;
 }
-.stilts #pull-rope:enabled kbd { color:#321c0f; border-color:#633507 }
-.stilts .location b { font-weight:inherit }
-@media(max-width:940px) { .stilts .enemy-title em { display:none } }
+:is(.stilts,.lake) #pull-rope:enabled kbd { color:#321c0f; border-color:#633507 }
+:is(.stilts,.lake) .location b { font-weight:inherit }
+@media(max-width:940px) { :is(.stilts,.lake) .enemy-title em { display:none } }
 @media(max-width:640px) {
-  .stilts #battle-code { display:none }
-  .stilts #scene-card[data-side=right] { top:58%; right:6% }
-  .stilts #scene-caption { font-size:11px; letter-spacing:.3em }
+  :is(.stilts,.lake) #battle-code { display:none }
+  :is(.stilts,.lake) #scene-card[data-side=right] { top:58%; right:6% }
+  :is(.stilts,.lake) #scene-caption { font-size:11px; letter-spacing:.3em }
 }
 .alley #scene-card[data-side=right] { color:#ffd589 }
 .alley #scene-caption { letter-spacing:.34em }
@@ -305,24 +314,61 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 @media(pointer:coarse) { #pull-rope kbd { display:none } }
 @media(max-width:640px) {
   .alley #battle-code { display:none }
-  .stilts #scene-card[data-side=right] { color:#c3edff }
-.stilts .enemy-title em { font-size:clamp(11px,1vw,15px); letter-spacing:.11em }
-.stilts #ally-order { background:linear-gradient(90deg,#102c3ce8,#081621b8) }
-.stilts[data-task=moon] #ally-order { border-color:#8ff8f1 }
-.stilts[data-task=moon] #ally-task { color:#a5f8f4 }
-.stilts[data-task=exposed] .intent { color:#98ffe0 }
-.stilts #pull-rope:enabled {
-  min-height:44px; border-color:#ffde9b; color:#221410;
-  background:linear-gradient(130deg,#ffedbc,#ffba5f); box-shadow:0 0 22px #ffaf42a8;
-}
-.stilts #pull-rope:enabled kbd { color:#321c0f; border-color:#633507 }
-.stilts .location b { font-weight:inherit }
-@media(max-width:940px) { .stilts .enemy-title em { display:none } }
-@media(max-width:640px) {
-  .stilts #battle-code { display:none }
-  .stilts #scene-card[data-side=right] { top:58%; right:6% }
-  .stilts #scene-caption { font-size:11px; letter-spacing:.3em }
-}
-.alley #scene-card[data-side=right] { top:58%; right:6% }
+  .alley #scene-card[data-side=right] { top:58%; right:6% }
   .alley #scene-caption { font-size:11px }
+}
+
+/* 血条从右往左依次跨过盘龙、狂暴与合击刻度。 */
+.lake .enemy-title { letter-spacing:.1em; white-space:nowrap }
+.lake #enemy .foe:not(.challenge) .poise { display:none }
+.lake #enemy .challenge .poise { height:6px; background:#051d28; box-shadow:0 0 0 1px #539793; margin-top:9px }
+.lake .challenge .stagger { background:linear-gradient(90deg,#3bc8c8,#b1ffe2); box-shadow:0 0 7px #74f8e76e }
+.lake #enemy .challenge .intent { color:#ddffea; text-shadow:0 1px 4px #001417,0 1px 9px #05161b }
+.lake #enemy .intent { font-variant-numeric:tabular-nums }
+.lake #enemy .intent { margin-top:8px }
+.lake .lake-marks {
+  position:absolute; inset:1px 2px;
+  background:linear-gradient(90deg,transparent 10%,#ffdf98 10% calc(10% + 2px),transparent calc(10% + 2px) 40%,
+    #ffdf98 40% calc(40% + 2px),transparent calc(40% + 2px) 70%,#ffdf98 70% calc(70% + 2px),transparent calc(70% + 2px));
+}
+.lake #ally-order { border-left-color:#87ecdc }
+.lake #boss-feed .agent-title strong { font-size:1.12em }
+/* 合击可选。按钮避开场地中央和走位提示，窄屏竖握时放在摇杆上方。 */
+.lake[data-task=finish] #pull-rope {
+  left:50%; bottom:calc(5.5% + 52px); transform:translateX(-50%);
+  padding:8px 17px; letter-spacing:.12em; font-size:15px;
+}
+.lake[data-task=finish] #pull-rope:after { display:none }
+@media(pointer:coarse),(max-width:860px) {
+  .lake[data-task=finish] #pull-rope { left:calc(50% - 63px); bottom:calc(4% + 60px); padding:7px 10px; font-size:13px }
+}
+@media(max-width:539px),(max-width:610px) and (min-height:481px) {
+  .lake[data-task=finish] #pull-rope { left:var(--left); bottom:calc(var(--bottom) + 98px); transform:none; padding-inline:6px; font-size:12px }
+}
+.lake.finale #hud, .lake.finale #numbers { opacity:0; transition:opacity .14s }
+.lake.finale #hud button { pointer-events:none }
+.lake.finale #burst-label { top:78%; font-size:clamp(20px,3.7vmin,36px); letter-spacing:.45em }
+.lake.finale #impact {
+  opacity:1; pointer-events:none;
+  box-shadow:inset 0 0 18vh 3vh #01112098;
+  border-block:4.5vh solid #020c15;
+  animation:finale-in .24s ease-out;
+}
+@keyframes finale-in { from { opacity:0 } }
+.lake #curtain section { width:min(550px,91vw) }
+.lake #curtain #tour-report {
+  font:500 14px/1.8 system-ui; white-space:pre-line; letter-spacing:.025em;
+  color:#fbeacb; padding:10px 5px; margin:10px auto;
+  background:linear-gradient(90deg,transparent,#123f44ba 30% 70%,transparent);
+  border-block:1px solid #e9cb7b70;
+}
+.lake #curtain #tour-report:first-line { color:var(--gold); font:700 19px/1.75 var(--serif) }
+.lake #curtain #record { margin:8px auto 12px }
+.lake #curtain #record:empty { margin:12px auto }
+@media(max-width:1100px) { .lake .enemy-title em { display:none } }
+@media(max-width:640px),(max-height:630px) {
+  .lake #curtain #tour-report { font-size:12px; line-height:1.55; padding-block:4px }
+  .lake #curtain #tour-report:first-line { font-size:16px }
+  .lake #curtain h2 { font-size:32px }
+  .lake #curtain p { font-size:13px }
 }

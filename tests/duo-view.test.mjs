@@ -1,7 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDuoBattle, createStiltBattle } from '../src/game/combat.ts'
-import { fromMySeat, tweenBattle } from '../src/game/duo.ts'
+import { createDuoBattle, createStiltBattle, createLakeBattle } from '../src/game/combat.ts'
+import { fromMySeat, readInvitation, roomInvitation, tweenBattle } from '../src/game/duo.ts'
+
+test('邀请链接保留关卡和六位房间码，剥离凭证，联战只适用于夜市',()=>{
+  const code='435067',origin='https://game.example'
+  for(const stage of [1,2,3,4]) {
+    const room={stage,token:'private',pursuit:true}
+    const url=roomInvitation(origin,code,room)
+    assert.equal(url,origin+'/?room='+code+(stage===1?'&pursuit=1':'&stage='+stage))
+    const params=new URL(url).searchParams
+    params.set('pursuit','1')
+    assert.deepEqual(readInvitation(params),{stage,code,pursuit:stage===1})
+  }
+  assert.equal(roomInvitation(origin,code,{stage:1}),origin+'/?room='+code)
+  assert.equal(readInvitation(new URLSearchParams('room=12345&stage=4')),undefined)
+  assert.deepEqual(readInvitation(new URLSearchParams('room='+code+'&stage=40')),{stage:1,code,pursuit:false})
+})
+
+test('客席换算灭世命中和合击响应，碎岸、分身和整趟累计贡献按原顺序保持一致',()=>{
+  const s=createLakeBattle('healer','pendekar')
+  s.lake.broken=[3,7]
+  s.lake.contributed=[true,false]
+  s.lake.shades=[{x:-3,z:4},{x:3,z:-4}]
+  s.lake.ready=[false,true]
+  s.tour={times:[19,40,52],players:[{damage:123},{damage:231}]}
+  for(const seat of [0,1]) {
+    s.events=[{type:'resonate',target:'boss',seat}]
+    const host=fromMySeat(structuredClone(s),0)
+    const guest=fromMySeat(structuredClone(s),1)
+    assert.deepEqual(host,s)
+    assert.deepEqual(guest.lake,{...host.lake,ready:[true,false],contributed:[false,true]})
+    assert.deepEqual(guest.tour,host.tour)
+    assert.deepEqual(guest.events,[{...s.events[0],seat:1-seat}])
+  }
+})
 
 test('两端以自身为主角显示受击、锁定与能量球，看到相同的 Boss 和全队结果', () => {
   const state = createDuoBattle()

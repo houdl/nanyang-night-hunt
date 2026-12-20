@@ -1,16 +1,19 @@
-import { allyInput, type AllyTactic, type Battle, type Player } from './combat.ts'
+import { allyInput, canLakeInteract, type AllyTactic, type Battle, type BattleInput, type Player } from './combat.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
 import type { Profession } from './character'
 import type { ModelCall } from './agentUsage'
+import type { HauntMove } from './haunt.ts'
 
 export const allyTactics=['守绳','集火','支援'] as const
+export const lakeAllyTactics=['游走','集火','支援'] as const
 export const stiltAllyTactics=['引魂','集火','支援'] as const
 export type AllyObservation={
   job:Profession, mate:Profession, hp:number, allyHp:number, gap:number, mateGap:number,
   hits:number, hurt:number, weak:boolean, rage:boolean, targeted:boolean
 } & (
   {stage:2, ropeCd:number, slips:number, sand:boolean, move:'idle'|'slide'|'rush'|'return'|'spin'|'jets'} |
-  {stage:3, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed'}
+  {stage:4, cycle:number, broken:number, phase:'hunt'|'dive'|'rage'|'finish'} |
+  {stage:3, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed', move:HauntMove|'idle', aimed:boolean, lit:boolean}
 )
 
 const cap=(n:number)=>Math.min(99,Math.round(n))
@@ -56,6 +59,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       if(call.signal.aborted || s!==battle || actor!==p || s.status!=='playing' ||
         !s.boss.hp || !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
       if(data.stage===3 && (s.stilts?.cycle!==data.cycle || s.stilts.phase!==data.phase))return
+      if(data.stage===4 && (s.lake?.cycle!==data.cycle || s.lake.phase!==data.phase))return
       p.allyTactic={choice,source:cached?'cache':'model',active:false,until:s.time+9}
     } catch {
       // 未收到合法选项时沿用原有的即时行动。
@@ -64,17 +68,22 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
     }
   }
 
-  function input(s:Battle) {
+  function input(s:Battle,mateInput?:BattleInput) {
     if(battle!==s) { reset(); battle=s }
     const p=seat===0?s.player:s.partner, mate=seat===0?s.partner:s.player
-    const {alley,stilts,boss:b}=s
-    if((!alley && !stilts) || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
+    const {alley,stilts,lake,boss:b}=s
+    if((!alley && !stilts && !lake) || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
       if(actor)suspend()
       return allyInput(s,seat)
     }
-    if(stilts && cycle!==stilts.cycle) {
+    // 真人发起合击时同一模拟步响应，避免已飞出的弹体先结算。真人房不会经过这条分支。
+    if(lake && mateInput?.interact && canLakeInteract(s,p) && canLakeInteract(s,mate)) {
+      return {x:0,z:0,attack:false,dodge:false,counter:false,dash:false,interact:true}
+    }
+    const arena=lake??stilts
+    if(arena && cycle!==arena.cycle) {
       suspend()
-      cycle=stilts.cycle
+      cycle=arena.cycle
     }
     if(!actor) {actor=p;start=s.time}
     // 读上一模拟步的有效事件，只统计搭档本人的攻守。没有额外 socket 或远程按键。
@@ -97,7 +106,10 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
         gap:cap(Math.hypot(b.x-p.x,b.z-p.z)),mateGap:cap(Math.hypot(p.x-mate.x,p.z-mate.z)),
         hits:cap(stats.hits),hurt:cap(stats.hurt),targeted:b.targetSeat===seat,
       }
-      if(stilts)void ask(s,p,mate,{...common,stage:3,cycle:cap(stilts.cycle),phase:stilts.phase,
+      if(lake)void ask(s,p,mate,{...common,stage:4,cycle:cap(lake.cycle),phase:lake.phase,
+        broken:lake.broken.length})
+      else if(stilts)void ask(s,p,mate,{...common,stage:3,cycle:cap(stilts.cycle),phase:stilts.phase,
+        move:stilts.cast?.move??'idle',aimed:stilts.cast?.target===seat,lit:!!stilts.light,
         lampGap:cap(Math.hypot(stilts.lamp.x-p.x,stilts.lamp.z-p.z)),targeted:stilts.marked===seat})
       else if(alley)void ask(s,p,mate,{...common,stage:2,ropeCd:Math.ceil(alley.cooldown),
         slips:cap(stats.slips),sand:alley.sand>0,move})
@@ -109,7 +121,8 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       return allyInput(s,seat,order)
     }
     const keys=allyInput(s,seat)
-    const choice=keys.interact ? 0 : weak || keys.attack ? 1 :
+    const rescue=stilts?.cast?.move==='thread' && stilts.cast.target!==seat
+    const choice=keys.interact ? 0 : rescue ? 2 : weak || keys.attack ? 1 :
       keys.counter || keys.dash || mate.hp<75 ? 2 : 0
     p.allyTactic={choice,source:'local',active:!!(keys.interact || keys.attack || keys.counter ||
       keys.dash || keys.x || keys.z),until:s.time+1}

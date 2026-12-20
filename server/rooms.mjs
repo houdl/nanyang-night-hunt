@@ -1,7 +1,8 @@
 // 每个连接只能控制一个席位。房间不依赖 WebSocket，收发边界是解码后的消息对象。
 import { randomBytes, randomInt } from 'node:crypto'
 import { defaultCharacter, palettes, professions } from '../src/game/character.ts'
-import { createAlleyBattle, createDuoBattle, createStiltBattle, createPursuitBattle, createPursuitAlley, stepDuoBattle } from '../src/game/combat.ts'
+import { createAlleyBattle, createDuoBattle, createStiltBattle, createLakeBattle, createPursuitBattle, createPursuitAlley, stepDuoBattle } from '../src/game/combat.ts'
+import { startTourStage, trackTour } from '../src/game/tour.ts'
 import { pursuitDirector } from '../src/game/pursuitDirector.ts'
 import { allyDirector } from '../src/game/allyDirector.ts'
 import { kindOfPet } from '../src/game/petCombat.ts'
@@ -16,6 +17,7 @@ const RESUME_MS = 30_000
 const IDLE_MS = 10 * 60_000
 const INPUT_MS = 500
 const HZ = 60
+const battles = new Map([[1,createDuoBattle],[2,createAlleyBattle],[3,createStiltBattle],[4,createLakeBattle]])
 const neutral = () => ({ x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false })
 const keys = ['attack', 'dodge', 'counter', 'dash']
 const token = () => randomBytes(24).toString('base64url')
@@ -75,7 +77,7 @@ function queueInput(seat, { seq, input }, time, stage) {
   seat.input.z = z / length
   // 同一模拟步可能先收到按下再收到松开，短按仍须消费一次。
   for (const key of keys) seat.input[key] ||= input[key]
-  const interact = (stage===2 || stage===3) && input.interact
+  const interact = stage!==1 && input.interact
   if (interact) seat.input.interact = true
   seat.heldAttack = input.attack
   seat.seq = seq
@@ -94,6 +96,7 @@ function consume(seat, time) {
 }
 
 function begin(room, time, nextStage=false) {
+  const previous=room.state
   room.bossDirector?.reset()
   room.pursuitDirector?.reset()
   room.prompts?.abort()
@@ -114,10 +117,10 @@ function begin(room, time, nextStage=false) {
   room.activity = time
   const jobs=room.seats.map(seat=>seat.character.profession)
   if(room.pursuit)room.state=room.entry ? structuredClone(room.entry) : createPursuitBattle(...jobs)
-  else if(room.stage===3)room.state=createStiltBattle(...jobs)
-  else room.state = room.stage===2 ? createAlleyBattle(...jobs) : createDuoBattle(...jobs)
+  else room.state=battles.get(room.stage)(...jobs)
   const round=room.round
   const meter=room.state.agentUsage??=agentUsage()
+  startTourStage(room.state, previous, nextStage)
   const changed=()=>{
     if(round===room.round && !room.prompts.signal.aborted)
       broadcast(room,{type:'usage',round,meter})
@@ -160,6 +163,7 @@ function advance(room, time) {
     // 第二关托管时每步只接收一个来源的输入，原玩家重连即接回同一角色。
     const inputs = room.seats.map(seat => seat.peer ? consume(seat,time) : seat.allyDirector.input(state))
     stepDuoBattle(state, inputs, 1 / HZ)
+    trackTour(state)
     if(room.pursuitDirector)room.pursuitDirector.observe(state)
     room.bossDirector?.observe(state)
     for(const seat of room.seats) seat.director.observe(state)
@@ -261,7 +265,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
     if (msg.type === 'create') {
       if (rooms.size >= MAX_ROOMS) return error(peer, '房间已满，请稍后再试')
       const stage = msg.stage===undefined ? 1 : msg.stage
-      if (![1,2,3].includes(stage)) return error(peer, '关卡尚未开放')
+      if (!battles.has(stage)) return error(peer, '关卡尚未开放')
       let code
       do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
       const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage, orderPet, planner }
@@ -322,8 +326,8 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
       case 'retry': {
         if (room.phase !== 'settled') return
         const next = msg.type==='next'
-        if (next && (room.stage>=3 || room.state.status!=='won' || !connected(room))) return
-        if (room.stage===3 && !connected(room)) return
+        if (next && (!battles.has(room.stage+1) || room.state.status!=='won' || !connected(room))) return
+        if (room.stage>=3 && !connected(room)) return
         seat.next = next
         seat.retry = !next
         if (room.seats.every(s => s[msg.type] || (!next && room.stage===2 && !s.peer))) return begin(room,time,next)
@@ -340,7 +344,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
     const { room, seat } = member
     members.delete(peer)
     seat.peer = null
-    if((room.pursuit || room.stage===3) && room.phase==='intro')seat.ready=false
+    if((room.pursuit || room.stage>=3) && room.phase==='intro')seat.ready=false
     if(room.phase==='settled') seat.next=false
     room.activity = now()
     seat.deadline = room.activity + RESUME_MS

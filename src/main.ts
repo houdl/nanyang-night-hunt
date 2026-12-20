@@ -73,7 +73,8 @@ function refresh() {
   el('camp-skills').innerHTML = actionList(job.id,KITS[job.id]).map(skill =>
     `<span title="${skill.tip}"><kbd>${skill.key}</kbd><svg viewBox="0 0 32 32" aria-hidden="true"><path d="${skill.icon}"/></svg>${skill.name}</span>`
   ).join('')
-  el('notice').textContent = cleared(3) ? '高脚屋 · 已通关' : cleared(2) ? '第三关已解锁 · 打开夜狩地图' :
+  el('notice').textContent = cleared(4) ? '珍尼湖 · 已通关' : cleared(3) ? '第四关已解锁 · 打开夜狩地图' :
+    cleared(2) ? '第三关已解锁 · 打开夜狩地图' :
     cleared(1) ? '第二关已解锁 · 打开夜狩地图' : ''
   jobs.querySelectorAll('button').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.job === job.id))

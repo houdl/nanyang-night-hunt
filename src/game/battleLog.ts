@@ -1,5 +1,5 @@
 import { ALLEY, RULES, isMinyak, type Battle, type BattleEvent, type Boss, type Player } from './combat.ts'
-import { ambushMoves, bossTactics, responseNames, skillNames as moves, twinNames as twins } from './bossTactics.ts'
+import { dragonNames, hauntNames, ambushMoves, bossTactics, responseNames, skillNames as moves, twinNames as twins } from './bossTactics.ts'
 import { petMoves, petSkills, type PetMove, type PetSource } from './petCombat.ts'
 import { petNames } from './petPlans.ts'
 import { PET_LIFE } from './petLife.ts'
@@ -12,10 +12,28 @@ type PetTrack = {
   order?:{move:PetMove,until:number,line:LogEntry}
   cast?:Cast & {targets?:string[]}, id?:number
 }
-type BossTrack = {who:string,choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean}}
+type HauntTotals={move:keyof typeof hauntNames,hits:[number,number],heal:number}
+type BossTrack = {who:string,choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean,haunt?:HauntTotals}}
+
+// 破招、承伤、反噬和回血分别记录。挣脱前已经受到的伤害仍保留。
+const broken={
+  thread:'已断丝',leech:'已挣脱',gaze:'避开凝视',night:'平安度过',
+  walker:'躲开追击',wisps:'鬼火散尽',ritual:'已打断',
+}
+export function hauntFeedback(e:BattleEvent) {
+  if(!e.hauntMove)return ''
+  switch(e.type) {
+    case 'hauntBreak':return broken[e.hauntMove]
+    case 'hauntFail':return e.hauntMove==='gaze'?'石化':e.hauntMove==='ritual'?'血祭完成':'未化解'
+    case 'hauntHeal':return '飞头降 +'+e.amount
+    case 'hauntHit':return (e.hauntMove==='wisps'?'鬼火反噬':e.hauntMove==='thread'?'断丝':'破祭')+' ×'+e.amount
+    default:return ''
+  }
+}
 
 // 夜市中援军可以替换任意一席，雨巷中的逃跑者仍需沿用原来的名字。
 export function bossLabel(s:Battle,b:Boss) {
+  if(s.lake)return '珍尼湖巨龙'
   if(s.stilts)return '飞头降'
   if(isMinyak(s,b))return '油鬼仔'
   if(b.escapedFrom!==undefined)return b.maxHp===RULES.duoBossHp/2 ? twins[b.escapedFrom] : '小鬼'
@@ -27,7 +45,7 @@ const sources:Record<PetSource,string>={agent:'AI',memory:'记忆',local:'本地
 const pets=Object.keys(petMoves) as (keyof typeof petMoves)[]
 const owner=Object.fromEntries(pets.flatMap(kind=>petMoves[kind].map(move=>[move,petNames[kind]])))
 const players=['你','队友']
-const join=(parts:string[])=>parts.join(' · ')
+const join=(parts:string[])=>parts.filter(Boolean).join(' · ')
 
 // 每个席位最多有一次出招进行中。只读模拟步或服务端原始快照，不能用插值帧重复计伤。
 export function battleLog() {
@@ -87,6 +105,9 @@ export function battleLog() {
       case 'steal': case 'drain': note(target+'的能量 −'+e.amount); break
       case 'stun': c.outcome='被打断'; note('失衡'); break
       case 'snare': c.outcome='被缚'; note('藤网'); break
+      case 'dragonBreak':
+        c.outcome=e.dragonMove==='storm'?'已挣断':e.dragonMove==='mirror'?'已识破':e.dragonMove==='coil'?'已破鳞':'已打断'
+        break
       case 'slip': c.outcome='滑倒'; note('铺沙截停'); break
     }
   }
@@ -153,8 +174,60 @@ export function battleLog() {
       foes[id]={who}
     }
     const t=foes[id]
+    if(s.lake) {
+      const {move,executing}=s.lake
+      for(const e of events) {
+        if(e.type==='dragonPhase')add(boss,s.time,'翻江倒海','盘龙','击碎发光龙鳞，留意真身的倒影')
+        if(e.type==='collapse')add(boss,s.time,'湖岸崩塌','碎裂','已碎裂 '+s.lake.broken.length+' 处，向湖心移动')
+        if(e.type==='rage')add(boss,s.time,'天怒龙威','狂暴','风暴收缩，一起打断灭世')
+        if(e.type==='finalRage')add(boss,s.time,'最终狂暴','追击加速','可以继续攻击，或发动双灵合击')
+        if(e.type==='won' && !s.lake.combined)add(boss,s.time,'珍尼湖巨龙','击败','巨龙生命耗尽')
+        if(e.type==='resonate')add(boss,s.time,'龙魂共鸣','响应',players[e.seat??0]+'已发起合击')
+        if(e.flood && e.type==='hit')add(boss,s.time,'湖水侵袭','−'+e.amount,players[e.seat??0]+'滞留险地')
+        if(e.type==='finish')add(boss,s.time,'双灵合击','终结','猎人与灵宠合力击败巨龙')
+      }
+      if(move && !t.cast) {
+        const ai=executing!==undefined
+        t.cast={...start(boss,s.time,dragonNames[move],join([who,ai?'AI':'本地',s.lake.combo===1?'起手':s.lake.combo===2?'追击':''])),ai}
+      }
+      if(t.cast) {
+        for(const e of events)if(!e.petMove && !e.flood)effect(t.cast,e,false)
+        const done=!move || s.status!=='playing'
+        report(t.cast,players,done ? s.status==='won'?'中断':'落空' : undefined)
+        if(done)delete t.cast
+      }
+      return
+    }
     const st=s.stilts
-    if(st && s.status==='playing') {
+    if(st) {
+      const {cast,executing}=st
+      if(cast && !t.cast) {
+        const ai=executing!==undefined
+        const lock=['thread','gaze','leech'].includes(cast.move)?'锁定'+players[cast.target]:''
+        t.cast={...start(boss,s.time,hauntNames[cast.move],join([who,ai?'AI':'本地',lock])),ai,
+          haunt:{move:cast.move,hits:[0,0],heal:0}}
+      }
+      const c=t.cast
+      if(c?.haunt) {
+        const counts=c.haunt
+        for(const e of events) {
+          if(e.type==='hit' && e.target==='player')c.damage[e.seat??0]+=e.amount??0
+          if(e.type==='hauntBreak'||e.type==='hauntFail')c.outcome=hauntFeedback(e)
+          if(e.type==='hauntHit')counts.hits[e.seat??0]++
+          if(e.type==='hauntHeal')counts.heal+=e.amount??0
+        }
+        const done=!cast || s.status!=='playing'
+        if(events.length || done || c.line.result==='起手' && b.action==='pounce') {
+          const parts=[c.info]
+          const hit=counts.move==='wisps'?'引火反噬':counts.move==='thread'?'断丝':'破祭'
+          counts.hits.forEach((n,index)=>{if(n)parts.push(players[index]+hit+' ×'+n)})
+          if(counts.heal)parts.push('飞头降 +'+counts.heal)
+          c.damage.forEach((amount,index)=>{if(amount)parts.push(players[index]+' −'+amount)})
+          update(c.line,c.outcome??(done?'中断':b.action==='pounce'?'生效':'起手'),join(parts))
+        }
+        if(done)delete t.cast
+      }
+      if(s.status!=='playing')return
       if(st.phase==='hunt' && lastStiltCycle!==st.cycle)
         add(boss,s.time,'月印追魂',players[st.marked],'飞头降 · 第 '+st.cycle+' 轮')
       const lamp=events.find(e=>e.type==='lamp')
@@ -163,6 +236,7 @@ export function battleLog() {
       if(st.phase!==lastStiltPhase && st.phase==='exposed')add(boss,s.time,'头身合一','失衡','集中攻击飞头降')
       lastStiltPhase=st.phase
       lastStiltCycle=st.cycle
+      return
     }
     const plan=b.plan
     const combo=plan && bossTactics[oil ? 2 : 1][plan.choice]
@@ -198,7 +272,6 @@ export function battleLog() {
       const response=memory?.response
       const ai=!b.frenzy && !b.oilCounter && !response && !intercept && changed && plan && combo && combo.moves[plan.step-1]===move
       let tactic=ai ? 'AI '+combo.name+' '+plan.step+'/2' : '本地'
-      if(st?.executing!==undefined)tactic='AI · 追击'+players[st.marked]
       if(b.oilCounter)tactic='本地反制 · 识破站桩 · 锁定'+players[b.targetSeat??0]
       if(b.frenzy)tactic='本地狂暴连击 '+b.frenzy+'/3'
       if(b.feint)tactic+=' · 蓝影佯攻'
@@ -217,7 +290,7 @@ export function battleLog() {
       })[response]
       const name=b.frenzy===1 ? '高速滑行' : response ? responseNames[response] : intercept && move==='blink' ? '闪现封路' :
         move==='pounce' && b.stealing ? '窃能扑击' : moves[move]
-      t.cast={...start(boss,s.time,name,join([who,tactic])),ai:!!ai || st?.executing!==undefined}
+      t.cast={...start(boss,s.time,name,join([who,tactic])),ai:!!ai}
     }
     const c=t.cast
     if(!c)return

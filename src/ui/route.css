@@ -17,7 +17,6 @@
 #islands button { position:absolute; transform:translate(-50%,-20px); color:#ffdea0; display:grid; justify-items:center; gap:7px }
 #islands button span { display:grid; place-items:center; background:#0a2233; border:1px solid currentColor; box-shadow:0 0 0 3px #09232e,inset 0 0 0 3px #09232e,0 0 22px #021421; width:40px; height:40px; border-radius:50%; font:700 19px var(--serif) }
 #islands button strong { font:700 clamp(15px,1.3vw,22px) var(--serif); letter-spacing:.13em; text-shadow:0 2px 4px black; padding:5px 18px; background:linear-gradient(90deg,transparent,#021827f5 19% 81%,transparent); white-space:nowrap }
-#islands .future { color:#b0c1c3 }
 #islands .passed { color:#89f6cf }
 #islands [aria-pressed=true],#islands button:hover { color:#fff1bf }
 #islands [aria-pressed=true] span { background:linear-gradient(135deg,#fff1bc,#e4b45e); color:#291c15; border-color:#ffe2a3; box-shadow:0 0 0 3px #522e16,0 0 0 5px #f9d68d,0 0 30px 6px #efc471aa }

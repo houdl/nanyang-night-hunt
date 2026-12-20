@@ -1,4 +1,6 @@
+import { dragonSeat, type DragonMove } from './lake.ts'
 import { nextMarked } from './stilts.ts'
+import type { HauntMove } from './haunt.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
 import type { Profession } from './character.ts'
 import { ARENA_RADIUS, inOil, isMinyak, type Battle, type Boss, type Player } from './combat.ts'
@@ -30,7 +32,9 @@ export type BossObservation = {
   dodges:number, hits:number, attacks:number, hurt:number,
   history:number[]
 } & (
-  {stage:3,planning:boolean,cycle:number,bodyGap:number,lampGap:number,rage:boolean} |
+  {stage:4,cycle:number,broken:number,pairGap:number,casts:number,radius:number,heals:number,petHits:number,rage:boolean,
+   partner:Profession|null,partnerGap:number,partnerDodges:number,recent:DragonMove[]} |
+  {stage:3,planning:boolean,cycle:number,bodyGap:number,lampGap:number,rage:boolean,pairGap:number,recent:HauntMove[]} |
   {stage:2,side:number,approach:number,slips:number,sand:boolean,oily:boolean,rage:boolean} |
   {stage:1,phase:0|1|2,misses:number,retreats:number,intercepts:number,team?:TeamView}
 )
@@ -38,11 +42,11 @@ type Plan = (observation:BossObservation, signal:AbortSignal)=>Promise<number|un
 const cap = (n:number)=>Math.min(99,Math.max(0,Math.round(n)))
 
 function sample(p:Player) {
-  return {x:p.x,z:p.z,dodge:p.dodgeCd,travel:0,side:0,approach:0,dodges:0,hits:0,hurt:0}
+  return {x:p.x,z:p.z,dodge:p.dodgeCd,q:p.counterCd,e:p.dashCd,casts:0,travel:0,side:0,approach:0,dodges:0,hits:0,hurt:0}
 }
 function windowStats(s:Battle,b:Boss) {
   return {
-    start:s.time, attacks:0, previous:b.attacks, charging:b.action==='windup',
+    start:s.time, heals:0, petHits:0, attacks:0, previous:b.attacks, charging:b.action==='windup',
     bx:b.x,bz:b.z,slips:0,seats:[sample(s.player),s.partner && sample(s.partner)],
   }
 }
@@ -50,7 +54,7 @@ function windowStats(s:Battle,b:Boss) {
 function tracker(s:Battle,b:Boss) {
   return {
     stats:windowStats(s,b), requests:0, pending:undefined as AbortController|undefined,
-    phase:0, intercepts:0, stiltCycle:0, stiltTarget:-1, stiltCast:undefined as number|undefined,
+    phase:0, intercepts:0, lastLakeRequest:-Infinity, stiltCycle:0, stiltTarget:-1, selectedMove:undefined as number|undefined,
     history:[0,0,0,0,0,0], step:0, active:false, hit:false,
   }
 }
@@ -82,17 +86,18 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
     v.x=p.x
     v.z=p.z
     v.dodge=p.dodgeCd
+    if(p.counterCd>v.q || p.dashCd>v.e)v.casts++
+    v.q=p.counterCd
+    v.e=p.dashCd
   }
   stats.bx=b.x
   stats.bz=b.z
 
-  const hunter=s.stilts
-  if(hunter && hunter.executing!==t.stiltCast) {
-    t.stiltCast=hunter.executing
-    if(t.stiltCast!==undefined) {
-      t.history[t.stiltCast*2]++
-      t.hit=false
-    }
+  const hunter=s.stilts??s.lake
+  if(hunter?.executing!==undefined && hunter.executing!==t.selectedMove) {
+    t.selectedMove=hunter.executing
+    t.history[t.selectedMove*2]++
+    t.hit=false
   }
   const combo=b.plan
   if(combo && combo.step!==t.step) {
@@ -107,14 +112,16 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
   if(b.frenzy || b.oilCounter)t.active=false
   for(const event of s.events) {
     if(event.type==='slip')stats.slips++
+    if(event.type==='heal')stats.heals++
+    if(event.petMove && event.type==='hit' && event.target==='boss')stats.petHits++
     if(event.type!=='hit' || (event.bossId??0)!==id || event.petMove)continue
     const v=stats.seats[event.seat??0]
     if(!v)continue
     if(event.target==='boss') v.hits++
     else {
       v.hurt++
-      if(t.stiltCast!==undefined && !t.hit) {
-        t.history[2*t.stiltCast+1]++
+      if(!event.flood && t.selectedMove!==undefined && !t.hit) {
+        t.history[2*t.selectedMove+1]++
         t.hit=true
       }
       if(combo && t.active && !t.hit) {
@@ -124,6 +131,7 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
     }
   }
   // 结算帧可能已经转至收招、逃跑或硬直，先记下这一帧命中再关闭窗口。
+  if(hunter?.executing===undefined)t.selectedMove=undefined
   if(b.action!=='windup' && b.action!=='pounce') t.active=false
 }
 
@@ -147,6 +155,7 @@ export function bossDirector(plan:Plan) {
 
   async function ask(s:Battle,b:Boss,t:Tracker,data:BossObservation) {
     const now=s.time, target=huntTarget(s)
+    const hunter=data.stage===4 ? dragonSeat(s) : undefined
     const call=t.pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
     const finish=()=>{
@@ -158,7 +167,15 @@ export function bossDirector(plan:Plan) {
       const choice=await plan(data,call.signal)
       if(call.signal.aborted || s.time-now>14 || s.status!=='playing' || !regular(s,b) ||
         (choice!==0 && choice!==1 && choice!==2))return
-      if(s.stilts) {
+      if(data.stage===4) {
+        const lake=s.lake
+        if(lake && lake.cycle===data.cycle &&
+          dragonSeat(s)===hunter && lake.tactic===undefined) {
+          lake.tactic=choice
+          const {gap,pairGap,heals,petHits}=data
+          lake.intel={gap,pairGap,heals,petHits}
+        }
+      } else if(s.stilts) {
         // 灯已燃起或月印易主后，丢弃对上一次追击的建议。
         const current=huntTarget(s)
         if(current && target && current.cycle===target.cycle && current.marked===target.marked &&
@@ -186,6 +203,37 @@ export function bossDirector(plan:Plan) {
     record(s,b,id,t)
     const {stats}=t
     if(t.pending && s.time-stats.start>14)t.pending.abort()
+    const lake=s.lake
+    if(lake) {
+      if(t.phase!==lake.cycle) {
+        t.pending?.abort()
+        t.phase=lake.cycle
+        t.stats=windowStats(s,b)
+        return
+      }
+      const interval=b.enraged ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
+      if(t.requests>=4 || t.pending || lake.tactic!==undefined || lake.executing!==undefined ||
+        s.time-stats.start<.8 || s.time-t.lastLakeRequest<interval)return
+      const seat=dragonSeat(s)
+      const p=seat===0?s.player:s.partner
+      const v=stats.seats[seat]
+      if(!p?.hp || !v)return
+      const mate=seat===0?s.partner:s.player
+      t.requests++
+      t.lastLakeRequest=s.time
+      t.stats=windowStats(s,b)
+      void ask(s,b,t,{
+        stage:4,cycle:cap(lake.cycle),broken:lake.broken.length,recent:lake.seen.slice(-2),
+        partner:mate?.hp ? mate.job : null,partnerGap:mate?.hp ? cap(Math.hypot(mate.x-b.x,mate.z-b.z)) : 99,
+        partnerDodges:mate?.hp ? cap(stats.seats[1-seat]?.dodges??0) : 0,
+        radius:cap(lake.radius),heals:cap(stats.heals),petHits:cap(stats.petHits),
+        casts:cap(v.casts),rage:b.enraged,job:p.job,gap:cap(Math.hypot(p.x-b.x,p.z-b.z)),
+        pairGap:mate?.hp ? cap(Math.hypot(p.x-mate.x,p.z-mate.z)) : 99,
+        travel:cap(v.travel),dodges:cap(v.dodges),hits:cap(v.hits),attacks:cap(stats.attacks),
+        hurt:cap(v.hurt),history:t.history.map(cap),
+      })
+      return
+    }
     const h=s.stilts
     if(h) {
       const goal=huntTarget(s)
@@ -210,6 +258,7 @@ export function bossDirector(plan:Plan) {
       t.stats=windowStats(s,b)
       void ask(s,b,t,{
         stage:3,planning:h.phase==='exposed',cycle:cap(cycle),job:p.job,gap:cap(Math.hypot(p.x-b.x,p.z-b.z)),
+        recent:h.seen.slice(-2),pairGap:mate?.hp ? cap(Math.hypot(mate.x-p.x,mate.z-p.z)) : 99,
         bodyGap:cap(Math.hypot(h.body.x-b.x,h.body.z-b.z)),
         lampGap:mate?.hp ? cap(Math.hypot(h.lamp.x-mate.x,h.lamp.z-mate.z)) : 99,
         travel:cap(v.travel),dodges:cap(v.dodges),hits:cap(v.hits),attacks:cap(stats.attacks),

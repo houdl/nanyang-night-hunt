@@ -36,14 +36,23 @@ test('双方分工相反，灯架距离与 F 和触屏提示一致。战报和�
   const log=battleLog()
   const sounds=[]
   const play=combatCues(id=>sounds.push(id))
-  for(let i=0;i<140;i++){
+  const spells=new Set()
+  for(let i=0;i<60*15 && s.stilts.phase!=='exposed';i++){
     stepDuoBattle(s,[idle,{...idle,interact:true}],1/60)
     log.observe(s)
     play(s,0)
+    if(s.stilts.cast && s.stilts.light===1){
+      spells.add(s.stilts.cast.move)
+      assert.doesNotMatch(enemyIntent(s,s.boss),/扑击|回返|合体失衡/)
+    }
   }
+  assert.deepEqual([...spells],['thread','walker'])
   assert.equal(sounds.filter(x=>x==='ward').length,1)
   assert.equal(log.boss.filter(r=>r.name==='引魂灯').length,1)
   assert.ok(log.boss.every(r=>!r.detail.includes('小鬼')))
+  assert.equal(log.boss.find(r=>r.name==='血丝缠绕').result,'未化解')
+  assert.match(log.boss.find(r=>r.name==='血丝缠绕').detail,/你 −18/)
+  assert.equal(log.boss.filter(r=>r.name==='无头行尸').length,1)
   assert.equal(read(1).mine,'集火')
   assert.match(enemyIntent(s,s.boss),/合体失衡/)
 })
@@ -109,7 +118,8 @@ test('失衡时预选的是下轮搭档，建议可跨越换印保留且只执�
   assert.equal(s.stilts.tactic,0)
   assert.equal(stiltStrategy(s,false).status,'AI 已选招')
   advance(s,brain,60)
-  assert.equal(s.boss.skill,'slam')
+  assert.equal(s.stilts.cast.move,'thread')
+  assert.equal(s.boss.skill,undefined)
   assert.equal(s.stilts.executing,0)
   assert.equal(stiltStrategy(s,false).status,'AI 执行中')
   assert.equal(s.stilts.tactic,undefined)

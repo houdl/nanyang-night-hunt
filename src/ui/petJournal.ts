@@ -127,7 +127,7 @@ export function petJournal(button:HTMLButtonElement) {
       track.append(mark)
       if(situation==='engage'){
         const title=document.createElement('h4')
-        title.textContent=stage===1?'壹　村口夜市':stage===2?'贰　雨后巷道':'叁　高脚屋'
+        title.textContent=stage===1?'壹　村口夜市':stage===2?'贰　雨后巷道':stage===3?'叁　高脚屋':'肆　珍尼湖'
         list.append(title)
       }
       const line=document.createElement('p')
