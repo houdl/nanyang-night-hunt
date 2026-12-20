@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { professions } from '../src/game/character.ts'
 import { createBattle, KITS, RULES, stepBattle } from '../src/game/combat.ts'
 import { actionList, guide, rangeHint, symbols } from '../src/ui/skills.ts'
-import { toyolIntent } from '../src/ui/enemies.ts'
+import { bossPhase, bossStrategy, toyolIntent } from '../src/ui/enemies.ts'
 
 test('四职业的技能键位、名称、消耗和冷却对应实战配置，图标各自独立', () => {
   const icons = new Set()
@@ -108,4 +108,46 @@ test('双鬼闪现、预判预警和剩余时间独立于超距、狂暴、护�
   assert.equal(toyolIntent(boss, false, 0), '预判扑击 0.6 秒')
   boss.action = 'chase'
   assert.equal(toyolIntent(boss, false, 0), '狂暴追猎')
+})
+
+test('小鬼的强化提示在两扑和六成血量后出现，油鬼仔不提前强化',()=>{
+  const {boss:b}=createBattle()
+  b.attacks=1
+  b.hp=.6*b.maxHp
+  assert.equal(bossPhase(b,false),'')
+  b.attacks=2
+  assert.equal(bossPhase(b,false),'强化')
+  assert.equal(bossPhase(b,true),'')
+  b.enraged=true
+  assert.equal(bossPhase(b,false),'狂暴')
+  b.hp=0
+  assert.equal(bossPhase(b,false),'')
+})
+
+test('封路预警保留倒计时，反制优先显示成因和下一招，旧 AI 组合收招后不再常驻',()=>{
+  const {boss:b}=createBattle()
+  b.plan={choice:2,step:1}
+  b.toyol={misses:2,retreats:2,intercepts:1,ambush:{reason:'retreat',step:1}}
+  Object.assign(b,{action:'windup',skill:'blink',duration:1,progress:.3})
+  const strategy=()=>bossStrategy(b,false,0,false)
+  assert.equal(toyolIntent(b,false,0),'闪现封路 0.7 秒')
+  assert.equal(strategy().status,'本地反制')
+  assert.match(strategy().note,/后撤.*落空 2 次\n.*1\/4.*噬灵环/)
+  b.toyol.ambush.reason='miss'
+  b.toyol.retreats=0
+  assert.doesNotMatch(strategy().note,/后撤/)
+  b.toyol.ambush.step=2
+  assert.match(strategy().note,/2\/4.*裂月爪/)
+  assert.equal(toyolIntent(b,false,0),'闪现偷袭 0.7 秒')
+  b.toyol.predictedOrbit=true
+  assert.equal(toyolIntent(b,false,0),'预判闪现 0.7 秒')
+  b.skill='slam'
+  assert.match(toyolIntent(b,false,0),/^预判重砸/)
+  assert.match(strategy().note,/识别绕圈/)
+  delete b.toyol.ambush
+  assert.match(strategy().note,/裂爪压阵.*坠影重砸/)
+  b.plan.step=2
+  assert.equal(bossStrategy(b,false,0,true).status,'AI 执行中')
+  assert.equal(strategy().status,undefined)
+  assert.doesNotMatch(strategy().note,/裂爪压阵/)
 })

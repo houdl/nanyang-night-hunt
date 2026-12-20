@@ -24,7 +24,9 @@ Vite 负责本地开发与生产打包。页面采用原生 DOM 控件，角色�
 | `src/ui/party.ts`、`src/game/duo.ts` | 双人大厅、邀请、重连、席位转换与快照插值。 |
 | `vite.config.mjs`、`server/network.mjs` | 在 Vite 开发与预览服务挂载同源 WebSocket 路径 `/coop`，处理连接、心跳与房间时钟。 |
 | `server/rooms.mjs` | 分配席位，校验操作，推进双人模拟，广播状态和战斗事件。 |
-| `src/scene/spirit.js`、`src/game/petCombat.ts`、`src/game/petDirector.ts`、`server/pet.mjs` | 灵宠跟随与拾球、攻击判定、走位采样、实战经验和异步模型决策。详见[灵宠技术方案](11-pets.md)。 |
+| `src/scene/spirit.js`、`src/game/petCombat.ts`、`src/game/petDirector.ts`、`server/pet.mjs` | 灵宠跟随与拾球、攻击判定、走位采样、实战经验和异步模型决策。详见[灵宠和首领的 AI 战术](11-pets.md)。 |
+| `src/game/bossDirector.ts`、`src/game/bossTactics.ts` | 按首领观察玩家行动和本局连招效果，从关卡允许的三套连招中选一套。 |
+| `src/game/agentUsage.ts`、`src/game/battleLog.ts`、`src/ui/agentHud.ts` | 汇总模型用量和实际出招，渲染常驻战报。联机用量由房间统一统计。 |
 
 ### 一次换装的数据流
 

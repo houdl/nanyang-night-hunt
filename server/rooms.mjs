@@ -5,6 +5,9 @@ import { allyInput, createAlleyBattle, createDuoBattle, stepDuoBattle } from '..
 import { kindOfPet } from '../src/game/petCombat.ts'
 import { petLedger } from '../src/game/petExperience.ts'
 import { petDirector } from '../src/game/petDirector.ts'
+import { bossDirector } from '../src/game/bossDirector.ts'
+import { agentUsage, metered } from '../src/game/agentUsage.ts'
+import { lessonsFor } from '../src/game/petPlans.ts'
 
 const MAX_ROOMS = 100
 const RESUME_MS = 30_000
@@ -87,17 +90,31 @@ function consume(seat, time) {
 }
 
 function begin(room, time, nextStage=false) {
+  room.bossDirector?.reset()
+  room.prompts?.abort()
   if (nextStage) room.stage=2
   room.phase = room.round && !nextStage ? 'ready' : 'intro'
   room.round++
   room.activity = time
   const jobs=room.seats.map(seat=>seat.character.profession)
   room.state = room.stage===2 ? createAlleyBattle(...jobs) : createDuoBattle(...jobs)
+  const round=room.round
+  const meter=room.state.agentUsage=agentUsage()
+  const changed=()=>{
+    if(round===room.round && !room.prompts.signal.aborted)
+      broadcast(room,{type:'usage',round,meter})
+  }
+  room.prompts=new AbortController()
+  room.hint=room.planner && metered(()=>meter.hint,room.planner,changed)
+  room.bossDirector=room.planner?.boss && bossDirector(metered(()=>meter.boss,room.planner.boss,changed))
+  const choosePet=room.orderPet && metered(()=>meter.pet,room.orderPet,changed)
   for(const [i,p] of [room.state.player,room.state.partner].entries()) {
     const seat=room.seats[i]
+    seat.hints=new Set()
+    seat.nextHint=0
     seat.director?.reset()
     seat.experience??=petLedger(kindOfPet(room.state,p),p.job)
-    seat.director=petDirector(i,seat.experience,room.orderPet)
+    seat.director=petDirector(i,seat.experience,choosePet)
   }
   room.events = []
   room.slowTicks = room.credit = room.ticks = 0
@@ -120,6 +137,7 @@ function advance(room, time) {
     // 第二关托管时每步只接收一个来源的输入，原玩家重连即接回同一角色。
     const inputs = room.seats.map((seat,i) => seat.peer ? consume(seat,time) : allyInput(state,i))
     stepDuoBattle(state, inputs, 1 / HZ)
+    room.bossDirector?.observe(state)
     for(const seat of room.seats) seat.director.observe(state)
     for (const [i, actor] of [state.player, state.partner].entries()) {
       // 与单机一致，施招中短按的普攻留到收势后的第一步。
@@ -140,11 +158,31 @@ function advance(room, time) {
   if (++room.ticks % 3 === 0) snapshot(room)
 }
 
-export function createRooms({ now = Date.now, orderPet } = {}) {
+// 联机提示走已有的房间连接，所有模型用量由主机累计，客户端只提交战况编号。
+async function hint(room,seat,{round,id,situation}) {
+  const peer=seat.peer
+  if(!room.state || round!==room.round || !Number.isSafeInteger(id))return
+  const job=seat.character.profession
+  const stage=room.stage
+  let choice
+  if(room.hint && room.phase!=='settled' && room.state.time>=seat.nextHint &&
+     seat.hints.size<3 && !seat.hints.has(situation) &&
+     lessonsFor(job).some(item=>item.stage===stage && item.situation===situation)) {
+    seat.hints.add(situation)
+    seat.nextHint=room.state.time+4
+    choice=await room.hint({job,stage,situation},room.prompts.signal).catch(()=>undefined)
+  }
+  if(peer===seat.peer && round===room.round && !room.prompts.signal.aborted)
+    peer.send({type:'hint',id,round,choice})
+}
+
+export function createRooms({ now = Date.now, planner, orderPet=planner?.order } = {}) {
   const rooms = new Map()
   const members = new Map()
 
   function close(room, message) {
+    room.prompts?.abort()
+    room.bossDirector?.reset()
     for(const seat of room.seats) seat?.director?.reset()
     rooms.delete(room.code)
     for (const seat of room.seats) if (seat?.peer) members.delete(seat.peer)
@@ -189,7 +227,7 @@ export function createRooms({ now = Date.now, orderPet } = {}) {
       if (rooms.size >= MAX_ROOMS) return error(peer, '房间已满，请稍后再试')
       let code
       do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
-      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage:msg.stage===2 ? 2 : 1, orderPet }
+      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage:msg.stage===2 ? 2 : 1, orderPet, planner }
       rooms.set(code, room)
       return bind(room, 0, peer, time)
     }
@@ -215,6 +253,8 @@ export function createRooms({ now = Date.now, orderPet } = {}) {
     const { room, seat } = member
     if (expired(room, time)) return
     switch (msg.type) {
+      case 'hint':
+        return hint(room,seat,msg)
       case 'leave':
         return close(room, '玩家已离开，房间已结束')
       case 'start':

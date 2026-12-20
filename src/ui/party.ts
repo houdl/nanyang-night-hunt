@@ -7,6 +7,7 @@ import type { Stage } from '../game/progress'
 import type { Battle } from '../game/combat'
 import { fromMySeat } from '../game/duo'
 import type { Party, Room, Seat } from '../game/duo'
+import type { AgentUsage } from '../game/agentUsage'
 import './party.css'
 
 type Ticket = {code:string, seat:Seat, token:string}
@@ -15,6 +16,8 @@ type Packet =
   | ({type:'seat'} & Ticket)
   | ({type:'room'} & Room)
   | {type:'frame', round:number, state:Battle}
+  | {type:'hint', round:number, id:number, choice?:number}
+  | {type:'usage', round:number, meter:AgentUsage}
   | {type:'closed'|'error', message:string}
 const storageKey = 'nanyang-night-hunt.party.v1'
 
@@ -45,6 +48,21 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   const status = byId('party-message')
   const web = ['http:','https:'].includes(location.protocol)
   let socket: WebSocket | undefined, ticket:Ticket|undefined, party:Party|undefined
+  const prompts=new Map<number,(choice?:number)=>void>()
+  let promptId=0
+  const hint:Party['hint']=(encounter,signal)=>new Promise(resolve=>{
+    if(signal.aborted || socket?.readyState!==WebSocket.OPEN || !party?.online)return resolve(undefined)
+    const id=++promptId
+    const finish=(choice?:number)=>{
+      signal.removeEventListener('abort',cancel)
+      prompts.delete(id)
+      resolve(choice)
+    }
+    const cancel=()=>finish()
+    prompts.set(id,finish)
+    signal.addEventListener('abort',cancel,{once:true})
+    socket.send(JSON.stringify({type:'hint',id,round:party.room.round,situation:encounter.situation}))
+  })
   let host:string|null = null, seq = 0, retryUntil = 0, timer = 0
   let inBattle = false, stage: Stage=1
   const jobs=professions.map(job=>{
@@ -76,6 +94,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     join.querySelector('button')!.disabled = pending
   }
   function stop() {
+    for(const finish of prompts.values())finish()
     clearTimeout(timer)
     if (socket?.readyState===WebSocket.OPEN && ticket) socket.send(JSON.stringify({type:'leave'}))
     socket?.close()
@@ -170,9 +189,16 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
       return
     }
     if (!ticket) return
+    if(msg.type==='hint' || msg.type==='usage') {
+      if(party && msg.round===party.room.round) {
+        if(msg.type==='hint')prompts.get(msg.id)?.(msg.choice)
+        else party.usage?.(msg.meter)
+      }
+      return
+    }
     if (msg.type==='room') {
       party ??= {
-        code:ticket.code, seat:ticket.seat, online:true, room:msg,
+        code:ticket.code, seat:ticket.seat, online:true, room:msg, hint,
         send(type,input) {
           if (socket?.readyState!==WebSocket.OPEN || !party?.online) return
           socket.send(JSON.stringify(input ? {type,seq:++seq,input} : {type}))
@@ -212,6 +238,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     }
     channel.onclose = () => {
       if (socket!==channel) return
+      for(const finish of prompts.values())finish()
       clearTimeout(timer)
       if (!ticket) return finish('房间服务没有响应，请在项目目录运行 npm run coop。')
       retryUntil ||= Date.now()+30000

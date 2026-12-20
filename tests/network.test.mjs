@@ -87,6 +87,62 @@ test('HTTP Upgrade 只接受同源连接，非法消息关闭当前连接', asyn
   await good.drop()
 })
 
+test('合击双圈亮起时断线，重连保留落点与剩余时间，接招只结算一次',async t=>{
+  t.mock.timers.enable({apis:['Date','setInterval'],now:1000})
+  t.mock.method(performance,'now',()=>Date.now())
+  const connect=service(t)
+  const host=await connect()
+  let guest=await connect()
+  host.send('create',{character:{profession:'pendekar'}})
+  await flush()
+  const {code}=host.last('seat')
+  guest.send('join',{code,character:{profession:'healer'}})
+  await flush()
+  host.send('start')
+  await flush()
+  for(const peer of [host,guest])peer.send('ready')
+  await flush()
+  const state=()=>host.last('frame').state
+  let paused
+  for(let seq=0;seq<900 && state().status==='playing';seq++) {
+    const {player,partner,boss,twin,shades}=state()
+    if(!paused && [boss,twin].every(b=>b.action==='windup' && b.toyol?.response?.endsWith('Pair'))) {
+      const {token}=guest.last('seat')
+      await guest.drop()
+      paused=state()
+      assert.deepEqual(host.last('room').connected,[true,false])
+      t.mock.timers.tick(1600)
+      await flush()
+      guest=await connect()
+      guest.send('resume',{code,token})
+      await flush()
+      assert.deepEqual(guest.last('frame').state,paused)
+      assert.deepEqual(host.last('frame').state,paused)
+    }
+    for(const [peer,p] of [[host,player],[guest,partner]]) {
+      const b=p.targetBoss===1?twin:boss
+      const dx=b.x-p.x,dz=b.z-p.z,gap=Math.hypot(dx,dz)
+      const follow=gap>(p===player?1.5:4)
+      const defend=!!paused && b.action==='windup' && b.progress>.78
+      peer.send('input',{seq,input:{x:follow?dx/gap:0,z:follow?dz/gap:0,attack:true,
+        dash:p===player?seq===0:!shades.length,counter:p===player?defend:p.hp<90,dodge:p===partner && defend}})
+    }
+    await flush()
+    t.mock.timers.tick(50)
+    await flush()
+    assert.deepEqual(host.last('frame'),guest.last('frame'))
+  }
+  assert.ok(paused)
+  const casts=guest.messages.flatMap(m=>m.state?.events.filter(e=>e.type==='cast' &&
+    [m.state.boss,m.state.twin][e.bossId].toyol?.response?.endsWith('Pair'))??[])
+  assert.deepEqual(casts.map(e=>e.skill),['blink','slam'])
+  assert.equal(state().status,'won')
+  assert.deepEqual(host.last('room'),guest.last('room'))
+  host.send('leave')
+  await flush()
+  await Promise.all([guest.drop(),host.drop()])
+})
+
 test('WebSocket 双端同步两只小鬼的伤害、战中重连、最终结算与再战', async t => {
   // 驱动真实服务端的 60Hz 时钟，避免依赖机器帧率和几十秒的墙钟等待。
   t.mock.timers.enable({ apis: ['Date','setInterval'], now: 1000 })

@@ -9,7 +9,7 @@ export const KITS: Record<Profession,Kit> = {
   pendekar: {attack:'连斩', q:'回锋', e:'踏影', range:2.45, qCd:3, eCd:3.5, qCost:20, eCost:30},
   bomoh:    {attack:'火符', q:'缚阵', e:'引雷', range:6, qCd:6, eCd:5, qCost:20, eCost:30},
   ranger:   {attack:'吹箭', q:'藤网', e:'追踪箭', range:7, qCd:6, eCd:7, qCost:20, eCost:25},
-  healer:   {attack:'草药弹', q:'回春雾', e:'叶盾', range:5, qCd:7, eCd:8, qCost:25, eCost:30},
+  healer:   {attack:'草药弹', q:'回春雾', e:'叶盾', range:5, qCd:10, eCd:12, qCost:25, eCost:30},
 }
 export const CHARGE = {release:.66, radius:2.65, duration:.72} as const
 const shadeRange=6.5

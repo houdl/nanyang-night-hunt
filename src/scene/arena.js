@@ -10,7 +10,7 @@ import { createProfessionEffects, spellColor } from './professionEffects.js'
 import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
 import { createMinyak, createOilTrail } from './minyak.js'
-import { ALLEY, RULES, isAreaSkill } from '../game/combat.ts'
+import { ALLEY, RULES, SKILLS, isAreaSkill } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
 const gold = 0xffdb81, jade = 0x68ffec, red = 0xff573f
@@ -274,7 +274,9 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   }
   const center=new T.Vector3()
   let distance=0, pitch=0
-  function frame(p,b,yaw,dt,formation,partner,others) {
+  function frame(p,b,yaw,dt,formation,partner,live) {
+    const others=live.filter(actor=>actor!==b)
+    if(partner)others.push(partner)
     const c=cos(yaw),s=sin(yaw)
     const halfX=(p.x-b.x)/2,halfZ=(p.z-b.z)/2
     const separation=Math.hypot(halfX,halfZ)
@@ -302,9 +304,30 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     pitch=T.MathUtils.lerp(pitch,.407+close*.26+min(crowd,close)*.38+(formation ? .078 : 0),ease)
     // 在起跳前就给砸地动作和锁定标记留出高度，避免近身时突然拉远。
     const headroom=needsHeadroom(b)||others.some(needsHeadroom) ? 8.15 : 0
-    const target=max(headroom,(camera.aspect<.85?1.23:1)*max(6.2+1.52*separation,depth*cos(pitch)+(side+1.2)/(.39*camera.aspect),
+    side+=1.2
+    const fit=()=>max(headroom,(camera.aspect<.85?1.23:1)*max(6.2+1.52*separation,depth*cos(pitch)+side/(.39*camera.aspect),
       depth*cos(pitch)+(1.13*cos(pitch)+depth*sin(pitch))/.328))
-    distance=max(target*.92,T.MathUtils.lerp(distance,target,ease))
+    const normal=fit()
+    let target=normal
+    // 闪现和绕圈预判的落点可能在玩家身后。把整个预警圈并入镜头坐标下的构图范围。
+    for(const boss of live) {
+      if(boss.action!=='windup' && boss.action!=='pounce')continue
+      const radius=boss.skill==='blink' ? SKILLS.blinkRadius :
+        boss.skill==='slam' && (boss.toyol?.predictedOrbit || boss.toyol?.response) ? SKILLS.slamRadius : 0
+      if(!radius)continue
+      const dx=boss.targetX-x,dz=boss.targetZ-z
+      const u=dx*c-dz*s,v=dx*s+dz*c
+      const left=min(-side,u-radius),right=max(side,u+radius)
+      const front=min(-depth,v-radius),rear=max(depth,v+radius)
+      const across=(left+right)/2,back=(front+rear)/2
+      x+=across*c+back*s
+      z+=back*c-across*s
+      side=(right-left)/2
+      depth=(rear-front)/2
+      target=fit()
+    }
+    // 角色突然分开时照常保底；预警引起的拉远和回收都与构图中心同步平滑。
+    distance=max(normal*.92,T.MathUtils.lerp(distance,target,ease))
     center.x=T.MathUtils.lerp(center.x,x,ease)
     center.y=T.MathUtils.lerp(center.y,1.5-close*.38-(formation ? .18 : 0),ease)
     center.z=T.MathUtils.lerp(center.z,z,ease)
@@ -357,9 +380,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const partner=focus===p ? survivor : null
     const preferred=state[(styles[focus.targetBoss] ?? styles[0]).key]
     const target=preferred?.hp>0 ? preferred : live[0] ?? preferred ?? b
-    const others=live.filter(actor=>actor!==target)
-    if(partner)others.push(partner)
-    frame(focus,target,yaw,dt,state.shades.length>0,partner,others)
+    frame(focus,target,yaw,dt,state.shades.length>0,partner,live)
     if (pose) {
       openingCamera(camera,center,time,pose,reduced,!!ally,state.twin)
       if(alley && time>=INTRO.arrival){

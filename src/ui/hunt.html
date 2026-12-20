@@ -24,10 +24,8 @@
     <div class="track"><i id="ally-bar"></i></div>
     <small id="battle-code"></small>
   </div>
-  <div id="pet-guide" role="note" aria-label="灵宠战斗提示" hidden>
-    <strong><span id="pet-name"></span> <span id="pet-ai" hidden></span></strong>
-    <p id="pet-text"></p>
-  </div>
+  <aside class="agent-feed" id="pet-feed" aria-label="灵宠战报"></aside>
+  <aside class="agent-feed" id="boss-feed" aria-label="首领战报"></aside>
   <div id="enemy" aria-label="敌方状态">
     <section class="foe">
       <div class="enemy-title"><span class="rage" hidden>狂暴</span><strong>小鬼</strong> <em>TOYOL</em><span class="boss-txt"></span></div>
@@ -46,16 +44,6 @@
   <div class="location">
     <span id="stage-no">壹</span><b id="stage-name">村口夜市</b> <time id="timer">00:00</time>
     <p id="reach" role="status"></p>
-  </div>
-  <div id="pet-actions" aria-label="灵宠出击" role="status">
-    <div class="pet-strike" hidden>
-      <div><span></span><i hidden>经验 +1</i></div>
-      <div><b></b><em></em></div>
-    </div>
-    <div class="pet-strike partner" hidden>
-      <div><span></span></div>
-      <div><b></b><em></em></div>
-    </div>
   </div>
   <div id="hint" role="status"></div>
   <div class="desktop-guide"><kbd>W A S D</kbd> 移动 <b>·</b> <kbd>← →</kbd> 视角 <b>·</b> <kbd>P</kbd> <span id="pause-label">暂停</span></div>
@@ -84,6 +72,11 @@
     <div class="divider"><i></i></div>
     <p id="result-note"></p>
     <p id="pet-lessons" hidden></p>
+    <p id="usage-report"></p>
+    <details id="agent-history" hidden>
+      <summary></summary>
+      <div class="journal" tabindex="0" role="region" aria-label="本局战报"></div>
+    </details>
     <div id="pause-skills" hidden></div>
     <p id="record"></p>
     <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>

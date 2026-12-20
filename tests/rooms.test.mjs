@@ -1,14 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRooms } from '../server/rooms.mjs'
+import { petPlanner } from '../server/pet.mjs'
+import { agentUsage, usageSummary } from '../src/game/agentUsage.ts'
 import { ALLEY, RULES } from '../src/game/combat.ts'
 
 const idle = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
 
 // 只模拟收发边界和时钟，每个客户端保留发送当时的快照。
-function session(orderPet) {
+function session(orderPet, planner) {
   let time = 0
-  const rooms = createRooms({ now: () => time, orderPet })
+  const rooms = createRooms({ now: () => time, orderPet, planner })
   function peer() {
     const packets = []
     const p = {
@@ -27,9 +29,9 @@ function session(orderPet) {
   const a = peer(), b = peer()
   return {
     a, b, peer,
-    ready() {
-      a.command('create')
-      b.command('join', { code: a.seat.code })
+    ready(host, guest) {
+      a.command('create', { character: host })
+      b.command('join', { code: a.seat.code, character: guest })
       a.command('start')
       a.command('ready')
       b.command('ready')
@@ -46,6 +48,183 @@ function session(orderPet) {
 
 const framesOf = peer => peer.packets.filter(m => m.type === 'frame')
 const eventsOf = peer => framesOf(peer).flatMap(m => m.state.events)
+
+test('联机提示只接受当前轮本席位的合法战况，每席每局限三种、间隔四秒，重连不重置', async () => {
+  const calls=[]
+  const {a,b,ready,tick,peer,advance}=session(undefined,async encounter=>{
+    calls.push(encounter)
+    return 2
+  })
+  ready(undefined,{profession:'ranger'})
+  const ask=(client,id,situation,extra)=>client.command('hint',{round:1,id,situation,...extra})
+  await ask(a,1,'engage',{round:0})
+  await ask(a,1.5,'engage')
+  assert.equal(a.last('hint'),undefined)
+  await ask(a,2,'ward',{seat:1,job:'ranger'})
+  await ask(b,3,'parry')
+  assert.equal(calls.length,0)
+  await ask(a,4,'engage',{stage:2,job:'healer',meter:{total:999}})
+  assert.deepEqual(a.last('hint'),{type:'hint',id:4,round:1,choice:2})
+  await ask(b,5,'ward')
+  assert.deepEqual(calls,[
+    {stage:1,job:'pendekar',situation:'engage'},
+    {stage:1,job:'ranger',situation:'ward'},
+  ])
+  advance(5000)
+  await ask(a,6,'parry')
+  assert.equal(a.last('hint').choice,undefined)
+  a.input(0,{attack:true})
+  tick(270)
+  await ask(a,7,'engage')
+  assert.equal(a.last('hint').choice,undefined)
+  await ask(a,8,'parry')
+  tick(270)
+  await ask(a,9,'hurt')
+  tick(270)
+  assert.equal(a.room.phase,'active')
+  const {code,token}=a.seat
+  a.disconnect()
+  const back=peer()
+  back.command('resume',{code,token})
+  await ask(back,10,'rage')
+  assert.deepEqual(back.last('hint'),{type:'hint',round:1,id:10,choice:undefined})
+  assert.deepEqual(calls.map(c=>c.situation),['engage','ward','parry','hurt'])
+})
+
+test('两席请求相同提示仅计一次用量，个人回复分发到各自连接，房间同步用量并随重连恢复', async () => {
+  let calls=0
+  const planner=petPlanner({endpoint:'https://example.invalid',model:'test',key:'test'},async()=>{
+    calls++
+    return Response.json({choices:[{message:{content:'{"choice":0}'}}],usage:{input_tokens:18,output_tokens:5}})
+  })
+  const {a,b,ready,peer}=session(undefined,planner)
+  ready()
+  await Promise.all([a,b].map((p,id)=>p.command('hint',{round:1,id,situation:'engage'})))
+  assert.equal(calls,1)
+  for(const [id,p] of [a,b].entries()) {
+    assert.deepEqual(p.packets.filter(m=>m.type==='hint'),[{type:'hint',round:1,id,choice:0}])
+    assert.deepEqual(p.last('usage'),a.last('usage'))
+  }
+  const {round,meter}=a.last('usage')
+  assert.equal(round,1)
+  assert.deepEqual(usageSummary(meter),{
+    total:'23',input:'18',output:'5',pending:0,calls:1,cache:1,unknown:false,partial:false,
+  })
+  const {code,token}=b.seat
+  b.disconnect()
+  const back=peer()
+  back.command('resume',{code,token})
+  assert.deepEqual(back.state.agentUsage,meter)
+})
+
+test('开场等待时即时广播处理中，重连后仍计入本局用量但旧提示不发到新连接',async()=>{
+  const pending=Promise.withResolvers()
+  const {a,b,ready,peer}=session(undefined,async (data,signal,report)=>{
+    await pending.promise
+    report({source:'model',total:21})
+    return 1
+  })
+  ready()
+  const first=b.command('hint',{id:1,round:1,situation:'engage'})
+  assert.equal(a.last('usage').meter.hint.pending,1)
+  assert.deepEqual(a.last('usage'),b.last('usage'))
+  const {code,token}=b.seat
+  b.disconnect()
+  const back=peer()
+  back.command('resume',{code,token})
+  assert.equal(back.state.agentUsage.hint.pending,1)
+  pending.resolve()
+  await first
+  for(const p of [a,b,back])assert.equal(p.last('hint'),undefined)
+  assert.deepEqual(a.last('usage'),back.last('usage'))
+  assert.equal(back.last('usage').meter.hint.total,21)
+  assert.equal(back.last('usage').meter.hint.pending,0)
+})
+
+test('灵宠和首领的服务器选招同步计入同一房间，双方战斗快照与用量广播一致',async()=>{
+  const choose=input=>async (data,signal,report)=>{
+    report({source:'model',input,output:1})
+    return 1
+  }
+  const planner=Object.assign(choose(5),{order:choose(10),boss:choose(20)})
+  const {a,b,ready,tick}=session(undefined,planner)
+  const character={profession:'ranger'}
+  ready(character,character)
+  await a.command('hint',{id:1,round:1,situation:'engage'})
+  for(let i=0;i<210;i++) {
+    a.input(i,{attack:true})
+    b.input(i,{attack:true})
+    tick(3)
+    if(i%10===0)await Promise.resolve()
+  }
+  const {meter}=a.last('usage')
+  assert.deepEqual(a.last('usage'),b.last('usage'))
+  assert.deepEqual(a.state.agentUsage,meter)
+  assert.deepEqual(b.state.agentUsage,meter)
+  assert.equal(meter.hint.calls,1)
+  assert.equal(meter.pet.calls,2)
+  assert.equal(meter.boss.calls,2)
+  assert.equal(usageSummary(meter).total,'70')
+  a.command('leave')
+})
+
+test('同职业双人房里两只小鬼按各自视角询问模型，结果经同一份房间快照同步',async()=>{
+  const views=[]
+  const planner=petPlanner({endpoint:'https://example.invalid',key:'test',model:'test'},async(_,req)=>{
+    const view=JSON.parse(JSON.parse(req.body).messages[1].content).双鬼配合
+    if(view)views.push(view)
+    const choice=view?.自己==='金瞳' ? 0 : 1
+    return Response.json({choices:[{message:{content:JSON.stringify({choice})}}]})
+  })
+  const {a,b,ready,tick}=session(undefined,planner)
+  ready({profession:'ranger'},{profession:'ranger'})
+  for(let i=0;i<130 && !(a.state?.boss.plan && a.state?.twin.plan);i++) {
+    a.input(i,{attack:true})
+    b.input(i,{attack:true})
+    tick(3)
+    await Promise.resolve()
+  }
+  assert.deepEqual(views.map(v=>[v.自己,v.同伴]).sort(),[['紫瞳','金瞳'],['金瞳','紫瞳']].sort())
+  assert.equal(views[0].两名玩家间距米,views[1].两名玩家间距米)
+  assert.ok(views.every(v=>v.同伴当前招式==='扑击'))
+  assert.equal(a.state.boss.plan.choice,0)
+  assert.equal(a.state.twin.plan.choice,1)
+  assert.deepEqual(a.state,b.state)
+  a.command('leave')
+})
+
+test('重试终止旧提示，迟到的回复和用量不会串入新一局，新一局可再次询问',async()=>{
+  const pending=Promise.withResolvers()
+  let oldSignal
+  const {a,b,ready,tick}=session(undefined,async (data,signal,report)=>{
+    if(!oldSignal) {
+      oldSignal=signal
+      await pending.promise
+      report({source:'model',total:99})
+      return 0
+    }
+    report({source:'model',total:8})
+    return 1
+  })
+  ready()
+  const query={id:1,round:1,situation:'engage'}
+  const first=a.command('hint',query)
+  a.input(0,{attack:true})
+  tick(60*130)
+  assert.equal(a.room.phase,'settled')
+  assert.equal(b.state.agentUsage.hint.pending,1)
+  a.command('retry')
+  b.command('retry')
+  assert.ok(oldSignal.aborted)
+  assert.deepEqual(a.state.agentUsage,agentUsage())
+  await a.command('hint',{...query,round:2})
+  assert.equal(a.last('hint').choice,1)
+  assert.equal(b.last('usage').meter.hint.total,8)
+  const counts=[a.packets.length,b.packets.length]
+  pending.resolve()
+  await first
+  assert.deepEqual([a.packets.length,b.packets.length],counts)
+})
 
 // 仅根据最近一份房间快照走位。同向靠拢制造两只小鬼先后阵亡的情况。
 function focusFire(a, b, tick, seq, id) {

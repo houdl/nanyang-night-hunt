@@ -1,0 +1,57 @@
+import type { Battle, Boss, BossSkill } from './combat.ts'
+
+export const twinNames=['金瞳','紫瞳']
+export const pairRange=4.8
+export const ambushMoves=['blink','curse','claws','pounce'] as const
+export const toyolEmpowered=(b:Boss)=>b.attacks>=2 && b.hp<=b.maxHp*.6
+export const toyolPressing=(b:Boss)=>toyolEmpowered(b) && b.toyol?.hits===2
+export const responseNames={
+  ambushPair:'合击闪袭', slamPair:'合击追砸', guard:'延迟重砸', dodge:'截步重砸',
+} as const
+export type ToyolResponse=keyof typeof responseNames
+
+export type ToyolMemory={
+  misses:number, retreats:number, intercepts:number
+  hits?:number
+  defenses?:number
+  dodgeSide?:number
+  response?:ToyolResponse
+  orbit?:number
+  predictedOrbit?:true
+  // 起手时记录目标位置和退路方向，出招后只用来判断是否后撤。
+  start?:{x:number,z:number,yaw:number,dodgeSide?:number}
+  ambush?:{reason:'retreat'|'miss',step:number}
+  rearmAt?:number
+}
+export const skillNames:Record<BossSkill|'pounce'|'slide',string>={
+  slam:'坠影重砸',claws:'裂月爪',curse:'噬灵环',blink:'闪现偷袭',
+  spin:'黑油旋刃',jets:'三重油浪',rush:'折返滑行',return:'回身反冲',
+  pounce:'扑击',slide:'滑行',
+}
+
+// 模型只能选组合编号。每一步仍使用原招式的距离、预警、命中和收招规则。
+export const bossTactics = {
+  1: [
+    { name:'坠影追猎', moves:['slam','pounce'] },
+    { name:'环刃封路', moves:['curse','claws'] },
+    { name:'裂爪压阵', moves:['claws','slam'] },
+  ],
+  2: [
+    { name:'旋刃截击', moves:['slide','spin'] },
+    { name:'油浪折返', moves:['jets','rush'] },
+    { name:'旋浪封巷', moves:['spin','jets'] },
+  ],
+} as const
+
+// step 记录已进入蓄力的招数。保留完成的组合供战斗面板查看，后续决策可替换它。
+export type BossPlan = {choice:number, step:number}
+
+export function queueBossPlan(state:Battle,boss:Boss,choice:number):boolean {
+  if(state.status!=='playing' || !boss || (boss!==state.boss && boss!==state.twin) ||
+      !boss.hp || boss.action==='dead') return false
+  const options=bossTactics[state.alley ? 2 : 1]
+  if(!Number.isInteger(choice) || !options[choice]) return false
+  if(boss.plan && boss.plan.step<options[boss.plan.choice].moves.length) return false
+  boss.plan={choice,step:0}
+  return true
+}

@@ -93,7 +93,7 @@ small { display: block; color:var(--gold); font: .28em Georgia, serif; margin-to
 [data-pet=bomoh] { --companion-icon:url('./ui/moth.svg') }
 [data-pet=ranger] { --companion-icon:url('./ui/hornbill.svg') }
 [data-pet=healer] { --companion-icon:url('./ui/tapir.svg') }
-#camp-pet:before,#pet-guide:before { content:''; aspect-ratio:1; background:var(--companion-icon) center / contain no-repeat }
+#camp-pet:before,#pet-feed .agent-title:before { content:''; aspect-ratio:1; background:var(--companion-icon) center / contain no-repeat }
 #camp-pet:before { width:1.5em }
 .custom .divider { display:flex; margin:clamp(10px,2.2vh,28px) 0; height:8px }
 .divider { display:flex; align-items:center; gap:9px; margin:clamp(14px,3.4vh,40px) 0 }

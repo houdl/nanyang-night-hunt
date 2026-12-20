@@ -17,8 +17,8 @@ export function inviteOrigin(origin, binding, interfaces = networkInterfaces) {
 }
 
 // 同一 HTTP 端口提供网页与游戏连接。其他 upgrade 事件由 Vite 热更新等服务处理。
-export function attachCoop(http, funnelHost, orderPet) {
-  const rooms = createRooms({orderPet})
+export function attachCoop(http, funnelHost, planner) {
+  const rooms = createRooms({planner})
   const sockets = new WebSocketServer({ noServer:true, maxPayload:2048, perMessageDeflate:false })
   function upgrade(request, socket, head) {
     if (request.url !== '/coop') return

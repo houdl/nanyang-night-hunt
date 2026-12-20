@@ -4,7 +4,7 @@ import { Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createBattleView } from '../src/scene/arena.js'
 import { INTRO } from '../src/scene/opening.js'
 import { appearance, defaultCharacter } from '../src/game/character.ts'
-import { createBattle, createDuoBattle, createAlleyBattle } from '../src/game/combat.ts'
+import { SKILLS, createBattle, createDuoBattle, createAlleyBattle } from '../src/game/combat.ts'
 import { disposeModel } from '../src/scene/surfaces.js'
 
 function setup(duo = true, alley = false) {
@@ -81,6 +81,43 @@ test('单人场景不分配第二名剑客、标记或额外剑光', () => {
   draw(0)
   assert.equal(scene.children.filter(actor => actor.getObjectByName('handR')).length, 1)
   for (const name of ['partner', 'partnerMarker', 'partnerTrail']) assert.equal(scene.getObjectByName(name), undefined)
+})
+
+test('闪现封路与绕圈重砸平滑纳入整个落点，横竖屏、转镜和未锁定的紫瞳均可预判', t => {
+  for(const [duo,aspect,yaw,skill] of [
+    [false,16/9,0,'blink'],[false,9/19,Math.PI/2,'blink'],
+    [false,9/19,0,'slam'],[true,16/9,-Math.PI/4,'slam'],
+  ]) {
+    const {scene,camera,state,draw}=setup(duo)
+    t.after(()=>disposeModel(scene))
+    state.shades=[]
+    Object.assign(state.player,{x:0,z:4.4,targetBoss:0})
+    Object.assign(state.boss,{x:duo?-1:0,z:3})
+    const b=state.twin??state.boss
+    Object.assign(b,{x:0,z:3,targetX:0,targetZ:8.4})
+    camera.aspect=aspect
+    if(aspect<.85)camera.setViewOffset(aspect,1,0,.06,aspect,1)
+    camera.updateProjectionMatrix()
+    const frame=i=>draw(6.65+i/60,'active',yaw)
+    frame(0)
+    const normal=camera.position.clone()
+    Object.assign(b,{action:'windup',skill,toyol:skill==='slam'?{predictedOrbit:true}:undefined})
+    frame(1)
+    const first=camera.position.distanceTo(normal)
+    for(let i=2;i<=12;i++)frame(i)
+    assert.ok(first>0 && first<camera.position.distanceTo(normal)*.5,'第一帧不能直接跳到最远处')
+    const radius=skill==='blink'?SKILLS.blinkRadius:SKILLS.slamRadius
+    for(let i=0;i<32;i++) {
+      const angle=i*Math.PI/16
+      const point=new Vector3(b.targetX+radius*Math.sin(angle),0,b.targetZ+radius*Math.cos(angle))
+      const v=point.project(camera)
+      assert.ok(Math.abs(v.x)<.9 && Math.abs(v.y)<.9 && Math.abs(v.z)<1,
+        [skill,aspect,yaw,i,v.x,v.y].join(' '))
+    }
+    b.action='recover'
+    for(let i=13;i<=103;i++)frame(i)
+    assert.ok(camera.position.distanceTo(normal)<.0001,'预警结束后应回归原构图')
+  }
 })
 
 test('双鬼各自着色，横竖屏开场同框落地，两座法阵只召唤三影', () => {

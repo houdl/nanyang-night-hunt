@@ -1,0 +1,83 @@
+/* 两侧共用同一套时间轴，战斗画面和触摸输入留在下方。 */
+.agent-feed {
+  position:absolute; top:calc(var(--top) + 145px); width:clamp(224px,18vw,300px);
+  padding:8px 12px; border-top:1px solid var(--accent);
+  font-size:clamp(12px,.94vw,16px); line-height:1.5;
+  background:linear-gradient(110deg,#02121ef2,#041921bb 69%,#05141b59);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
+}
+#ally:not([hidden]) ~ .agent-feed { top:calc(var(--top) + 164px) }
+#pet-feed { left:var(--left); --accent:#86f0d6; --tint:#1b7b7359 }
+#boss-feed { right:var(--right); --accent:#ffab88; --tint:#bb513f59 }
+.agent-title { display:flex; align-items:center; gap:6px; color:var(--gold); white-space:nowrap }
+.agent-title i { font-style:normal }
+.agent-title:before,.agent-title svg { width:2em; flex:none }
+.agent-title strong { font:700 1.22em var(--serif); letter-spacing:.05em }
+.agent-title span { margin-left:auto; color:var(--accent); font-weight:600 }
+.agent-note { color:#f8f0db; min-height:1.5em; margin:4px 0 6px }
+#boss-feed .agent-note { white-space:pre-line }
+.agent-feed ol { list-style:none; padding:0; margin:0 }
+.agent-feed li,.journal>div {
+  display:grid; grid-template-columns:3.4em 1fr auto; align-items:center;
+  color:#d0dcd9; padding:3px 6px; gap:0 5px; line-height:1.5;
+}
+.agent-feed li:first-child {
+  padding:6px; border-left:2px solid var(--accent); margin:0 -2px 3px;
+  background:linear-gradient(90deg,var(--tint),transparent);
+  color:#fff6d8;
+}
+.agent-feed li:first-child b { font-size:1.13em }
+.agent-feed li:first-child em { color:var(--accent); font-size:1.1em; font-weight:700 }
+.agent-feed time,.journal time { opacity:.8; font-size:.93em }
+.agent-feed em,.journal em { font-style:normal; font-variant-numeric:tabular-nums }
+.agent-feed li span,.journal span { grid-column:1/-1; font-size:.93em; color:#d5e5e4 }
+.agent-feed li span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.agent-feed li:not(:first-child) span { display:none }
+.agent-total { margin-top:4px; padding:5px 3px 0; border-top:1px solid #ead39e45; color:var(--gold); letter-spacing:.04em }
+#curtain #usage-report { font-size:13px; color:#e9d6b1; margin:5px 0 }
+#agent-history { color:#c1d6d8; font-size:13px; margin:7px auto; border-block:1px solid #b9d7d939 }
+#agent-history summary { cursor:pointer; padding:7px; color:var(--gold) }
+#curtain,.journal { touch-action:pan-y }
+.journal { max-height:min(30vh,256px); overflow:auto; text-align:left; overscroll-behavior:contain; scrollbar-color:#887558 #001421 }
+.journal>div { padding:7px 10px; grid-template-columns:4em 1fr auto; border-top:1px solid #b9d7d922; color:#ffb898 }
+.journal>div[data-side=灵宠] { color:#8ef1d8 }
+.journal>div:first-child { background:#e5cd9520 }
+.journal span { grid-column:2/-1 }
+@media (max-width:940px),(max-height:560px) {
+  .agent-feed,#ally:not([hidden]) ~ .agent-feed {
+    top:calc(var(--top) + 101px); padding:4px 7px; width:min(26vw,197px); font-size:11px;
+  }
+  .agent-title { gap:4px }
+  .agent-title strong { font-size:1.1em; letter-spacing:0 }
+  .agent-title:before,.agent-title svg { width:1.6em }
+  .agent-note { margin:2px 0 }
+  .agent-feed li,.agent-feed li:first-child { padding:1px 4px; margin:0; line-height:1.4 }
+  .agent-feed li:nth-child(n+4) { display:none }
+  .agent-total { margin:2px 0 0; padding:2px 1px 0; letter-spacing:0 }
+}
+@media (max-width:610px) {
+  .agent-feed,#ally:not([hidden]) ~ .agent-feed { top:calc(var(--top) + 185px); width:37vw }
+}
+@media (max-width:490px),(min-width:611px) and (max-width:680px) {
+  .agent-title i { display:none }
+}
+@media (max-width:420px),(max-height:360px) {
+  .agent-title:before,.agent-title svg,.agent-feed time { display:none }
+  .agent-feed li { grid-template-columns:1fr auto }
+}
+@media (max-width:360px) {
+  .agent-feed,#ally:not([hidden]) ~ .agent-feed { width:40vw; padding-inline:4px }
+  .agent-title strong { font-size:1em }
+}
+@media (max-height:610px) and (min-width:611px),(max-width:610px) and (max-height:720px) {
+  .agent-feed li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .agent-feed li:first-child span { display:block }
+}
+@media (max-height:400px) and (min-width:611px) {
+  .agent-title:before,.agent-title svg { display:none }
+  .agent-feed,#ally:not([hidden]) ~ .agent-feed { top:calc(var(--top) + 96px); line-height:1.2 }
+  .agent-note,.agent-total { min-height:0 }
+}
+@media (max-height:350px) and (min-width:611px) {
+  .agent-feed li:first-child span { display:none }
+}

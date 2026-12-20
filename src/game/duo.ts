@@ -1,5 +1,7 @@
 import type { Character } from './character'
 import type { Battle, BattleInput } from './combat'
+import type { Encounter } from './petPlans'
+import type { AgentUsage } from './agentUsage'
 
 export type Seat = 0 | 1
 export type Room = {
@@ -17,6 +19,8 @@ export type Party = {
   seat: Seat
   room: Room
   online: boolean
+  hint: (encounter:Encounter,signal:AbortSignal)=>Promise<number|undefined>
+  usage?: (value:AgentUsage)=>void
   send: (type: 'ready' | 'start' | 'retry' | 'next' | 'input', input?: BattleInput) => void
   update?: (frame?: Battle) => void
   ended?: (reason: string) => void

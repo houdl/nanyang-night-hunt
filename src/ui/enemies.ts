@@ -1,11 +1,7 @@
-import { timeToImpact, type Battle, type BossSkill } from '../game/combat.ts'
+import { timeToImpact, type Battle } from '../game/combat.ts'
+import { ambushMoves, bossTactics, responseNames, skillNames, toyolEmpowered, toyolPressing, twinNames } from '../game/bossTactics.ts'
 
 type Boss = Battle['boss']
-export const twinNames = ['金瞳', '紫瞳']
-export const skillNames: Record<BossSkill,string> = {
-  slam:'坠影重砸', claws:'裂月爪', curse:'噬灵环', blink:'闪现偷袭',
-  spin:'黑油旋刃', jets:'三重油浪', rush:'折返滑行', return:'回身反冲',
-}
 
 function set(node: HTMLElement, text: string) {
   if (node.textContent!==text) node.textContent=text
@@ -16,6 +12,47 @@ function timed(node:HTMLElement, label:string, seconds:number) {
   if (!node.hidden) set(node,label+' '+Math.ceil(seconds)+'s')
 }
 
+export function bossPhase(b:Boss,alley:boolean) {
+  if(!b.hp)return ''
+  if(b.enraged)return '狂暴'
+  return !alley && toyolEmpowered(b)?'强化':''
+}
+
+// 右侧区分已排好的建议、本地反制与实际执行。反制期间计划保留，不能拿它预测下一招。
+export function bossStrategy(b:Boss,alley:boolean,shades:number,executingAI:boolean) {
+  if(!b.hp)return {status:'已击败',note:''}
+  if(shades)return {note:'召出幻影，分散追击'}
+  const response=b.toyol?.response
+  if(response && (b.action==='windup' || b.action==='pounce')) {
+    const note={
+      ambushPair:'双鬼合击 1/2 · 分开站位',slamPair:'双鬼合击 2/2 · 离开落点',
+      guard:'识别格挡 · 延迟落地',dodge:'识别闪避 · 预判落点',
+    }[response]
+    return {status:'本地反制',note}
+  }
+  const {ambush,misses=0,retreats=0,predictedOrbit}=b.toyol??{}
+  const retreat=ambush ? ambush.reason==='retreat' : retreats>=2
+  const observed=predictedOrbit?'识别绕圈':retreat?'识别后撤':toyolPressing(b)?'连续命中 · 加速追击':''
+  const count=misses?'落空 '+misses+' 次':''
+  const pattern=observed ? observed+(count?' · '+count:'') : (misses>1?'连续':'')+count
+  if(ambush) {
+    const next=ambushMoves[ambush.step]
+    const upcoming=next==='blink' ? '闪现封路' : next && skillNames[next]
+    const move='封路 '+ambush.step+'/'+ambushMoves.length
+    const reason=pattern || '变招封路'
+    return {status:'本地反制',note:reason+'\n'+move+(upcoming?' → '+upcoming:'')}
+  }
+  const plan=b.plan
+  if(plan && (plan.step<2 || executingAI)) {
+    const combo=bossTactics[alley?2:1][plan.choice]
+    const next=combo.moves[plan.step]
+    const note=combo.name+(next?' → '+skillNames[next]:'　2/2')
+    return {status:executingAI?'AI 执行中':'AI 已排招',note:pattern?pattern+'\n'+note:note}
+  }
+  if(alley)return {note:'锁定目标，沿巷滑行'}
+  return {note:pattern || (toyolEmpowered(b)?'加速追击，蓄力缩短':'伺机扑击，夺取能量')}
+}
+
 // 上方只报招式、目标和剩余时间，距离或状态变化不能挤掉预警。
 export function toyolIntent(b:Boss, multiple:boolean, shades:number) {
   if (!b.hp) return ''
@@ -24,6 +61,10 @@ export function toyolIntent(b:Boss, multiple:boolean, shades:number) {
   if (b.action==='windup' || b.action==='pounce') {
     const seconds=timeToImpact(b)
     const timing=seconds>0 ? ' '+seconds.toFixed(1)+' 秒' : ''
+    if(b.toyol?.response)return responseNames[b.toyol.response]+timing
+    if(b.skill==='blink' && b.toyol?.ambush?.step===1)return '闪现封路'+timing
+    if(b.toyol?.predictedOrbit && b.skill==='blink')return '预判闪现'+timing
+    if(b.toyol?.predictedOrbit && b.skill==='slam')return '预判重砸'+timing
     if (b.skill) return skillNames[b.skill]+timing
     if (b.predicted) return '预判'+(multiple?victim:'扑击')+timing
     if (multiple) return (b.stealing?'窃能 · ':'扑向')+victim+timing
@@ -66,7 +107,9 @@ export function enemyBars(root: HTMLElement, enemies: Boss[], alley: boolean) {
       set(bar.value,multiple && dead?'已击败':Math.ceil(100*b.hp/b.maxHp)+'%')
       bar.hp.style.transform='scaleX('+b.hp/b.maxHp+')'
       bar.stagger.style.transform='scaleX('+(dead?0:b.stagger/b.maxStagger)+')'
-      bar.rage.hidden=!b.enraged || dead
+      const phase=bossPhase(b,alley)
+      bar.rage.hidden=!phase
+      set(bar.rage,phase)
       bar.debuff.hidden=dead || !(b.ward>0 || b.mark>0 || b.poison>0 || b.slow>0)
       if (!bar.debuff.hidden) {
         timed(bar.shadow,multiple?'影盾':'暗影护盾',b.ward)

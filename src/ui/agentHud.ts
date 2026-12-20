@@ -1,0 +1,139 @@
+import type { Battle } from '../game/combat'
+import type { Profession } from '../game/character'
+import { battleLog, type LogEntry } from '../game/battleLog'
+import { type AgentUsage, type UsageBucket, usageSummary } from '../game/agentUsage'
+import { twinNames } from '../game/bossTactics'
+import { bossPhase, bossStrategy } from './enemies'
+import { petNames, petSpecies } from '../game/petPlans'
+import { petSkills } from '../game/petCombat'
+import './agentHud.css'
+
+type Tip={text:string,online:boolean,remembered?:boolean}
+function set(el:Node,value:string) {
+  if (el.textContent!==value) el.textContent=value
+}
+function time(t:number) {
+  return [Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
+}
+function status(usage:UsageBucket,picked:boolean) {
+  if(usage.pending) return 'AI 分析中'
+  if(usage.last==='limit') return 'AI 限流'
+  if(usage.last==='off' || usage.last==='error') return '本地规则'
+  if(picked) return 'AI 已选招'
+  return usage.last ? '本地规则' : '观察中'
+}
+
+function feed(node:HTMLElement,title:string,pet?:Profession) {
+  const mask='<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 3l7 6 6-3 6 3 7-6-3 12 1 6-11 9L5 21l1-6Z M8 15l6 2-2 3-4-5m16 0-6 2 2 3 4-5M13 23l3 2 3-2M16 10v3"/></svg>'
+  node.innerHTML='<div class="agent-title">'+(pet?'':mask)+'<strong><i></i></strong><span></span></div>'+
+    '<div class="agent-note"></div><ol></ol><div class="agent-total"></div>'
+  if(pet) {
+    node.dataset.pet=pet
+    node.title=petSpecies[pet]+' · '+petNames[pet]
+  }
+  const find=(s:string)=>node.querySelector<HTMLElement>(s)!
+  const role=find('strong i'),name=document.createTextNode(title)
+  set(role,pet?'灵宠 · ':'首领 · ')
+  find('strong').append(name)
+  const list=find('ol')
+  const rows=Array.from({length:5},()=>{
+    const row=document.createElement('li')
+    row.innerHTML='<time></time><b></b><em></em><span></span>'
+    row.hidden=true
+    list.append(row)
+    return row
+  })
+  function update(items:LogEntry[]) {
+    rows.forEach((row,i)=>{
+      const item=items[i]
+      row.hidden=!item
+      if(!item)return
+      const [at,name,result,detail]=row.children
+      set(at,time(item.time))
+      set(name,item.name)
+      set(result,item.result)
+      set(detail,item.detail)
+    })
+  }
+  return {role,name,status:find('.agent-title span'),note:find('.agent-note'),total:find('.agent-total'),update}
+}
+
+export function createAgentHud(root:HTMLElement,kind:Profession,initial:Battle,coop:boolean) {
+  const log=battleLog()
+  const pet=feed(root.querySelector('#pet-feed')!,petNames[kind],kind)
+  const boss=feed(root.querySelector('#boss-feed')!,initial.alley?'油鬼仔':initial.twin?'双鬼':'小鬼')
+  const report=root.querySelector('#usage-report')!
+  const history=root.querySelector<HTMLDetailsElement>('#agent-history')!
+  const summary=history.querySelector('summary')!
+  const journal=history.querySelector<HTMLElement>('.journal')!
+  const scope=coop?'全房':'本局'
+  let hudRev=-1, journalRev=-1
+
+  function render(state:Battle,meter:AgentUsage,tip?:Tip) {
+    if(log.revision!==hudRev) {
+      pet.update(log.pet)
+      boss.update(log.boss)
+      hudRev=log.revision
+    }
+    const {player:p,boss:b,twin}=state
+    const pick=p.petReviews?.at(-1)
+    set(pet.status,tip?.online?'AI 新领悟':tip?.remembered?'已掌握':
+      meter.hint.pending?'AI 分析中':status(meter.pet,!!pick))
+    const suggestion=pick && (pick.used?'AI 已执行 · ':'AI 建议 · ')+petSkills[pick.move].name
+    set(pet.note,tip?.text || suggestion || (p.hp?'命中首领后出击':'主人已倒地'))
+    set(pet.total,'出击 '+(p.petStats?.casts??0)+'　经验 +'+(p.petStats?.hits??0))
+    const target=(!p.hp && state.partner ? state.partner : p).targetBoss
+    const selected=twin?.hp && (!b.hp || target===1) ? twin : b
+    const id=selected===b?0:1
+    const phase=bossPhase(selected,!!state.alley)
+    if(!state.alley) {
+      // 极窄屏会收起“首领”前缀，强化和狂暴仍跟着当前目标的名字显示。
+      set(boss.role,phase?'':'首领 · ')
+      set(boss.name,(phase?phase+' · ':'')+(twin?twinNames[id]:'小鬼'))
+    }
+    const strategy=bossStrategy(selected,!!state.alley,state.shades.length,log.executingAI(id))
+    set(boss.status,strategy.status??status(meter.boss,false))
+    set(boss.note,strategy.note)
+    set(boss.total,scope+' '+usageSummary(meter).total+' tokens')
+  }
+
+  function populate() {
+    if(!history.open || journalRev===log.revision)return
+    const all=[...log.pet.map(item=>({item,side:'灵宠'})),...log.boss.map(item=>({item,side:'首领'}))]
+    all.sort((a,b)=>b.item.time-a.item.time)
+    const offset=journal.scrollTop
+    journal.replaceChildren(...all.map(({item,side})=>{
+      const row=document.createElement('div')
+      row.dataset.side=side
+      row.innerHTML='<time></time><b></b><em></em><span></span>'
+      const [at,name,result,detail]=row.children
+      set(at,time(item.time))
+      set(name,side+' · '+item.name)
+      set(result,item.result)
+      set(detail,item.detail)
+      return row
+    }))
+    journal.scrollTop=offset
+    journalRev=log.revision
+  }
+  history.ontoggle=populate
+  function review(meter:AgentUsage) {
+    const usage=usageSummary(meter)
+    const stats=[scope+' '+usage.total+' tokens','输入 '+usage.input,'输出 '+usage.output]
+    if(usage.cache)stats.push('缓存 '+usage.cache+' 次')
+    if(usage.pending)stats.push('等待 '+usage.pending+' 项')
+    if(usage.partial)stats.push('部分用量未返回')
+    set(report,stats.join('　'))
+    const count=log.pet.length+log.boss.length
+    history.hidden=!count
+    set(summary,'本局战报　'+count+' 条')
+    populate()
+  }
+  function reset() {
+    log.reset()
+    hudRev=journalRev=-1
+    history.open=false
+    journal.replaceChildren()
+  }
+  return {observe:log.observe,render,review,reset}
+}

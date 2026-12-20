@@ -8,13 +8,13 @@ const input={stage:1,job:'ranger',situation:'ward'}
 const answer=(content)=>Response.json({choices:[{message:{content}}]})
 const server='localhost:5173'
 
-async function post(handler,data,options={},path='/api/pet') {
+async function post(handler,data,options={},path='/api/pet',headers={}) {
   const req=Readable.from([Buffer.from(JSON.stringify(data))])
   req.url=path
   req.method='POST'
   req.socket={remoteAddress:'127.0.0.1'}
   req.headers={origin:'http://'+server,host:server,'content-type':'application/json',...options}
-  const res={statusCode:200,body:'',setHeader(){},end(text){this.body=text??''}}
+  const res={statusCode:200,body:'',setHeader(k,v){headers[k]=v},end(text){this.body=text??''}}
   await handler(req,res,()=>assert.fail('unexpected next'))
   return [res.statusCode,res.body]
 }
@@ -126,4 +126,164 @@ test('拒绝任意输入、无效宠物和畸形战绩，模型建议不能附�
   assert.equal(requests,0)
   assert.deepEqual(await order(telemetry),[200,'{"choice":0}'])
   assert.equal(requests,1)
+})
+
+const bossView={stage:1,job:'ranger',gap:3,travel:7,dodges:2,hits:8,attacks:4,hurt:1,history:[8,2,4,3,2,2]}
+function reply(usage,content='{"choice":0}',finish_reason='stop',status=200) {
+  return Response.json({usage,choices:[{finish_reason,message:{content}}]},{status})
+}
+async function metered(handler,path,data) {
+  const headers={}
+  const [status,body]=await post(handler,data,{},path,headers)
+  return [status,body,JSON.parse(headers['X-Agent-Usage'])]
+}
+
+test('三种请求仅返回当前请求的用量字段，支持两套模型格式，数字缺失时不估算',async()=>{
+  for(const [usage,expected] of [
+    [{prompt_tokens:32,completion_tokens:8,total_tokens:40},{input:32,output:8,total:40}],
+    [{input_tokens:7,output_tokens:0},{input:7,output:0,total:7}],
+    [{input_tokens:15,output_tokens:2,total_tokens:19},{input:15,output:2,total:19}],
+    [{total_tokens:98},{total:98}],
+    [{input_tokens:3},{input:3}],
+    [{prompt_tokens:-1,output_tokens:.5,total_tokens:'999',debug:'private'},{}],
+    [undefined,{}],
+  ]) {
+    const api=petMiddleware(petPlanner(model,async()=>reply(usage)))
+    for(const [path,body] of [['/api/pet',input],['/api/pet/order',telemetry],['/api/boss/order',bossView]]) {
+      assert.deepEqual(await metered(api,path,body),[200,'{"choice":0}',{source:'model',...expected}])
+      assert.deepEqual(await metered(api,path,body),[200,'{"choice":0}',{source:'cache'}])
+    }
+  }
+})
+
+test('模型截断或建议不可用仍记录实际 token，未配置和异常用独立来源，204 无原文',async()=>{
+  const usage={input_tokens:7,output_tokens:12,total_tokens:19}
+  for(const response of [
+    reply(usage,'{"choice":0}','length'),reply(usage,'{"choice":7}'),reply(usage,'sensitive'),
+    reply(usage,'{"choice":1}','stop',503),Response.json({usage}),
+  ]) {
+    const api=petMiddleware(petPlanner(model,async()=>response))
+    assert.deepEqual(await metered(api,'/api/boss/order',bossView),
+      [204,'',{source:'error',input:7,output:12,total:19}])
+    assert.deepEqual(await metered(api,'/api/boss/order',bossView),[204,'',{source:'cache'}])
+  }
+  const offline=petMiddleware(petPlanner())
+  assert.deepEqual(await metered(offline,'/api/pet',input),[204,'',{source:'off'}])
+  const broken=petMiddleware(petPlanner(model,async()=>{throw Error('private')}))
+  assert.deepEqual(await metered(broken,'/api/pet/order',telemetry),[204,'',{source:'error'}])
+})
+
+test('同一摘要的并发请求仅第一位上报真实用量，首个调用方退出不影响其他请求',async()=>{
+  let resolve,calls=0
+  const pending=new Promise(r=>{resolve=r})
+  const planner=petPlanner(model,async()=>{calls++;return pending})
+  const controller=new AbortController()
+  const receipts=[]
+  const first=planner.boss(bossView,controller.signal,item=>receipts.push(item))
+  const second=planner.boss({...bossView},undefined,item=>receipts.push(item))
+  controller.abort()
+  resolve(reply({total_tokens:41},'{"choice":2}'))
+  assert.deepEqual(await Promise.all([first,second]),[undefined,2])
+  assert.equal(calls,1)
+  assert.deepEqual(receipts,[{source:'model',total:41},{source:'cache'}])
+})
+
+test('Boss 连招使用每关固定的三选一，禁止客户端指定招式、职业或修改战绩结构',async()=>{
+  const prompts=[]
+  const planner=petPlanner(model,async (_,req)=>{
+    const text=JSON.parse(req.body).messages[1].content
+    prompts.push(JSON.parse(text))
+    return reply({total_tokens:37},'{"choice":1,"damage":999}')
+  })
+  const api=petMiddleware(planner)
+  const order=fields=>post(api,{...bossView,...fields},{},'/api/boss/order')
+  for(const fields of [{job:'other'},{stage:3},{stage:'1'},{prompt:'arbitrary'},{choice:0},{kind:'ranger'},
+    {gap:100},{travel:'3'},{dodges:-1},{hits:2.3},{attacks:true},{hurt:null},
+    {history:[1,2,0,0,0,0]},{history:[1,1,0,0]},{history:[1,1,0,0,0,'0']}]) {
+    assert.deepEqual(await order(fields),[400,''])
+  }
+  assert.equal(prompts.length,0)
+  for(const stage of [1,2]) {
+    assert.deepEqual(await order({stage}),[200,'{"choice":1}'])
+    assert.equal(await planner.boss({...bossView,stage}),1)
+  }
+  assert.equal(prompts.length,2)
+  assert.equal(prompts[0].role,'婆罗洲游侠')
+  assert.match(prompts[0].boss,/小鬼/)
+  assert.match(prompts[1].boss,/油鬼仔/)
+  for(const prompt of prompts) {
+    assert.deepEqual(prompt.choices.flatMap(o=>[o.执行,o.命中]),bossView.history)
+    assert.ok(prompt.choices.every(o=>o.次序.length===2 && o.次序.every(Boolean)))
+    assert.equal(prompt.最近数秒.玩家移动米数,bossView.travel)
+    assert.equal(prompt.最近数秒.玩家受击,bossView.hurt)
+  }
+  await order({travel:3})
+  assert.equal(prompts.length,3)
+})
+
+test('小鬼阶段与截击摘要影响缓存和选招，拒绝缺项、越界及其他关卡附加字段',async()=>{
+  const prompts=[]
+  const planner=petPlanner(model,async (_,req)=>{
+    prompts.push(JSON.parse(JSON.parse(req.body).messages[1].content))
+    return answer('{"choice":2}')
+  })
+  const api=petMiddleware(planner)
+  const order=payload=>post(api,payload,{},'/api/boss/order')
+  const current={...bossView,phase:1,misses:4,retreats:2,intercepts:1}
+  for(const fields of [{stage:2},{phase:3},{phase:'1'},{phase:undefined},{misses:-1},{retreats:5},
+    {intercepts:1.5},{intercepts:100},{retreats:undefined},{ambush:{reason:'retreat'}}]) {
+    assert.deepEqual(await order({...current,...fields}),[400,''])
+  }
+  assert.equal(prompts.length,0)
+  assert.deepEqual(await order(bossView),[200,'{"choice":2}'])
+  assert.deepEqual(await order(current),[200,'{"choice":2}'])
+  assert.equal(await planner.boss(current),2)
+  assert.equal(prompts.length,2)
+  assert.equal(prompts[0].小鬼状态,undefined)
+  assert.deepEqual(prompts[1].小鬼状态,{阶段:'强化',连续落空:4,玩家后撤:2,本局截击:1})
+  for(const fields of [{phase:0},{phase:2},{misses:5},{retreats:3},{intercepts:2}]) {
+    assert.deepEqual(await order({...current,...fields}),[200,'{"choice":2}'])
+  }
+  assert.equal(prompts.length,7)
+  assert.equal(prompts[2].小鬼状态.阶段,'常态')
+  assert.equal(prompts[3].小鬼状态.阶段,'狂暴')
+})
+
+test('双鬼有各自的配合提示，间距与同伴意图参与缓存，HTTP 不能伪造房间状态',async()=>{
+  const requests=[]
+  const planner=petPlanner(model,async (_,req)=>{
+    const messages=JSON.parse(req.body).messages
+    requests.push({task:messages[0].content,data:JSON.parse(messages[1].content)})
+    return answer('{"choice":1}')
+  })
+  const team={self:0,playerGap:3.2,allyAction:'windup',allyMove:'slam',allyNext:'claws'}
+  const base={...bossView,phase:1,misses:0,retreats:0,intercepts:1}
+  const order=fields=>planner.boss({...base,team:{...team,...fields}})
+  for(const fields of [{self:2},{playerGap:-1},{playerGap:'4'},{playerGap:23},{allyAction:'dead'},
+    {allyAction:'stunned'},{allyMove:'spin'},{allyNext:'unexpected'},{raw:'prompt'}]) {
+    assert.equal(await order(fields),undefined)
+  }
+  assert.deepEqual(await post(petMiddleware(planner),{...base,team},{},'/api/boss/order'),[400,''])
+  assert.equal(requests.length,0)
+  for(const fields of [{},{},{self:1},{playerGap:4.9},{allyMove:'curse'},{allyNext:null}]) {
+    assert.equal(await order(fields),1)
+  }
+  assert.equal(requests.length,5)
+  assert.match(requests[0].task,/优先与同伴配合/)
+  assert.deepEqual(requests[0].data.双鬼配合,{自己:'金瞳',同伴:'紫瞳',两名玩家间距米:3.2,
+    同伴状态:'蓄力',同伴当前招式:'坠影重砸',同伴已排下一招:'裂月爪'})
+  assert.equal(requests[1].data.双鬼配合.自己,'紫瞳')
+  assert.equal(requests[0].data.choices.length,3)
+  await planner.boss(base)
+  assert.equal(requests.at(-1).data.双鬼配合,undefined)
+  assert.doesNotMatch(requests.at(-1).task,/双鬼|同伴/)
+})
+
+test('Boss、灵宠选招和提示共用并发预算，限流请求不计 token',async()=>{
+  const planner=petPlanner(model,async()=>reply({total_tokens:2}))
+  const pending=[planner(input),planner.order(telemetry),planner.boss(bossView),planner.boss({...bossView,stage:2})]
+  const receipts=[]
+  assert.equal(await planner.boss({...bossView,dodges:12},undefined,item=>receipts.push(item)),undefined)
+  assert.deepEqual(receipts,[{source:'limit'}])
+  assert.deepEqual(await Promise.all(pending),[0,0,0,0])
 })

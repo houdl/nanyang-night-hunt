@@ -1,4 +1,5 @@
 import type { Profession } from './character'
+import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
 import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
@@ -69,6 +70,8 @@ export type Player = Actor & {
   targetBoss?: BossId
 }
 export type Boss = Actor & {
+  plan?: BossPlan
+  toyol?:ToyolMemory
   mark:number, slow:number
   poison:number, poisonTick:number, poisonSeat?:Seat
   ward:number, wardCd:number, rangedHits:number, hitWindow:number
@@ -103,12 +106,14 @@ export type BattleEvent = {
   shadeId?: number, x?: number, z?: number
 }
 export type Battle = {
+  agentUsage?:import('./agentUsage.ts').AgentUsage
   shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost', player: Player, partner?: Player, boss: Boss
   shades: Shade[], shattered: number
   alley?: { sand: number, cooldown: number, ropeX: number, hits: number }
   orb: (Point & { amount: number, readyAt: number, seat?: Seat }) | null
   twin?: Boss, twinOrb?: Battle['orb']
+  pairReadyAt?:number
   events: BattleEvent[]
 }
 
@@ -257,6 +262,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   }
   if (!b.hp) {
     b.ward=b.poison=0
+    if(b.toyol) stopAmbush(b)
     delete b.poisonSeat
     delete b.predicted
     delete b.skill
@@ -278,6 +284,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   if (weak) return
   b.stagger = Math.min(b.maxStagger, b.stagger + stagger)
   if (b.stagger === b.maxStagger) {
+    if(b.toyol) stopAmbush(b)
     b.ward=0
     delete b.predicted
     b.stealing = false
@@ -567,11 +574,17 @@ function updateShades(state: Battle) {
 // 双鬼分头追击，剩下最后一只或对战油鬼仔时轮流追击两人。
 function resumeChase(state: Battle, b = state.boss) {
   delete b.predicted
+  if(b.toyol) {
+    delete b.toyol.predictedOrbit
+    delete b.toyol.response
+  }
   delete b.skill
   delete b.launch
   const { player, partner } = state
   if (partner && !(state.boss.hp && state.twin?.hp)) {
-    b.targetSeat = partner.hp && (!player.hp || b.targetSeat === 0) ? 1 : 0
+    const seat=partner.hp && (!player.hp || b.targetSeat === 0) ? 1 : 0
+    if(b.toyol && b.targetSeat!==seat) forgetTarget(b)
+    b.targetSeat=seat
   }
   pose(b, 'chase', state.alley ? .65 : 1)
 }
@@ -580,9 +593,13 @@ export function isAreaSkill(skill?: BossSkill): skill is AreaSkill {
   return !!skill && skill in areaMoves
 }
 
+function slamFlight(b:Boss) {
+  return b.toyol?.response==='guard' ? .72 : areaMoves.slam.release
+}
+
 export function timeToImpact(b: Boss): number {
   const remaining = b.duration * (1 - b.progress)
-  if (b.action === 'windup') return remaining + (b.skill === 'slam' ? areaMoves.slam.release : 0)
+  if (b.action === 'windup') return remaining + (b.skill === 'slam' ? slamFlight(b) : 0)
   return b.skill === 'slam' && b.action === 'pounce' ? remaining : 0
 }
 
@@ -607,28 +624,39 @@ export function inSkillArea(b: Boss, p: Point): boolean {
   }
 }
 
-function windArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
+// 双鬼轮流出手，较晚开始蓄力的那一只让开同伴的命中窗口。
+function spacedWindup(state:Battle,b:Boss,duration:number,release=0) {
+  const other=b===state.twin ? state.boss : state.twin
+  if(!other || (other.action!=='windup' && other.action!=='pounce'))return duration
+  return Math.max(duration,timeToImpact(other)+.72-release)
+}
+
+function windArea(state: Battle, b: Boss, target: Player, skill: AreaSkill, minWindup=0) {
   b.skill = skill
   b.stealing = false
   b.yaw = heading(b, target)
   b.targetX = target.x
   b.targetZ = target.z
-  let duration = areaMoves[skill].windup * (b.enraged ? .82 : 1)
-  // 两只小鬼合围时错开爆发，留出一次格挡或翻滚后的走位时间。
-  const other = b === state.twin ? state.boss : state.twin
-  if (other?.action === 'windup') {
-    duration = Math.max(duration, timeToImpact(other) + .72 - (skill === 'slam' ? areaMoves.slam.release : 0))
-  }
+  if(!state.alley) observeWindup(b,target)
+  let pace=b.enraged ? .82 : !state.alley && toyolEmpowered(b) ? .9 : 1
+  if(toyolPressing(b)) pace*=.9
+  const duration=spacedWindup(state,b,Math.max(minWindup,areaMoves[skill].windup*pace),skill==='slam'?slamFlight(b):0)
   pose(b, 'windup', duration)
 }
 
+type ToyolResult='miss'|'guard'|'dodge'|'damage'|'absorbed'|'intercepted'
+
 function castArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
   emit(state, target, { type:'cast', target:'boss', skill, x:b.x, z:b.z }, b)
+  let result:ToyolResult='miss'
   for (const p of [state.player, state.partner]) {
     if (!p?.hp || !inSkillArea(b, p)) continue
+    if(p!==target && result==='miss')result='intercepted'
     if (p.action === 'dodge') {
+      if(p===target)result='dodge'
       emit(state, p, {type:'evade', target:'player'}, b)
     } else if (p.action === 'guard') {
+      if(p===target)result='guard'
       parry(state, p, b)
     } else {
       if (skill === 'curse' && p.energy) {
@@ -636,9 +664,12 @@ function castArea(state: Battle, b: Boss, target: Player, skill: AreaSkill) {
         p.energy -= amount
         emit(state, p, {type:'drain', target:'player', amount}, b)
       }
+      const hp=p.hp
       hurtPlayer(state, p, areaMoves[skill].damage + (b.enraged ? 5 : 0), b)
+      if(p===target)result=p.hp<hp ? 'damage' : 'absorbed'
     }
   }
+  if(!state.alley) observeResult(b,target,result)
 }
 
 // 伤害只在生效的那一步结算。普通范围技在出手时爆发，跃砸在落地时爆发。
@@ -648,7 +679,7 @@ function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
   const move = areaMoves[skill]
   if (b.action === 'windup') {
     if (b.progress === 1) {
-      pose(b, 'pounce', move.release)
+      pose(b, 'pounce', skill==='slam'?slamFlight(b):move.release)
       if (skill==='blink') {
         b.x=b.targetX
         b.z=b.targetZ
@@ -664,7 +695,11 @@ function updateArea(state: Battle, b: Boss, target: Player, previous: number) {
     b.z += (b.targetZ - b.z) * fraction
     if (b.progress === 1) castArea(state, b, target, skill)
   }
-  if (b.progress === 1) pose(b, 'recover', move.recover)
+  if (b.progress === 1) {
+    // 强化连击也留足约 0.75 秒再追。重砸落地才命中，其他招式已播过释放动作。
+    const afterHit=skill==='slam' ? 0 : move.release
+    pose(b, 'recover', toyolPressing(b) ? .75-afterHit : move.recover)
+  }
   return true
 }
 
@@ -710,6 +745,7 @@ function firstNet(state:Battle,b:Boss,toX:number,toZ:number) {
 }
 
 function snare(state:Battle,b:Boss,net:Field) {
+  if(b.toyol) stopAmbush(b)
   b.ward=0
   delete b.predicted
   state.fields.splice(state.fields.indexOf(net),1)
@@ -805,6 +841,14 @@ function slide(state: Battle, target: Player, fraction: number) {
   }
 }
 
+// 只有真正进入蓄力才消耗一步。追击、闪现追赶和折返的回程都不占用下一招。
+function beginAttack(b:Boss,planned:string|undefined) {
+  b.attacks++
+  if(planned && b.plan) b.plan.step++
+}
+
+const oilMoves = ['slide', 'rush', 'jets', 'spin'] as const
+
 function updateOilGhost(state: Battle, dt: number) {
   const { boss: b, player, partner, alley } = state
   if (!alley) return
@@ -816,14 +860,15 @@ function updateOilGhost(state: Battle, dt: number) {
   if (updateArea(state, b, target, previous)) return
   switch (b.action) {
     case 'chase': {
-      // 铺沙截停首滑后，补沙期间要靠走位或格挡应对双滑。然后交替远、近两招。
-      const pattern = b.attacks % 4
+      // 第一滑始终保留铺沙教学。连招结束后，按累计出招数继续原轮换。
+      const planned = b.attacks>=1 && b.plan ? bossTactics[2][b.plan.choice].moves[b.plan.step] : undefined
+      const skill = planned ?? oilMoves[b.attacks % oilMoves.length]
       const gap = distance(b, target)
       b.yaw = heading(b, target)
-      if (pattern === 3) {
+      if (skill === 'spin') {
         if (gap > 2.7) move(b, b.yaw, 6.8*dt)
         if (b.progress === 1 && gap <= 3.1) {
-          b.attacks++
+          beginAttack(b,planned)
           windArea(state, b, target, 'spin')
         }
         break
@@ -831,12 +876,12 @@ function updateOilGhost(state: Battle, dt: number) {
       if (gap > 8) move(b, b.yaw, 5.8*dt)
       else if (gap < 6) move(b, b.yaw + Math.PI, 5.8*dt)
       if (b.progress === 1 && gap <= 8) {
-        b.attacks++
-        if (pattern === 2) {
+        beginAttack(b,planned)
+        if (skill === 'jets') {
           windArea(state, b, target, 'jets')
           break
         }
-        if (pattern === 1) b.skill = 'rush'
+        if (skill === 'rush') b.skill = 'rush'
         b.dodged = false
         alley.hits = 0
         aimSlide(b, target)
@@ -868,9 +913,66 @@ function updateOilGhost(state: Battle, dt: number) {
 }
 
 // 两次基础扑击教会玩家侧闪和追回能量。之后金瞳偏近战，紫瞳用外环封路。
-const soloMoves = ['slam', 'claws', 'curse', null] as const
-const goldMoves = ['slam', 'claws', null] as const
-const violetMoves = ['curse', null, 'slam'] as const
+const soloMoves = ['slam', 'claws', 'curse', 'pounce'] as const
+const goldMoves = ['slam', 'claws', 'pounce'] as const
+const violetMoves = ['curse', 'pounce', 'slam'] as const
+
+function observeWindup(b:Boss,p:Player) {
+  b.toyol??={misses:0,retreats:0,intercepts:0}
+  delete b.toyol.predictedOrbit
+  b.toyol.start={x:p.x,z:p.z,yaw:heading(b,p)}
+}
+
+// 同一招只记一次。格挡、护盾或翻滚是成功反制，不能判成重复跑开。
+function observeResult(b:Boss,p:Player,result:ToyolResult) {
+  const m=b.toyol, start=m?.start
+  if(!m || !start)return
+  delete m.start
+  // 只统计对当前目标结算的连续伤害。失衡中断招式，但不算一次命中或落空。
+  m.hits=result==='damage' ? Math.min(2,(m.hits??0)+1) : 0
+  // 只认实际挡住或从危险区翻滚脱险，空按防御和护盾吸收不累计。
+  const dodged=result==='dodge' || (result==='miss' && start.dodgeSide!==undefined)
+  m.defenses=result==='guard' || dodged ? Math.min(2,(m.defenses??0)+1) : 0
+  if(dodged) m.dodgeSide=start.dodgeSide??0
+  else delete m.dodgeSide
+  const missed=result==='miss' && !dodged
+  const back=(p.x-start.x)*Math.sin(start.yaw)+(p.z-start.z)*Math.cos(start.yaw)
+  m.misses=missed ? m.misses+1 : 0
+  m.retreats=missed && back>=1.2 ? m.retreats+1 : 0
+}
+
+function forgetTarget(b:Boss) {
+  stopAmbush(b)
+  delete b.toyol!.hits
+  delete b.toyol!.defenses
+  delete b.toyol!.dodgeSide
+}
+
+function stopAmbush(b:Boss) {
+  const m=b.toyol!
+  m.misses=m.retreats=0
+  delete m.start
+  delete m.ambush
+  delete m.response
+  delete m.rearmAt
+  delete m.orbit
+  delete m.predictedOrbit
+}
+
+// 反制占用独立的出招序列，不消耗模型已排好的动作。结束后至少再出两招才可重启。
+function nextAmbush(b:Boss) {
+  const m=b.toyol
+  if(!m)return
+  if(m.ambush?.step===ambushMoves.length) {
+    delete m.ambush
+    m.rearmAt=b.attacks+2
+  }
+  if(!m.ambush && b.attacks>=(m.rearmAt??2) && !b.blinkCd && m.misses>=2) {
+    m.ambush={reason:m.retreats>=2?'retreat':'miss',step:0}
+    m.intercepts++
+  }
+  return m.ambush
+}
 
 // 只用起手这一帧的移动估算落点。预警一旦出现就固定，让玩家能反向走位骗招。
 function anticipate(b:Boss,p:Player,input:BattleInput,seconds:number) {
@@ -880,13 +982,98 @@ function anticipate(b:Boss,p:Player,input:BattleInput,seconds:number) {
   return target
 }
 
+// 沿场地绕圈半秒以上才按弧线预判。换向或往圆心走就会打断识别。
+function watchOrbit(b:Boss,p:Player,input:BattleInput,dt:number) {
+  const m=b.toyol
+  if(!m)return
+  const radius=Math.hypot(p.x,p.z)
+  const tangent=p.z*input.x-p.x*input.z
+  if(radius<2 || Math.abs(tangent)<.9*radius || !moveSpeed(p,b)) {
+    delete m.orbit
+    return
+  }
+  const sign=Math.sign(tangent)
+  m.orbit=sign*Math.min(.5,Math.max(0,sign*(m.orbit??0))+dt)
+}
+
+function orbitTarget(b:Boss,p:Player,seconds:number) {
+  const memory=b.toyol!
+  memory.predictedOrbit=true
+  const dir=Math.sign(memory.orbit??0)
+  const radius=Math.hypot(p.x,p.z)
+  const angle=Math.atan2(p.x,p.z)+dir*Math.min(1.6,moveSpeed(p,b)*seconds/radius)
+  return {x:radius*Math.sin(angle),z:radius*Math.cos(angle)}
+}
+
+// 翻滚经过预警区时只记一次方向。收招时还要确认整招没有造成伤害。
+function watchDodge(b:Boss,p:Player) {
+  const start=b.toyol?.start
+  if(!start || start.dodgeSide!==undefined || p.action!=='dodge')return
+  if(b.skill ? !inSkillArea(b,p) :
+    crossing(b,b.targetX,b.targetZ,p,RULES.pounceWidth/2)===Infinity)return
+  start.dodgeSide=Math.sin(p.yaw-start.yaw)
+}
+
+// 连续两次防御成功后改变节奏。按上次侧闪的方向压住半个落点，反向仍能走出。
+function tryReadDefense(state:Battle,b:Boss,p:Player) {
+  const m=b.toyol
+  if(m?.defenses!==2 || b.attacks<2 || distance(b,p)>8)return false
+  const side=m.dodgeSide
+  m.defenses=0
+  m.response=side===undefined?'guard':'dodge'
+  windArea(state,b,p,'slam',1.1)
+  if(side!==undefined) {
+    const at={x:p.x,z:p.z}
+    move(at,b.yaw+Math.sign(side)*Math.PI/2,1.7*Math.abs(side))
+    b.targetX=at.x
+    b.targetZ=at.z
+    b.yaw=heading(b,at)
+  }
+  return true
+}
+
+// 双鬼只夹击靠拢的两名玩家。先手发出信号，另一只必须正常收招，且两人仍靠近才能接招。
+function tryPair(state:Battle,b:Boss,p:Player) {
+  const {twin,player,partner}=state
+  if(!twin || !partner?.hp || !player.hp || distance(player,partner)>pairRange)return false
+  const other=b===twin ? state.boss : twin
+  const m=b.toyol
+  if(!m || !other.hp || !other.toyol || other.toyol.ambush || b.attacks<2 || other.attacks<2)return false
+  const follow=other.action==='windup' && other.toyol.response==='ambushPair'
+  if(follow) {
+    if(distance(b,p)>8)return false
+    m.response='slamPair'
+    windArea(state,b,p,'slam',Math.max(.95,timeToImpact(other)+.95-areaMoves.slam.release))
+  } else {
+    if(b.blinkCd || state.time<(state.pairReadyAt??0))return false
+    if(b.hp>b.maxHp*.75 && other.hp>other.maxHp*.75)return false
+    const readySoon=(other.action==='recover' || other.action==='stunned') && (1-other.progress)*other.duration<=.65
+    if(!readySoon && other.action!=='chase')return false
+    m.response='ambushPair'
+    windArea(state,b,p,'blink',1.05)
+    b.blinkCd=6.5
+    b.separation=0
+    state.pairReadyAt=state.time+8
+  }
+  // 两圈偏向各自目标。每个落点在自己的预警亮起时锁定。
+  const mate=p===player?partner:player
+  b.targetX=p.x*.65+mate.x*.35
+  b.targetZ=p.z*.65+mate.z*.35
+  b.yaw=heading(b,{x:b.targetX,z:b.targetZ})
+  return true
+}
+
 function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, second?:BattleInput) {
   const { player, partner } = state
   if (partner && b.action === 'chase' && (!partner.hp || !player.hp)) {
+    if(b.toyol && b.targetSeat!==(player.hp?0:1)) forgetTarget(b)
     b.targetSeat = player.hp ? 0 : 1
   }
   const p = b.targetSeat === 1 && partner ? partner : player
   const input=p===partner && second ? second : first
+  watchDodge(b,p)
+  watchOrbit(b,p,input,dt)
+  const orbiting=b.attacks>=2 && Math.abs(b.toyol?.orbit??0)>=.5
   b.blinkCd=cooldown(b.blinkCd,dt)
   // 追不上持续拉开距离的玩家时插入闪现。失衡或偷到能量逃跑时不会攒偷袭。
   if (b.action==='stunned' || b.action==='flee' || !b.attacks) b.separation=0
@@ -900,9 +1087,20 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
   switch (b.action) {
     case 'chase': {
       b.yaw = heading(b, p)
-      if(!b.blinkCd && b.separation>=1.4 && distance(b,p)>4.2) {
+      const ambush=nextAmbush(b)
+      if(!ambush && (tryPair(state,b,p) || tryReadDefense(state,b,p)))break
+      const intercept=ambush && ambushMoves[ambush.step]
+      const press=toyolPressing(b) && distance(b,p)<=RULES.attackRange
+      if(intercept==='blink' || (!b.blinkCd && (press || b.separation>=1.4 && distance(b,p)>4.2))) {
         windArea(state,b,p,'blink')
-        const at=anticipate(b,p,input,b.duration)
+        // 持续后退时抢占身后的退路。点亮眼纹后仍可侧移或反向避开。
+        const opening=ambush && intercept==='blink'
+        const at=press || opening && ambush.reason==='retreat' ? {x:p.x,z:p.z} :
+          orbiting ? orbitTarget(b,p,b.duration) : anticipate(b,p,input,b.duration)
+        if(opening) {
+          ambush.step++
+          if(ambush.reason==='retreat') move(at,b.yaw,Math.min(5.5,4.2*b.duration))
+        }
         b.targetX=at.x
         b.targetZ=at.z
         b.yaw=heading(b,at)
@@ -911,7 +1109,8 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
         break
       }
       const moves = !state.twin ? soloMoves : b === state.twin ? violetMoves : goldMoves
-      const skill = b.attacks < 2 ? null : moves[(b.attacks - 2) % moves.length]
+      const planned = !ambush && b.attacks>=2 && b.plan ? bossTactics[1][b.plan.choice].moves[b.plan.step] : undefined
+      const skill = b.attacks < 2 ? 'pounce' : intercept ?? planned ?? moves[(b.attacks - 2) % moves.length]
       const reach = skill === 'slam' ? 8 : skill === 'claws' ? 3.55 : skill === 'curse' ? 5.7 : 4.4
       // 先后撤再起阵，剑客可追进内圈或往外退。贴墙时不反复尝试后撤。
       if (skill === 'curse' && b.progress < .34 && distance(b, p) < 3.6) {
@@ -919,21 +1118,34 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
         break
       }
       if (distance(b, p) > reach) {
-        move(b, b.yaw, (b.enraged ? 6.3 : 3.25) * dt)
+        const speed=b.enraged ? 6.3 : toyolEmpowered(b) ? 5.4 : b.attacks>=2 ? 4.8 : 3.25
+        move(b, b.yaw, speed*dt)
         if (b.progress === 1) b.progress = 0
         break
       }
-      b.attacks++
-      if (skill) {
+      if(ambush) ambush.step++
+      beginAttack(b,planned)
+      if (skill !== 'pounce') {
         windArea(state, b, p, skill)
+        if(skill==='slam' && orbiting) {
+          const at=orbitTarget(b,p,timeToImpact(b))
+          b.targetX=at.x
+          b.targetZ=at.z
+          b.yaw=heading(b,at)
+        }
         break
       }
       // 蓄力起点即锁定整条扑击路线，玩家侧移后绝不重定向。
+      observeWindup(b,p)
       b.dodged = p.action === 'dodge'
       b.stealing = b.attacks > 1 && !state[orbKey(state, b)]
       const delay = b === state.twin && b.attacks === 1 ? RULES.twinDelay : 0
-      const duration=(b.enraged ? .72 : b.attacks <= 2 ? 1.45 : RULES.windupTime) + delay
-      const target=b.attacks>1 ? anticipate(b,p,input,duration+.18) : {x:p.x,z:p.z}
+      const windup=b.enraged ? .72 : toyolEmpowered(b) ? .94 : RULES.windupTime
+      const duration=b.attacks<=2 ? (b.enraged ? .72 : 1.45)+delay : spacedWindup(state,b,windup)
+      const lead=ambush?.reason==='retreat' && !orbiting
+      const target=orbiting ? orbitTarget(b,p,duration+.18) :
+        b.attacks>1 && !lead ? anticipate(b,p,input,duration+.18) : {x:p.x,z:p.z}
+      if(lead)move(target,b.yaw,Math.min(5.5,4.8*duration))
       if(distance(target,p)>.5) {
         b.predicted=true
         b.yaw=heading(b,target)
@@ -959,8 +1171,12 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
       }
       const victim = contact(state, b, RULES.pounceWidth / 2)
       if (victim) {
+        const hp=p.hp
+        const blocked=victim===p && p.action==='guard'
         collide(state, victim, b)
+        observeResult(b,p,victim!==p ? 'intercepted' : blocked ? 'guard' : p.hp<hp ? 'damage' : 'absorbed')
       } else if (b.progress === 1) {
+        observeResult(b,p,'miss')
         emit(state, p, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' }, b)
         b.stealing = false
         pose(b, 'recover', 1.4)

@@ -1,0 +1,176 @@
+import type { Battle, BattleEvent, Boss, Player } from './combat.ts'
+import { ambushMoves, bossTactics, responseNames, skillNames as moves, twinNames as twins } from './bossTactics.ts'
+import { petMoves, petSkills, type PetMove, type PetSource } from './petCombat.ts'
+import { petNames } from './petPlans.ts'
+
+export type LogEntry = {time:number,name:string,result:string,detail:string}
+type Cast = {
+  line:LogEntry, info:string, damage:[number,number], notes:string[], outcome?:string
+}
+type PetTrack = {
+  order?:{move:PetMove,until:number,line:LogEntry}
+  cast?:Cast, id?:number
+}
+type BossTrack = {choice?:number,step?:number,cast?:Cast & {ai:boolean}}
+
+const sources:Record<PetSource,string>={agent:'AI',memory:'记忆',local:'本地'}
+// 客机已把自身换到 0 号席。招式属于唯一的灵宠，同职业时也能认出真实的出手者。
+const pets=Object.keys(petMoves) as (keyof typeof petMoves)[]
+const owner=Object.fromEntries(pets.flatMap(kind=>petMoves[kind].map(move=>[move,petNames[kind]])))
+const players=['你','队友']
+const join=(parts:string[])=>parts.join(' · ')
+
+// 每个席位最多有一次出招进行中。只读模拟步或服务端原始快照，不能用插值帧重复计伤。
+export function battleLog() {
+  const pet:LogEntry[]=[],boss:LogEntry[]=[]
+  const allies:PetTrack[]=[],foes:BossTrack[]=[]
+  let revision=0,lastTime=-1
+
+  function reset() {
+    pet.length=boss.length=allies.length=foes.length=0
+    lastTime=-1
+    revision++
+  }
+  function add(list:LogEntry[],time:number,name:string,result:string,detail:string) {
+    const line={time,name,result,detail}
+    list.unshift(line)
+    if(list.length>60) list.pop()
+    revision++
+    return line
+  }
+  function start(list:LogEntry[],time:number,name:string,info:string):Cast {
+    return {line:add(list,time,name,'起手',info),info,damage:[0,0],notes:[]}
+  }
+  function update(line:LogEntry,result:string,detail=line.detail) {
+    if(line.result===result && line.detail===detail)return
+    line.result=result
+    line.detail=detail
+    revision++
+  }
+  function report(c:Cast,targets:string[]|undefined,end?:string) {
+    const total=c.damage[0]+c.damage[1]
+    const parts=[c.info,...c.notes]
+    if(targets)c.damage.forEach((amount,i)=>{if(amount) parts.push(targets[i]+' −'+amount)})
+    update(c.line,total ? '−'+total : c.outcome??end??'起手',join(parts))
+  }
+  function effect(c:Cast,e:BattleEvent,fromPet:boolean) {
+    const id=(fromPet ? e.bossId : e.seat)??0
+    const note=(s:string)=>{if(!c.notes.includes(s))c.notes.push(s)}
+    const target=players[id]
+    switch(e.type) {
+      case 'hit':
+        if(e.target!==(fromPet?'boss':'player')) return
+        c.damage[id]+=e.amount??0
+        if(fromPet && e.petFirst) note('XP +1')
+        break
+      case 'miss': c.outcome??='落空'; break
+      // 暗影盾拦下玩家或灵宠的弹体，不会挡住首领自己的扑击。
+      case 'block':
+        if(fromPet) {c.outcome='被挡';note('暗影盾')}
+        break
+      case 'guard': c.outcome='被挡'; note(target+'格挡'); break
+      case 'evade': c.outcome??='被闪避'; note(target+'闪避'); break
+      case 'absorb': c.outcome??='被吸收'; note(target+'护盾吸收 '+e.amount); break
+      case 'steal': case 'drain': note(target+'的能量 −'+e.amount); break
+      case 'stun': c.outcome='被打断'; note('失衡'); break
+      case 'snare': c.outcome='被缚'; note('藤网'); break
+      case 'slip': c.outcome='滑倒'; note('铺沙截停'); break
+    }
+  }
+
+  function watchPet(s:Battle,p:Player,seat:number,events:BattleEvent[]) {
+    const t=allies[seat]??={}
+    const attack=p.petAttack
+    const cast=events.find(e=>e.type==='petCast' && (e.seat??0)===seat)
+    const info=(move:PetMove,source:PetSource)=>join([players[seat]+'的'+owner[move],sources[source]])
+    const move=cast?.petMove??attack?.move
+    if(move && (cast || attack?.id!==t.id)) {
+      const source=cast?.petSource??attack?.source??'local'
+      if(source==='agent' && t.order?.move===move) {
+        // 更新到实际起手的时间和位置，排队与执行不算两次出击。
+        const index=pet.indexOf(t.order.line)
+        if(index>=0)pet.splice(index,1)
+        delete t.order
+      }
+      t.id=attack?.id
+      t.cast=start(pet,s.time,petSkills[move].name,info(move,source))
+    }
+    const c=t.cast
+    if(c) {
+      for(const e of events) if(e.petMove && (e.seat??0)===seat) effect(c,e,true)
+      const done=!attack || !p.hp || s.status!=='playing'
+      if(events.length || done)report(c,s.twin ? twins : undefined,done ? '中断' : undefined)
+      if(done) delete t.cast
+    }
+    // 记忆偏好会周期性刷新，仅实际出招时记账。过期的 AI 建议不算命中或落空。
+    const order=p.petOrder
+    const pending=p.hp && s.status==='playing' && order?.source==='agent' && order.until>=s.time ? order : undefined
+    if(t.order && (t.order.until!==pending?.until || t.order.move!==pending?.move)) {
+      update(t.order.line,'未出手')
+      delete t.order
+    }
+    if(pending && !t.order) {
+      const line=add(pet,s.time,petSkills[pending.move].name,'已排招',info(pending.move,'agent'))
+      t.order={move:pending.move,until:pending.until,line}
+    }
+  }
+
+  function watchBoss(s:Battle,b:Boss,id:number,events:BattleEvent[]) {
+    const t=foes[id]??={}
+    const who=s.alley ? '油鬼仔' : s.twin ? twins[id] : '小鬼'
+    const plan=b.plan
+    const combo=plan && bossTactics[s.alley ? 2 : 1][plan.choice]
+    const changed=t.choice!==plan?.choice || t.step!==plan?.step
+    t.choice=plan?.choice
+    t.step=plan?.step
+    if(changed && plan?.step===0 && combo) {
+      add(boss,s.time,combo.name,'已排招',join([who,'AI',combo.moves.map(m=>moves[m]).join(' → ')]))
+    }
+    const active=b.action==='windup' || b.action==='pounce'
+    if(active && !t.cast) {
+      // 折返的回程沿用去程记录。只有步数真正增加的那招属于 AI，插入的闪现和后续轮换仍是本地招式。
+      const move=b.skill==='return' ? 'rush' : b.skill??(s.alley?'slide':'pounce')
+      const memory=b.toyol, ambush=memory?.ambush
+      const intercept=ambush && ambushMoves[ambush.step-1]===move
+      const response=memory?.response
+      const ai=!response && !intercept && changed && plan && combo && combo.moves[plan.step-1]===move
+      let tactic=ai ? 'AI '+combo.name+' '+plan.step+'/2' : '本地'
+      if(intercept) {
+        tactic='本地反制 '+ambush.step+'/'+ambushMoves.length
+        if(ambush.step===1) {
+          const reason=ambush.reason==='retreat'?'识别后撤':'变招封路'
+          tactic+=' · '+reason
+          if(memory.misses>=2)tactic+=' · 连续落空 '+memory.misses+' 次'
+        }
+      }
+      if(memory?.predictedOrbit)tactic+=' · 绕圈预判'
+      if(response) tactic='本地反制 · '+({
+        ambushPair:'双鬼合击 1/2',slamPair:'双鬼合击 2/2',guard:'识别格挡',dodge:'识别闪避',
+      })[response]
+      const name=response ? responseNames[response] : intercept && move==='blink' ? '闪现封路' :
+        move==='pounce' && b.stealing ? '窃能扑击' : moves[move]
+      t.cast={...start(boss,s.time,name,join([who,tactic])),ai:!!ai}
+    }
+    const c=t.cast
+    if(!c)return
+    for(const e of events) if(!e.petMove && (e.bossId??0)===id)effect(c,e,false)
+    const done=!active || s.status!=='playing'
+    const interrupted=b.action==='dead' || b.action==='stunned' || active
+    if(events.length || done)report(c,s.partner ? players : undefined,done ? interrupted ? '中断' : '落空' : undefined)
+    if(done) delete t.cast
+  }
+
+  function observe(s:Battle) {
+    if(s.time<lastTime)reset()
+    if(s.time===lastTime && s.status!=='playing')return
+    const events=s.time===lastTime ? [] : s.events
+    lastTime=s.time
+    watchPet(s,s.player,0,events)
+    if(s.partner)watchPet(s,s.partner,1,events)
+    watchBoss(s,s.boss,0,events)
+    if(s.twin)watchBoss(s,s.twin,1,events)
+  }
+  // plan.step 在收招后仍保留，用本次起手记录区分第 2 招执行中和后续本地轮换。
+  const executingAI=(id:number)=>!!foes[id]?.cast?.ai
+  return {observe,reset,pet,boss,executingAI,get revision(){return revision}}
+}

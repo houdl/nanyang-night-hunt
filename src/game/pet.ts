@@ -1,20 +1,14 @@
 import type { Battle } from './combat'
 import type { Profession } from './character'
 import { memories, clues } from './petMemory.ts'
+import { requestChoice } from './agentUsage.ts'
 import { tactics, type Encounter, type Situation } from './petPlans.ts'
 
 type Reply={text:string, online:boolean, remembered?:boolean}
 const silence={text:'',online:false}
 const local=(text:string):Reply=>({text,online:false})
 
-async function ask(encounter:Encounter, signal:AbortSignal) {
-  if(!['http:','https:'].includes(location.protocol)) return
-  const response=await fetch('/api/pet',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(encounter),signal,
-  })
-  if(response.ok && response.status!==204) return (await response.json()).choice
-}
+export const requestHint=requestChoice<Encounter>('/api/pet')
 
 // 每个本机玩家独立维护一个助手。即时预警和捡球优先，不在模拟或绘制循环中等待网络。
 type GuideOptions={
@@ -23,7 +17,7 @@ type GuideOptions={
   book?:typeof memories
   onLearn?:()=>void
 }
-export function createPetGuide({request=ask,pet,book=memories,onLearn}:GuideOptions={}) {
+export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:GuideOptions={}) {
   let current:Situation|undefined
   let nextRequest=0, nextRead=0, until=0
   let reply=silence, visible=silence

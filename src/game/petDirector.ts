@@ -2,6 +2,7 @@ import type {Battle, Player} from './combat'
 import type {Profession} from './character'
 import {kindOfPet, petMoves, type PetMove} from './petCombat.ts'
 import {petLedger} from './petExperience.ts'
+import {requestChoice} from './agentUsage.ts'
 
 // 只传一小段战斗的汇总数据。距离为米，方向相对主人，次数均为整数。
 export type PetObservation={
@@ -11,12 +12,7 @@ export type PetObservation={
   ward:boolean,weak:boolean,history:number[]
 }
 type Plan=(observation:PetObservation,signal:AbortSignal)=>Promise<number|undefined>
-export const requestPetOrder:Plan=async (observation,signal)=>{
-  if(!['https:','http:'].includes(location.protocol)) return
-  const response=await fetch('/api/pet/order',{method:'POST',signal,
-    headers:{'Content-Type':'application/json'},body:JSON.stringify(observation)})
-  if(response.ok && response.status!==204) return (await response.json()).choice
-}
+export const requestPetOrder=requestChoice<PetObservation>('/api/pet/order')
 
 function sample(p:Player,b:Battle['boss']) {
   return {x:p.x,z:p.z,bx:b.x,bz:b.z,gap:Math.hypot(p.x-b.x,p.z-b.z),

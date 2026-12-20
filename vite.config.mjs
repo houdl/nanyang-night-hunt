@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
   function connect({ httpServer, middlewares }) {
     const planner=petPlanner(readPetModel(petEnv))
     middlewares.use(petMiddleware(planner, host))
-    if (httpServer) attachCoop(httpServer, host, planner.order)
+    if (httpServer) attachCoop(httpServer, host, planner)
   }
 
   return {
