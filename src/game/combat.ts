@@ -11,8 +11,10 @@ export const RULES = {
   dodgeCd: 1.25, dodgeTime: .36, dodgeDistance: 3.3,
   counterCd: KITS.pendekar.qCd, counterCost: KITS.pendekar.qCost, guardTime: .65,
   dashCd: KITS.pendekar.eCd, dashCost: KITS.pendekar.eCost, dashRange: 6, dashTime: .3,
-  pounceWidth: 2.2, pounceTime: .32, windupTime: 1.05, stealAmount: 35,
-  rageThreshold: .3, stunTime: 2, weaknessBonus: 1.6,
+  pounceWidth: 2.2, pounceTime: .32, firstWindup: 1.45, windupTime: 1.05, missRecovery: 1, stealAmount: 35,
+  blinkGap: 4.2, retreatTime: .5, separationTime: 1.4,
+  guardAt: .4, toyolGuardTime: 1, toyolGuardCd: 7, guardRecovery: .7,
+  rageThreshold: .3, stunTime: 1.45, weaknessBonus: 1.6,
   shadeWindup: 1.7, shadePounce: .36, shadeWidth: 1.6,
   shadeDamage: 5, shadeBurst: 3.3, shadeReward: 30,
   duoBossHp: 880, duoShadeBurst: 4.1, twinDelay: .55, playerSpacing: 1.15,
@@ -21,7 +23,7 @@ export const RULES = {
 // 雨后巷道的两根绳索共用一袋沙。预警宽度为直径，lockAt 是蓄力动作的进度。
 export const ALLEY = {
   ropeX: 2.6, ropeZ: 4, reach: 1.9, sandRadius: 2.45, sandTime: 4, cooldown: 8,
-  bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 3,
+  bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 3, stunTime: 2,
   windup: 1.5, firstWindup: 2.05, rageWindup: 1.1, damage: 24, rageDamage: 30,
   oilDamage: .55, oilStagger: .45,
 } as const
@@ -76,7 +78,7 @@ export type Boss = Actor & {
   poison:number, poisonTick:number, poisonSeat?:Seat
   ward:number, wardCd:number, rangedHits:number, hitWindow:number
   separation:number, blinkCd:number, predicted?:boolean
-  action: 'chase' | 'windup' | 'pounce' | 'flee' | 'recover' | 'stunned' | 'dead'
+  action: 'chase' | 'windup' | 'pounce' | 'guard' | 'flee' | 'recover' | 'stunned' | 'dead'
   skill?: BossSkill
   launch?: Point
   enraged: boolean, stagger: number, maxStagger: number, attacks: number
@@ -290,7 +292,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     b.stealing = false
     delete b.skill
     delete b.launch
-    pose(b, 'stunned', RULES.stunTime)
+    pose(b, 'stunned', state.alley ? ALLEY.stunTime : RULES.stunTime)
     emit(state, p, { type: 'stun', target: 'boss' }, b)
   }
 }
@@ -395,12 +397,13 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
     if (!p.struck && p.progress >= .4 && distance(p, b) <= range) {
       p.struck = true
       shatterNearby(state, p, state.twin ? RULES.duoShadeBurst : RULES.shadeBurst)
-      hurtBoss(state, p, b, 24, 38)
+      if(!guardMelee(state,b,p)) hurtBoss(state, p, b, 24, 38)
     }
   } else if ((p.action === 'attack' || p.action === 'counter') && !p.struck && p.progress >= .4) {
     p.struck = true
     const cutShade = shatterNearby(state, p, RULES.attackRange)
     const inRange = distance(p, b) <= RULES.attackRange
+    if (inRange && p.action==='attack' && guardMelee(state,b,p)) return
     if (p.action === 'attack' && (cutShade || inRange)) {
       p.energy = Math.min(p.maxEnergy, p.energy + RULES.attackEnergy)
     }
@@ -603,6 +606,12 @@ export function timeToImpact(b: Boss): number {
   return b.skill === 'slam' && b.action === 'pounce' ? remaining : 0
 }
 
+// 守势和反击共用同一扇形朝向，射程由具体招式判定。
+export function inGuardArc(b:Boss,p:Point) {
+  const dx=p.x-b.x,dz=p.z-b.z
+  return dx*Math.sin(b.yaw)+dz*Math.cos(b.yaw)>=Math.hypot(dx,dz)*Math.cos(SKILLS.clawHalf)
+}
+
 // 用角色脚下的点匹配地面预警。跃砸只打落点，其他招式以施招者为原点。
 export function inSkillArea(b: Boss, p: Point): boolean {
   const dx = p.x - b.x, dz = p.z - b.z
@@ -612,8 +621,7 @@ export function inSkillArea(b: Boss, p: Point): boolean {
     case 'slam': return Math.hypot(p.x - b.targetX, p.z - b.targetZ) <= SKILLS.slamRadius
     case 'curse': return r >= SKILLS.curseInner && r <= SKILLS.curseOuter
     case 'spin': return r <= SKILLS.spinRadius
-    case 'claws':
-      return r <= SKILLS.clawRange && dx*Math.sin(b.yaw) + dz*Math.cos(b.yaw) >= r*Math.cos(SKILLS.clawHalf)
+    case 'claws': return r <= SKILLS.clawRange && inGuardArc(b,p)
     case 'jets': {
       const along = dx*Math.sin(b.yaw) + dz*Math.cos(b.yaw)
       const side = Math.abs(dx*Math.cos(b.yaw) - dz*Math.sin(b.yaw))
@@ -917,10 +925,14 @@ const soloMoves = ['slam', 'claws', 'curse', 'pounce'] as const
 const goldMoves = ['slam', 'claws', 'pounce'] as const
 const violetMoves = ['curse', 'pounce', 'slam'] as const
 
+function toyolMemory(b:Boss):ToyolMemory {
+  return b.toyol??={misses:0,retreats:0,intercepts:0}
+}
+
 function observeWindup(b:Boss,p:Player) {
-  b.toyol??={misses:0,retreats:0,intercepts:0}
-  delete b.toyol.predictedOrbit
-  b.toyol.start={x:p.x,z:p.z,yaw:heading(b,p)}
+  const m=toyolMemory(b)
+  delete m.predictedOrbit
+  m.start={x:p.x,z:p.z,yaw:heading(b,p)}
 }
 
 // 同一招只记一次。格挡、护盾或翻滚是成功反制，不能判成重复跑开。
@@ -943,6 +955,7 @@ function observeResult(b:Boss,p:Player,result:ToyolResult) {
 
 function forgetTarget(b:Boss) {
   stopAmbush(b)
+  b.separation=0
   delete b.toyol!.hits
   delete b.toyol!.defenses
   delete b.toyol!.dodgeSide
@@ -956,7 +969,44 @@ function stopAmbush(b:Boss) {
   delete m.response
   delete m.rearmAt
   delete m.orbit
+  delete m.backing
   delete m.predictedOrbit
+  delete m.melee
+  delete m.guardResult
+}
+
+// 仅处理剑客的普攻、踏影。回锋已经是成功防御的奖励，不会再被小鬼反制。
+function guardMelee(state:Battle,b:Boss,p:Player) {
+  if(state.alley || state.shades.length)return false
+  const m=toyolMemory(b)
+  if(b.action==='guard') {
+    if(b.progress+1e-9<RULES.guardAt)return false
+    if(!inGuardArc(b,p)) {
+      m.guardResult='flank'
+      return false
+    }
+    // 两人的攻击都按出手时的守势结算。同帧有人绕后就取消反击，与房主席位无关。
+    m.guardResult??='block'
+    emit(state,p,{type:'block',target:'boss',x:b.x,z:b.z},b)
+    return true
+  }
+  const hits=m.melee && state.time<m.melee.until ? m.melee.hits+1 : 1
+  m.melee={hits:Math.min(hits,3),until:state.time+1,seat:p===state.partner?1:0}
+  return false
+}
+
+// 不取消已亮出的招式。等两扑起手后再朝最近一次近战命中的玩家架起守势。
+function tryGuard(state:Battle,b:Boss) {
+  const m=b.toyol,melee=m?.melee
+  if(!m || !melee || melee.hits<3 || state.time>=melee.until ||
+    b.attacks<2 || state.time<(m.guardReadyAt??0))return false
+  const attacker=melee.seat ? state.partner : state.player
+  if(!attacker?.hp || distance(b,attacker)>RULES.attackRange)return false
+  delete m.melee
+  m.guardReadyAt=state.time+RULES.toyolGuardCd
+  b.yaw=heading(b,attacker)
+  pose(b,'guard',RULES.toyolGuardTime)
+  return true
 }
 
 // 反制占用独立的出招序列，不消耗模型已排好的动作。结束后至少再出两招才可重启。
@@ -980,6 +1030,23 @@ function anticipate(b:Boss,p:Player,input:BattleInput,seconds:number) {
   const target={x:p.x,z:p.z}
   move(target,Math.atan2(input.x,input.z),Math.min(5.5,speed*seconds))
   return target
+}
+
+// 玩家持续远离小鬼，且实际向外移速超过 1 米/秒。绕圈、翻滚、顶墙或小鬼自己退开都不计时。
+function watchRetreat(b:Boss,p:Player,input:BattleInput,dt:number) {
+  if(!b.attacks)return false
+  const m=toyolMemory(b)
+  const dx=p.x-b.x,dz=p.z-b.z,gap=Math.hypot(dx,dz)
+  if(b.action==='stunned' || b.action==='flee' || b.blinkCd || !moveSpeed(p,b) || Math.abs(m.orbit??0)>=.5 ||
+    dx*input.x+dz*input.z <= .6*gap*Math.hypot(input.x,input.z)) {
+    delete m.backing
+    return false
+  }
+  const last=m.backing
+  const movingOut=last && (p.x-last.x)*dx+(p.z-last.z)*dz > dt*gap
+  const time=movingOut ? last.time+dt : 0
+  m.backing={x:p.x,z:p.z,time}
+  return time>=RULES.retreatTime-1e-9
 }
 
 // 沿场地绕圈半秒以上才按弧线预判。换向或往圆心走就会打断识别。
@@ -1075,9 +1142,11 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
   watchOrbit(b,p,input,dt)
   const orbiting=b.attacks>=2 && Math.abs(b.toyol?.orbit??0)>=.5
   b.blinkCd=cooldown(b.blinkCd,dt)
+  const backing=watchRetreat(b,p,input,dt)
+  const distant=distance(b,p)>RULES.blinkGap
   // 追不上持续拉开距离的玩家时插入闪现。失衡或偷到能量逃跑时不会攒偷袭。
   if (b.action==='stunned' || b.action==='flee' || !b.attacks) b.separation=0
-  else if(distance(b,p)>4.2 && (p.job!=='pendekar'||input.x||input.z)) b.separation=Math.min(1.4,b.separation+dt)
+  else if(distant && (p.job!=='pendekar'||input.x||input.z)) b.separation=Math.min(RULES.separationTime,b.separation+dt)
   else b.separation=cooldown(b.separation,dt*2)
   const previous = b.progress
   if (b.slow && (b.action==='chase' || b.action==='flee' || (b.action==='pounce' && !b.skill))) dt *= .55
@@ -1088,16 +1157,23 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
     case 'chase': {
       b.yaw = heading(b, p)
       const ambush=nextAmbush(b)
-      if(!ambush && (tryPair(state,b,p) || tryReadDefense(state,b,p)))break
+      if(!ambush && (tryPair(state,b,p) || tryReadDefense(state,b,p) || tryGuard(state,b)))break
       const intercept=ambush && ambushMoves[ambush.step]
       const press=toyolPressing(b) && distance(b,p)<=RULES.attackRange
-      if(intercept==='blink' || (!b.blinkCd && (press || b.separation>=1.4 && distance(b,p)>4.2))) {
+      const cutoff=distant && backing && !ambush
+      const separated=distant && b.separation>=RULES.separationTime
+      if(intercept==='blink' || (!b.blinkCd && (cutoff || press || separated))) {
         windArea(state,b,p,'blink')
         // 持续后退时抢占身后的退路。点亮眼纹后仍可侧移或反向避开。
         const opening=ambush && intercept==='blink'
         const at=press || opening && ambush.reason==='retreat' ? {x:p.x,z:p.z} :
           orbiting ? orbitTarget(b,p,b.duration) : anticipate(b,p,input,b.duration)
-        if(opening) {
+        if(cutoff) {
+          const m=toyolMemory(b)
+          m.response='retreat'
+          m.intercepts++
+          delete m.backing
+        } else if(opening) {
           ambush.step++
           if(ambush.reason==='retreat') move(at,b.yaw,Math.min(5.5,4.2*b.duration))
         }
@@ -1118,7 +1194,8 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
         break
       }
       if (distance(b, p) > reach) {
-        const speed=b.enraged ? 6.3 : toyolEmpowered(b) ? 5.4 : b.attacks>=2 ? 4.8 : 3.25
+        const speed=b.enraged ? 6.3 : toyolEmpowered(b) ? 5.4 :
+          b.attacks===0 ? 3.25 : b.attacks===1 ? 4.6 : 4.8
         move(b, b.yaw, speed*dt)
         if (b.progress === 1) b.progress = 0
         break
@@ -1140,8 +1217,9 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
       b.dodged = p.action === 'dodge'
       b.stealing = b.attacks > 1 && !state[orbKey(state, b)]
       const delay = b === state.twin && b.attacks === 1 ? RULES.twinDelay : 0
-      const windup=b.enraged ? .72 : toyolEmpowered(b) ? .94 : RULES.windupTime
-      const duration=b.attacks<=2 ? (b.enraged ? .72 : 1.45)+delay : spacedWindup(state,b,windup)
+      const windup=b.attacks===1 ? RULES.firstWindup : b.enraged ? .72 :
+        b.attacks>2 && toyolEmpowered(b) ? .94 : RULES.windupTime
+      const duration=b.attacks<=2 ? windup+delay : spacedWindup(state,b,windup)
       const lead=ambush?.reason==='retreat' && !orbiting
       const target=orbiting ? orbitTarget(b,p,duration+.18) :
         b.attacks>1 && !lead ? anticipate(b,p,input,duration+.18) : {x:p.x,z:p.z}
@@ -1154,6 +1232,18 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
       b.targetX = target.x
       b.targetZ = target.z
       pose(b, 'windup', duration)
+      break
+    }
+    case 'guard': {
+      const m=b.toyol
+      if(m?.guardResult==='block') {
+        m.response='riposte'
+        // 反击保留架势的朝向。命中扇区与预警一致，亮起后可以离开。
+        const facing=b.yaw
+        windArea(state,b,p,'claws',.85)
+        b.yaw=facing
+      } else if(m?.guardResult==='flank' || b.progress===1) pose(b,'recover',RULES.guardRecovery)
+      if(m?.guardResult)delete m.guardResult
       break
     }
     case 'windup':
@@ -1179,7 +1269,7 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
         observeResult(b,p,'miss')
         emit(state, p, b.dodged ? { type: 'evade', target: 'player' } : { type: 'miss', target: 'boss' }, b)
         b.stealing = false
-        pose(b, 'recover', 1.4)
+        pose(b, 'recover', RULES.missRecovery)
       }
       break
     }

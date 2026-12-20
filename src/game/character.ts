@@ -1,6 +1,6 @@
 export const professions = [
   { id: 'pendekar', name: '马来剑客', title: 'Pendekar', role: '近战', cloth: 0,
-    description: '挥动马来短剑，格挡后迅速反击，突进斩破敌人的防守。' },
+    description: '挥动马来短剑，格挡后迅速反击，绕到敌人身后突进斩击。' },
   { id: 'bomoh', name: '南洋咒师', title: 'Bomoh', role: '控场', cloth: 3,
     description: '第三道火符蓄力爆开。布阵减速，引雷重创敌群。' },
   { id: 'ranger', name: '婆罗洲游侠', title: 'Borneo Ranger', role: '远程', cloth: 1,

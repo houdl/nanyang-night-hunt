@@ -116,6 +116,20 @@ test('每位角色有独立名字，模型仅按职业和战况选择，紧急�
   guide.dispose()
 })
 
+test('格挡时灵宠按剑客方位即时提示，切入反击时改为提醒躲避',()=>{
+  const guide=createPetGuide({request:async()=>0,book:petMemory(testStore())})
+  const s=createBattle()
+  Object.assign(s.boss,{action:'guard',z:2,yaw:0})
+  const read=()=>{s.time+=.2;return guide.read(s,false).text}
+  assert.match(read(),/停手/)
+  s.player.z=0
+  assert.match(read(),/出刀/)
+  s.player.z=4
+  Object.assign(s.boss,{action:'windup',skill:'claws',toyol:{response:'riposte'}})
+  assert.match(read(),/躲开反击/)
+  guide.dispose()
+})
+
 test('慢回复不能覆盖新战况或下一局，离场取消进行中的请求',async()=>{
   const pending=[]
   const request=(context,signal)=>new Promise(resolve=>pending.push({context,signal,resolve}))

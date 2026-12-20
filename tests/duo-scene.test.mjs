@@ -76,11 +76,18 @@ test('同伴独立移动出手，标记、伤害和破阵跟随同伴，倒地�
   assert.ok(!marker.visible && !model.visible)
 })
 
-test('单人场景不分配第二名剑客、标记或额外剑光', () => {
-  const { scene, draw } = setup(false)
+test('单人场景只创建一名剑客与一道格挡弧，离场时释放弧面和材质', () => {
+  const { scene, state, draw } = setup(false)
+  state.boss.action='guard'
   draw(0)
   assert.equal(scene.children.filter(actor => actor.getObjectByName('handR')).length, 1)
-  for (const name of ['partner', 'partnerMarker', 'partnerTrail']) assert.equal(scene.getObjectByName(name), undefined)
+  for (const name of ['partner', 'partnerMarker', 'partnerTrail', 'twinGuard']) assert.equal(scene.getObjectByName(name), undefined)
+  const arc = scene.getObjectByName('bossGuard')
+  assert.ok(arc.visible)
+  let disposed = 0
+  for (const resource of [arc.geometry, arc.material]) resource.addEventListener('dispose', () => disposed++)
+  disposeModel(scene)
+  assert.equal(disposed, 2)
 })
 
 test('闪现封路与绕圈重砸平滑纳入整个落点，横竖屏、转镜和未锁定的紫瞳均可预判', t => {

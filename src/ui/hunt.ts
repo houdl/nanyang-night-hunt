@@ -17,7 +17,7 @@ import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
 import { prologue } from './prologue'
 import { skillNames, twinNames } from '../game/bossTactics'
-import { enemyBars } from './enemies'
+import { enemyBars, guardHint } from './enemies'
 import { controls } from './controls'
 import { actionList, guide, rangeHint, symbols } from './skills'
 import layout from './hunt.html?raw'
@@ -27,6 +27,10 @@ const clock = (seconds: number) => [Math.floor(seconds/60),Math.floor(seconds%60
 
 type Outfit = ReturnType<typeof appearance>
 type CoOp = { party: Party, first: Battle, ally: Outfit }
+
+function blocksRetreat(enemy:Battle['boss']) {
+  return enemy.skill==='blink' && (enemy.toyol?.response==='retreat' || enemy.toyol?.ambush?.step===1)
+}
 
 export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1) {
   const party = duo?.party
@@ -285,7 +289,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const areas=foes.filter(enemy=>isAreaSkill(enemy.skill) && (enemy.action==='windup' ||
       (enemy.skill==='slam' && enemy.action==='pounce')))
     const danger=areas.filter(enemy=>inSkillArea(enemy,p)).sort((a,b)=>timeToImpact(a)-timeToImpact(b))[0]
-    const cutoff=areas.some(enemy=>enemy.skill==='blink' && enemy.toyol?.ambush?.step===1 && !enemy.targetSeat)
+    const cutoff=areas.some(enemy=>blocksRetreat(enemy) && !enemy.targetSeat)
     const orbit=foes.some(enemy=>enemy.action==='windup' && enemy.toyol?.predictedOrbit && !enemy.targetSeat)
     let text=''
     if (party && !p.hp) text='你已倒地　·　正在观战'
@@ -294,10 +298,12 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     else if (danger?.toyol?.response==='ambushPair') text='双鬼合击，分开跑出眼纹圈'
     else if (danger?.toyol?.response==='slamPair') text='合击追砸，离开十字落点'
     else if (danger?.toyol?.response==='dodge') text='小鬼预判闪避，反向出圈'
+    else if (danger?.toyol?.response==='riposte') text=tips.melee && available(p).q ?
+      '格挡反击，侧闪或用'+tips.q : '格挡反击，移出扇形区域'
     else if (danger?.toyol?.response==='guard') text=tips.melee && available(p).q ?
       '延迟重砸，落地前再用'+tips.q : '延迟重砸，走出十字圈'
     else if (danger?.skill==='slam') text=touch?'闪出落点，躲开重砸':'按空格闪出落点，躲开重砸'
-    else if (danger?.skill==='blink' && danger.toyol?.ambush?.step===1) text='闪现封路，侧闪出圈'
+    else if (danger && blocksRetreat(danger)) text='闪现封路，侧闪出圈'
     else if (danger?.skill==='blink') text=touch?'闪现偷袭，出圈或闪避':'闪现偷袭，出圈或按空格'
     else if (danger?.skill==='claws') text=tips.melee && available(p).q ? '绕到背后，或用'+tips.q+'挡爪' : '绕到背后，避开挥爪'
     else if (danger?.skill==='curse') text='外环吸能，贴近小鬼或退到圈外'
@@ -309,6 +315,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       text=name+(incoming.stealing?'要窃能':'扑向你')+'，'+defend(p)
     }
     else if (cutoff) text='闪现封路，变向避开眼纹圈'
+    else if (b.action==='guard') text=guardHint(b,p) || attackHint(p,b)
     else if (areas.length) text=areas[0].skill==='curse'?'避开外环，内圈可以进攻':'避开预警区，等它出手再反击'
     else if (party && loading && b.targetSeat===1) text='小鬼瞄准队友，趁机攻击'
     else if (loading && b.attacks===1) {
@@ -354,7 +361,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
     const aid=type==='heal' || type==='absorb'
     if (ally && type!=='rage' && target!=='boss' && !aid) return
-    if (!ally && (type==='range' || type==='block')) {
+    const meleeBlock=type==='block' && !event.ability
+    if (!ally && (type==='range' || type==='block' && event.ability)) {
       reachEvent=event
       reachUntil=state.time+1.1
     }
@@ -374,7 +382,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       notice(alley?'油鬼仔狂暴，出招加快':who+'狂暴，追击加快')
     }
     if (type==='energy' && !ally) notice('能量不足，'+tips.hold+'回能')
-    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||aid) {
+    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||meleeBlock||aid) {
       const node=document.createElement('b')
       const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : ally || state.player
       const source=event.x!=null && event.z!=null ? {x:event.x,z:event.z} : actor
@@ -384,7 +392,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       node.style.top=(y+(energyEvent?30:aid?-26:0))+'px'
       node.className=aid?type:type==='guard'||energyEvent||ally?'spirit':target
       node.textContent=type==='heal'?'+'+amount+' 生命':type==='absorb'?'吸收 '+amount:
-        type==='guard'?'格挡':energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
+        type==='guard'?'格挡':meleeBlock?'挡住':energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
       numbers.append(node)
       node.onanimationend=()=>node.remove()
     }

@@ -260,7 +260,7 @@ test('双鬼有各自的配合提示，间距与同伴意图参与缓存，HTTP 
   const base={...bossView,phase:1,misses:0,retreats:0,intercepts:1}
   const order=fields=>planner.boss({...base,team:{...team,...fields}})
   for(const fields of [{self:2},{playerGap:-1},{playerGap:'4'},{playerGap:23},{allyAction:'dead'},
-    {allyAction:'stunned'},{allyMove:'spin'},{allyNext:'unexpected'},{raw:'prompt'}]) {
+    {allyAction:'stunned'},{allyAction:'guard'},{allyMove:'spin'},{allyNext:'unexpected'},{raw:'prompt'}]) {
     assert.equal(await order(fields),undefined)
   }
   assert.deepEqual(await post(petMiddleware(planner),{...base,team},{},'/api/boss/order'),[400,''])
@@ -274,6 +274,9 @@ test('双鬼有各自的配合提示，间距与同伴意图参与缓存，HTTP 
     同伴状态:'蓄力',同伴当前招式:'坠影重砸',同伴已排下一招:'裂月爪'})
   assert.equal(requests[1].data.双鬼配合.自己,'紫瞳')
   assert.equal(requests[0].data.choices.length,3)
+  assert.equal(await order({allyAction:'guard',allyMove:null}),1)
+  assert.equal(requests.at(-1).data.双鬼配合.同伴状态,'正面格挡')
+  assert.equal(requests.at(-1).data.双鬼配合.同伴当前招式,null)
   await planner.boss(base)
   assert.equal(requests.at(-1).data.双鬼配合,undefined)
   assert.doesNotMatch(requests.at(-1).task,/双鬼|同伴/)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { professions } from '../src/game/character.ts'
 import { createBattle, KITS, RULES, stepBattle } from '../src/game/combat.ts'
 import { actionList, guide, rangeHint, symbols } from '../src/ui/skills.ts'
-import { bossPhase, bossStrategy, toyolIntent } from '../src/ui/enemies.ts'
+import { bossPhase, bossStrategy, guardHint, toyolIntent } from '../src/ui/enemies.ts'
 
 test('四职业的技能键位、名称、消耗和冷却对应实战配置，图标各自独立', () => {
   const icons = new Set()
@@ -122,6 +122,28 @@ test('小鬼的强化提示在两扑和六成血量后出现，油鬼仔不提�
   assert.equal(bossPhase(b,false),'狂暴')
   b.hp=0
   assert.equal(bossPhase(b,false),'')
+})
+
+test('抬臂和正面格挡分别倒计时，绕后不再提示停手，远程职业保留自己的攻击提示',()=>{
+  const {boss:b,player:p}=createBattle()
+  Object.assign(b,{action:'guard',duration:1,progress:.2,z:2,yaw:0,plan:{choice:2,step:0}})
+  const strategy=()=>bossStrategy(b,false,0,false)
+  assert.equal(toyolIntent(b,false,0),'准备格挡 0.2 秒')
+  assert.equal(strategy().status,'本地反制')
+  assert.match(guardHint(b,p),/停手.*绕后/)
+  b.progress=RULES.guardAt-Number.EPSILON
+  assert.equal(toyolIntent(b,true,0),'正面格挡 0.6 秒')
+  assert.match(strategy().note,/连斩.*踏影.*反击/)
+  assert.match(guardHint(b,p),/格挡.*收招/)
+  for(const job of ['ranger','bomoh','healer'])assert.equal(guardHint(b,{...p,job}),'')
+  p.z=b.z-1
+  assert.match(guardHint(b,p),/进攻/)
+  Object.assign(b,{action:'windup',skill:'claws',toyol:{response:'riposte'}})
+  assert.equal(guardHint(b,p),'')
+  assert.equal(toyolIntent(b,false,0),'格挡反击 0.6 秒')
+  assert.match(strategy().note,/避开.*扇形/)
+  b.action='recover'
+  assert.equal(strategy().status,'AI 已排招')
 })
 
 test('封路预警保留倒计时，反制优先显示成因和下一招，旧 AI 组合收招后不再常驻',()=>{

@@ -11,7 +11,7 @@ type PetTrack = {
   order?:{move:PetMove,until:number,line:LogEntry}
   cast?:Cast, id?:number
 }
-type BossTrack = {choice?:number,step?:number,cast?:Cast & {ai:boolean}}
+type BossTrack = {choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean}}
 
 const sources:Record<PetSource,string>={agent:'AI',memory:'记忆',local:'本地'}
 // 客机已把自身换到 0 号席。招式属于唯一的灵宠，同职业时也能认出真实的出手者。
@@ -126,6 +126,23 @@ export function battleLog() {
     if(changed && plan?.step===0 && combo) {
       add(boss,s.time,combo.name,'已排招',join([who,'AI',combo.moves.map(m=>moves[m]).join(' → ')]))
     }
+    // 挡住剑招的同一帧就会开始反击。单独结算守势，避免暗影盾挡弹或反击伤害记入格挡。
+    if(b.action==='guard' && s.status==='playing') {
+      t.guard??=add(boss,s.time,'近战格挡','起手',join([who,'本地反制']))
+    } else if(t.guard) {
+      const melee=events.filter(e=>(e.bossId??0)===id && e.target==='boss' && !e.ability && !e.petMove)
+      // 同一帧可能先挡下正面一剑，再被另一人从背后破防。
+      const blocks=melee.filter(e=>e.type==='block')
+      const held=b.toyol?.response==='riposte'
+      const result=held?'挡住':b.action==='recover' && !melee.length?'落空':'被打断'
+      const parts=[t.guard.detail]
+      if(s.partner && blocks.length) {
+        const attacker=blocks.length>1?'两人':players[blocks[0].seat??0]
+        parts.push('挡下'+attacker+'的剑招')
+      }
+      update(t.guard,result,join(parts))
+      delete t.guard
+    }
     const active=b.action==='windup' || b.action==='pounce'
     if(active && !t.cast) {
       // 折返的回程沿用去程记录。只有步数真正增加的那招属于 AI，插入的闪现和后续轮换仍是本地招式。
@@ -146,6 +163,7 @@ export function battleLog() {
       if(memory?.predictedOrbit)tactic+=' · 绕圈预判'
       if(response) tactic='本地反制 · '+({
         ambushPair:'双鬼合击 1/2',slamPair:'双鬼合击 2/2',guard:'识别格挡',dodge:'识别闪避',
+        retreat:'持续后撤',riposte:'格挡成功',
       })[response]
       const name=response ? responseNames[response] : intercept && move==='blink' ? '闪现封路' :
         move==='pounce' && b.stealing ? '窃能扑击' : moves[move]

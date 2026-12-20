@@ -49,7 +49,7 @@ for(const stage of [1,2]) {
         for(const stealing of [false,true]) {
           assert.equal(nextAttack(s),'pounce')
           assert.equal(b.stealing,stealing)
-          assert.equal(b.duration,1.45)
+          assert.equal(b.duration,stealing ? 1.05 : 1.45)
         }
       } else {
         assert.equal(nextAttack(s),'slide')
@@ -95,6 +95,14 @@ test('两只小鬼各自排招，保持预警错峰，客机和重放读到相�
   assert.equal(s.boss.plan.step,2)
   assert.equal(s.twin.plan.step,2)
   assert.deepEqual(s,replay)
+})
+
+test('普通失衡时单人和双人小鬼均停顿 1.45 秒，油鬼仔仍停顿 2 秒',()=>{
+  for(const s of [createBattle(),createDuoBattle(),createAlleyBattle()]) {
+    s.boss.stagger=s.boss.maxStagger-1
+    until(s,()=>s.boss.action==='stunned',{dash:true})
+    assert.equal(s.boss.duration,s.alley ? 2 : 1.45)
+  }
 })
 
 test('迟到决策不改变已亮出的预警，失衡打断仍有完整易伤时间',()=>{

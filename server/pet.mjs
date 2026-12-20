@@ -35,7 +35,7 @@ function validOrder(input) {
   return (job===kind || petFor(job,job,1)===kind) &&
     metrics.every(k=>counter(input[k])) && typeof ward==='boolean' && typeof weak==='boolean'
 }
-const twinActions={chase:'追击',windup:'蓄力',pounce:'出招',stunned:'失衡',flee:'逃跑',recover:'收招'}
+const twinActions={chase:'追击',windup:'蓄力',pounce:'出招',guard:'正面格挡',stunned:'失衡',flee:'逃跑',recover:'收招'}
 const twinMove=move=>['pounce','blink','slam','curse','claws'].includes(move)
 function validTeam(team) {
   if(!team || Object.keys(team).sort().join(',')!=='allyAction,allyMove,allyNext,playerGap,self')return false

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Box3, Scene, Vector3 } from 'three'
+import { RULES } from '../src/game/combat.ts'
 import { createToyol } from '../src/scene/fighters.js'
 import { createMinyak, createOilTrail } from '../src/scene/minyak.js'
 import { disposeModel } from '../src/scene/surfaces.js'
@@ -8,6 +9,26 @@ import { disposeModel } from '../src/scene/surfaces.js'
 const pose = (model,skill,action,progress) => model.update({skill,action,progress,hp:100},2)
 const point = (model,name) => model.actor.getObjectByName(name).getWorldPosition(new Vector3())
 const ground = model => new Box3().setFromObject(model.actor,true).min.y
+
+test('金瞳和紫瞳都先屈膝交臂，格挡生效后持稳，反击从守势接入挥爪',t=>{
+  for(const variant of ['gold','violet']) {
+    const ghost=createToyol(variant)
+    t.after(()=>disposeModel(ghost.actor))
+    const hands=()=>['R','L'].map(side=>point(ghost,'wrist'+side))
+    pose(ghost,undefined,'guard',RULES.guardAt/2)
+    const [openingR,openingL]=hands()
+    assert.ok(openingR.x<0 && openingL.x>0)
+    pose(ghost,undefined,'guard',RULES.guardAt)
+    const [right,left]=hands()
+    assert.ok(right.x>0 && left.x<0 && right.y>left.y)
+    assert.ok(right.z>.4 && left.z>.4 && left.y>openingL.y)
+    assert.ok(point(ghost,'hips').y<.35 && Math.abs(ground(ghost))<.02)
+    pose(ghost,undefined,'guard',.96)
+    assert.deepEqual(hands(),[right,left])
+    ghost.update({action:'windup',skill:'claws',toyol:{response:'riposte'},progress:0,hp:100},2)
+    assert.ok(hands().every((v,i)=>v.distanceTo([right,left][i])<1e-6))
+  }
+})
 
 test('重砸先压腿再腾空，落地判定时双拳触地，随后撑起身体',()=>{
   const ghost=createToyol()

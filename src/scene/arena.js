@@ -2,7 +2,7 @@ import * as T from 'three'
 import { createMarket } from './market.js'
 import { createShade, createSwordsman, createToyol } from './fighters.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
-import { contactShadow, disposeModel, groundRing, guardShield } from './surfaces.js'
+import { contactShadow, disposeModel, groundRing, guardArc, guardShield } from './surfaces.js'
 import { createImpacts } from './impacts.js'
 import { createSpirit } from './spirit.js'
 import { petFor } from '../game/petPlans.ts'
@@ -178,9 +178,11 @@ function bossEffects(scene, style, reduced, alley) {
   const {mark,halo,shadow}=actorMark(scene,style.tint)
   mark.name=style.key+'Mark'
   const ward=!alley && guardShield(shadowColor,true)
+  const guard=!alley && guardArc(SKILLS.clawHalf)
   if(ward){
     ward.name=style.key+'Ward'
-    mark.add(ward)
+    guard.name=style.key+'Guard'
+    mark.add(ward,guard)
   }
   const rage=floor(mark,new T.RingGeometry(.79,.87,32),red,.06)
   const stun=floor(mark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,alley ? 2.25 : 1.89)
@@ -204,6 +206,14 @@ function bossEffects(scene, style, reduced, alley) {
     telegraph(!pose && alive ? b : null)
     area(!pose && alive ? b : null)
     if(ward)ward.visible=alive && !pose && b.ward>0
+    if(guard){
+      guard.visible=alive && !pose && b.action==='guard'
+      if(guard.visible){
+        const raise=T.MathUtils.smoothstep(b.progress,0,RULES.guardAt)
+        guard.rotation.y=b.yaw
+        guard.material.uniforms.raise.value=reduced && raise<1 ? .5 : raise
+      }
+    }
     mark.visible=!!b && size>0 && (!pose || pose.descent>0)
     if(!mark.visible)return
     mark.position.set(b.x,0,b.z)
@@ -430,7 +440,11 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(spells)spells.event(e,time)
     if(type==='bolt')fx.burst({x,z},'bolt',spellColor.thunder)
     if(type==='burst')fx.burst({x,z},'bolt',spellColor.fire)
-    if(type==='block')fx.burst({x,z,y:.95+(boss ? jumpHeight(boss) : 0)},'guard',shadowColor)
+    if(type==='block'){
+      if(!ability && !e.petMove && boss) {
+        fx.burst({x:x+.85*sin(boss.yaw),z:z+.85*cos(boss.yaw),y:.82},'guard',gold)
+      } else fx.burst({x,z,y:.95+(boss ? jumpHeight(boss) : 0)},'guard',shadowColor)
+    }
     if(type==='snare')fx.burst({x,z},'pickup',spellColor.net)
     if(type==='absorb')fx.burst({x,z},'guard',spellColor.shield)
     if(type==='cast' && boss){

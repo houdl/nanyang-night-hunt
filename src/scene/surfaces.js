@@ -71,6 +71,37 @@ export function groundRing(radius, color) {
   return ring
 }
 
+// 正面一面金弧。两侧的菱纹随抬臂向中间闭合，生效后亮起双边，全程能看清双臂。
+export function guardArc(halfAngle) {
+  const arc=new T.Mesh(new T.CylinderGeometry(.94,.78,.71,32,1,true,-halfAngle,2*halfAngle),
+    new T.ShaderMaterial({
+      transparent:true, depthWrite:false, side:T.DoubleSide, forceSinglePass:true,
+      uniforms:{ raise:{value:0} },
+      vertexShader:groundVertex,
+      fragmentShader:`
+        varying vec2 coord;
+        uniform float raise;
+        void main() {
+          vec2 p=abs(coord);
+          float edge=max(p.x, p.y+.23*p.x);
+          float aa=clamp(fwidth(edge),.012,.08);
+          float rail=1.-smoothstep(.04,.04+aa,abs(edge-.91));
+          float trim=1.-smoothstep(.012,.012+aa,abs(edge-.74));
+          float diamond=abs(fract(coord.x*3.+.5)-.5)*2.+p.y;
+          float motif=1.-smoothstep(.052,.052+2.*aa,abs(diamond-.59));
+          float lock=step(1.,raise);
+          float fill=smoothstep(.95,1.03,p.x+raise);
+          float line=rail+.7*lock*trim+motif*fill;
+          vec3 gold=mix(vec3(.83,.22,.01),vec3(1.,.88,.4),clamp(line,0.,1.));
+          float alpha=(.08+.09*fill+line*(.55+.35*lock))*(1.-smoothstep(.96,1.,edge));
+          gl_FragColor=vec4(gold,min(1.,alpha));
+          #include <colorspace_fragment>
+        }`,
+    }))
+  arc.position.y=.82
+  return arc
+}
+
 export function guardShield(color,shadow=false) {
   const shield = new T.Mesh(new T.SphereGeometry(shadow ? 1.05 : 1.23,32,20),new T.ShaderMaterial({
     transparent:true, depthWrite:false, blending:shadow ? T.NormalBlending : T.AdditiveBlending,

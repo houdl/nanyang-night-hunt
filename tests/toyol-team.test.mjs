@@ -68,13 +68,18 @@ test('同伴收招期间玩家已经分开，小鬼不再接合击，继续自�
   assert.equal(s.boss.plan.step,1)
 })
 
-// 从三影开场实际挡住或闪过两扑。格挡组第二次回锋打出失衡，留出下一次回锋的冷却。
+// 首扑格挡后翻滚退回出生点，争取回锋冷却时间，再挡住更快的第二扑。
 function defendTwice(key) {
   const s=createBattle({opening:true}),b=s.boss
+  const spawn=s.player.z
+  let guards=0
   for(let i=0;i<600 && !b.skill;i++) {
     const react=b.action==='windup' && timeToImpact(b)<(key==='counter' ? .62 : .28)
-    tick(s,{...idle,dash:i===0,[key]:react})
+    const back=guards===1 && s.player.z<spawn
+    tick(s,back ? {x:0,z:1,dodge:true} : {...idle,dash:i===0,[key]:react})
+    if(s.events.some(e=>e.type==='guard'))guards++
   }
+  assert.equal(guards,key==='counter' ? 2 : 0)
   assert.equal(s.player.hp,100)
   assert.equal(b.skill,'slam')
   return s

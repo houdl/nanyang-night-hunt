@@ -38,6 +38,7 @@ export function fromMySeat(state: Battle, seat: Seat) {
       if (!b) continue
       b.targetSeat = swap(b.targetSeat)
       b.stolenSeat = swap(b.stolenSeat)
+      if(b.toyol?.melee)b.toyol.melee.seat=swap(b.toyol.melee.seat)!
       if (b.poisonSeat!==undefined) b.poisonSeat = swap(b.poisonSeat)
     }
     for (const orb of [state.orb, state.twinOrb]) if (orb) orb.seat = swap(orb.seat)

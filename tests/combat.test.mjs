@@ -18,6 +18,7 @@ test('移动按方向归一化，位移与场地半径均有限制', () => {
   const s = createBattle()
   const p = s.player
   tick(s, { x: 1, z: 1 })
+  assert.equal(RULES.speed, 5.8)
   assert.ok(Math.abs(Math.hypot(p.x, p.z - 4) - RULES.speed / 60) < 1e-9)
   for (let i = 0; i < 120; i++) tick(s, { x: 1, z: 1 })
   assert.ok(Math.abs(Math.hypot(p.x, p.z) - ARENA_RADIUS) < 1e-9)
@@ -36,6 +37,10 @@ test('蓄力开始后不再跟踪玩家，侧移使小鬼扑空并露出破绽',
   assert.deepEqual([b.x, b.z], target)
   assert.equal(b.action, 'recover')
   assert.equal(s.player.hp, s.player.maxHp)
+  const missedAt = s.time
+  until(s, () => b.action !== 'recover')
+  assert.equal(b.action, 'chase')
+  assert.ok(Math.abs(s.time - missedAt - 1) < 1e-9)
 })
 
 test('零能量时技能不可用，仍能沿扑击路线无伤翻滚，冷却中不可连闪', () => {
@@ -128,7 +133,7 @@ test('失衡打断蓄力、放大伤害，狂暴只触发一次且缩短后续�
   b.hp = Math.floor(b.maxHp * RULES.rageThreshold) + 1
   tick(s, { attack: true })
   assert.equal(b.action, 'windup')
-  const duration = b.duration
+  assert.equal(b.duration, 1.45)
   until(s, () => seen(s, 'stun'))
   assert.ok(seen(s, 'rage') && b.enraged)
   assert.equal(b.action, 'stunned')
@@ -138,7 +143,7 @@ test('失衡打断蓄力、放大伤害，狂暴只触发一次且缩短后续�
   assert.equal(s.events[0].amount, Math.round(first * RULES.weaknessBonus))
   assert.ok(!seen(s, 'rage'))
   until(s, () => b.action === 'windup')
-  assert.ok(b.duration < duration)
+  assert.equal(b.duration, .72)
   assert.equal(b.stagger, 0)
 })
 

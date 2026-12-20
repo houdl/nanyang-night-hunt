@@ -7,6 +7,7 @@ export const toyolEmpowered=(b:Boss)=>b.attacks>=2 && b.hp<=b.maxHp*.6
 export const toyolPressing=(b:Boss)=>toyolEmpowered(b) && b.toyol?.hits===2
 export const responseNames={
   ambushPair:'合击闪袭', slamPair:'合击追砸', guard:'延迟重砸', dodge:'截步重砸',
+  retreat:'闪现封路', riposte:'格挡反击',
 } as const
 export type ToyolResponse=keyof typeof responseNames
 
@@ -18,6 +19,10 @@ export type ToyolMemory={
   response?:ToyolResponse
   orbit?:number
   predictedOrbit?:true
+  backing?:{x:number,z:number,time:number}
+  melee?:{hits:number,until:number,seat:0|1}
+  guardReadyAt?:number
+  guardResult?:'block'|'flank'
   // 起手时记录目标位置和退路方向，出招后只用来判断是否后撤。
   start?:{x:number,z:number,yaw:number,dodgeSide?:number}
   ambush?:{reason:'retreat'|'miss',step:number}

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { RULES } from '../game/combat.ts'
 import { CHARGE } from '../game/roles.ts'
 import { heroParts } from './hero.js'
 import { assembleOutfit, makeBones, ribbonAnchors, waveRibbons } from './skinning.js'
@@ -536,11 +537,13 @@ function landToyol(j, t) {
 }
 
 // 技能共用屈膝动作。进度来自战斗状态，只用时间驱动饰品和轻微颤动。
-function toyolSkill(j, {skill, action, progress:t}, time) {
+function toyolSkill(j, {skill, action, progress:t, toyol}, time) {
   const windup=action==='windup', active=action==='pounce'
   const weight=windup ? smooth(t,0,.72) : active ? 1 : 1-smooth(t,.22,.94)
   let bend
-  if (skill==='slam') {
+  if (action==='guard') {
+    bend=0
+  } else if (skill==='slam') {
     // 起跳前压腿，越过最高点后双拳向下砸。冲击姿势一直保留到收招初段。
     const leap=active ? sin(PI*t) : 0
     const launch=windup ? 1-smooth(t,.84,1) : 0
@@ -608,6 +611,17 @@ function toyolSkill(j, {skill, action, progress:t}, time) {
     j.elbowL.rotation.x=-1.12*weight
     j.bag.rotation.z=-.73*turn
   }
+  // 右爪越过胸前，左爪护住腹部。挡住刀后从交臂姿势拉开蓄力，接裂月爪。
+  const brace=action==='guard' ? smooth(t,0,RULES.guardAt) :
+    windup && toyol?.response==='riposte' ? 1-smooth(t,0,.36) : 0
+  if(brace) {
+    bend=T.MathUtils.lerp(bend,.58,brace)
+    j.body.rotation.x+=.1*brace
+    j.head.rotation.x-=.21*brace
+    j.eyes.scale.y*=1-.32*brace
+    reachHand(j.armR,j.elbowR,j.wristR,new T.Vector3(.12,.58,.465),-1,brace)
+    reachHand(j.armL,j.elbowL,j.wristL,new T.Vector3(-.12,.32,.431),1,brace)
+  }
   j.hips.position.y-=.119*bend
   j.legR.rotation.x-=.95*bend
   j.legL.rotation.x-=.95*bend
@@ -635,7 +649,7 @@ function animateToyol(eyes, loot, j, state, time, fall, recoil) {
   j.hips.position.y = .399
   j.body.rotation.x = .095
   j.head.rotation.x = -.074+.035*cos(time*4)
-  if ((action==='windup' || action==='pounce' || action==='recover') &&
+  if (action==='guard' || (action==='windup' || action==='pounce' || action==='recover') &&
     (state.skill==='slam' || state.skill==='curse' || state.skill==='claws' || state.skill==='blink')) {
     toyolSkill(j,state,time)
     if (state.skill==='curse') loot.emissiveIntensity+=.99*roar

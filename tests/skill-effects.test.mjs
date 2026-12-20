@@ -2,15 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three'
 import { appearance, defaultCharacter } from '../src/game/character.ts'
-import { ALLEY, SKILLS as S, createDuoBattle, createAlleyBattle, inSkillArea } from '../src/game/combat.ts'
+import { ALLEY, RULES, SKILLS as S, createDuoBattle, createAlleyBattle, inSkillArea } from '../src/game/combat.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { createSkillEffects } from '../src/scene/skillEffects.js'
 import { disposeModel } from '../src/scene/surfaces.js'
 
-function setup(t,alley=false) {
+function setup(t,alley=false,reduced=false) {
   const scene=new Scene(), camera=new PerspectiveCamera(52,16/9,.08,140)
   const outfit=appearance(defaultCharacter)
-  const view=createBattleView(scene,camera,outfit,outfit,false,alley)
+  const view=createBattleView(scene,camera,outfit,outfit,reduced,alley)
   const state=alley ? createAlleyBattle() : createDuoBattle()
   state.shades=[]
   const draw=()=>{
@@ -61,6 +61,40 @@ test('预警网格与战斗判定一致，包括空心环、扇形两边、三�
   }
 })
 
+test('正面金弧跟随小鬼朝向，双鬼分别抬臂，减弱动态时保留格挡生效提示',t=>{
+  for(const reduced of [false,true]) {
+    const {state,view,draw,get}=setup(t,false,reduced)
+    const b=state.twin, guard=get('twinGuard')
+    const raise=()=>guard.material.uniforms.raise.value
+    Object.assign(b,{action:'guard',progress:.1,yaw:.76})
+    draw()
+    assert.ok(guard.visible && !get('bossGuard').visible && !get('twinWard').visible)
+    const before=raise()
+    b.progress=.3
+    draw()
+    assert.equal(before===raise(),reduced)
+    assert.ok(raise()<1)
+    b.progress=RULES.guardAt
+    draw()
+    assert.equal(raise(),1)
+    const origin=new Vector3(b.x,.82,b.z)
+    for(const dir of [-1,1])for(const offset of [-.01,.01]) {
+      const angle=b.yaw+dir*(S.clawHalf+offset)
+      const ray=new Raycaster(origin,new Vector3(Math.sin(angle),0,Math.cos(angle)))
+      assert.equal(ray.intersectObject(guard).length>0,offset<0)
+    }
+    Object.assign(b,{action:'windup',skill:'claws',progress:0})
+    view.event({type:'block',target:'boss',bossId:1,x:b.x,z:b.z},state,1)
+    draw()
+    assert.ok(!guard.visible && get('twinSkill').visible && get('impactShards').visible)
+    if(!reduced)assert.equal(get('impactLight').color.getHex(),0xffdb81)
+    b.action='guard'
+    draw()
+    view.reset()
+    assert.ok(!guard.visible)
+  }
+})
+
 test('闪现眼纹固定在落点，原地消散并在目标处现身，暗影护盾独立于队伍职业',t=>{
   const {state,view,draw,get}=setup(t)
   const b=state.twin, zone=get('twinSkill'), ward=get('twinWard')
@@ -90,9 +124,10 @@ test('闪现眼纹固定在落点，原地消散并在目标处现身，暗影�
   draw()
   assert.ok(!zone.visible)
   view.reset()
-  view.event({type:'block',bossId:1,x:2,z:4},state,2)
+  view.event({type:'block',bossId:1,x:2,z:4,ability:'dart'},state,2)
   draw()
   assert.ok(get('impactRays').visible && ward.visible)
+  assert.equal(get('impactLight').color.getHex(),0xbd74ff)
   b.ward=0
   draw()
   assert.ok(!ward.visible)
@@ -144,6 +179,7 @@ test('双鬼蓄力各自着色，跃砸落地才爆发，近身起跳不裁掉�
 
 test('油鬼仔范围技停用滑行预警，返冲全程显示双箭头且脚下阴影贴地',t=>{
   const {state,draw,get}=setup(t,true)
+  assert.equal(get('bossGuard'),undefined)
   const b=state.boss, line=get('bossWarning'), area=get('bossSkill')
   const arrows=line.getObjectByName('direction')
   const color=()=>line.children[0].material.color.getHex()

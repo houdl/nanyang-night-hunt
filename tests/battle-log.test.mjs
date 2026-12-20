@@ -99,6 +99,79 @@ test('首领在扑击时用暗影盾拦截玩家弹体，不把扑击记成被�
   assert.doesNotMatch(log.boss[0].detail,/暗影盾/)
 })
 
+test('双鬼分别记近战格挡与反击，暗影盾挡弹不算挡刀，原 AI 连招仍待执行',()=>{
+  const s=close(createDuoBattle()),log=battleLog()
+  const {boss:b,twin}=s
+  queueBossPlan(s,b,2)
+  b.action=twin.action='guard'
+  log.observe(s)
+  assert.equal(log.boss.filter(row=>row.name==='近战格挡' && row.result==='起手').length,2)
+  s.time+=.5
+  Object.assign(b,{action:'windup',skill:'claws',toyol:{response:'riposte'}})
+  twin.action='recover'
+  s.events=[
+    {type:'block',target:'boss',bossId:1,ability:'dart'},
+    {type:'block',target:'boss',bossId:1,petMove:'feathers'},
+    {type:'block',target:'boss',bossId:0,seat:1},
+  ]
+  log.observe(s)
+  const revision=log.revision
+  log.observe(structuredClone(s))
+  assert.equal(log.revision,revision)
+  const [counter,miss,guard,queued]=log.boss
+  assert.equal(guard.result,'挡住')
+  assert.match(guard.detail,/金瞳.*本地反制.*队友/)
+  assert.equal(miss.result,'落空')
+  assert.match(miss.detail,/紫瞳/)
+  assert.equal(counter.name,'格挡反击')
+  assert.equal(counter.result,'起手')
+  assert.equal(log.executingAI(0),false)
+  assert.equal(queued.result,'已排招')
+  s.time+=1
+  b.action='recover'
+  s.events=[{type:'hit',target:'player',amount:17,bossId:0,seat:1}]
+  log.observe(s)
+  assert.equal(guard.result,'挡住')
+  assert.equal(counter.result,'−17')
+  assert.match(counter.detail,/本地反制.*队友 −17/)
+  s.time+=1
+  delete b.toyol.response
+  b.action='windup'
+  b.plan.step=1
+  s.events=[]
+  log.observe(s)
+  assert.match(log.boss[0].detail,/AI 裂爪压阵 1\/2/)
+  assert.equal(log.executingAI(0),true)
+})
+
+test('守势遭背击、失衡或击杀时记为被打断，不虚报反击',()=>{
+  for(const action of ['recover','stunned','dead']){
+    const s=createBattle(),log=battleLog()
+    s.boss.action='guard'
+    log.observe(s)
+    s.time+=.6
+    s.boss.action=action
+    s.events=[{type:'hit',target:'boss',amount:10,...(action==='recover'?{}:{ability:'dart'})}]
+    log.observe(s)
+    assert.deepEqual(log.boss.map(e=>[e.name,e.result]),[['近战格挡','被打断']])
+  }
+})
+
+test('两名剑客同帧正面命中只出一次反击，其中一人绕后破防则取消反击',()=>{
+  for(const rear of [true,false]) {
+    const s=close(createDuoBattle()),log=battleLog()
+    Object.assign(s.boss,{action:'guard',duration:1,progress:.5,x:0,yaw:0})
+    s.twin.x=8
+    if(rear)Object.assign(s.partner,{x:0,z:0})
+    log.observe(s)
+    for(let i=0;i<20 && s.boss.action==='guard';i++)tick(s,log,attack,attack)
+    const guard=log.boss.at(-1)
+    assert.equal(guard.result,rear?'被打断':'挡住')
+    assert.match(guard.detail,rear?/挡下你的剑招/:/挡下两人的剑招/)
+    assert.equal(log.boss.filter(e=>e.name==='格挡反击').length,rear?0:1)
+  }
+})
+
 test('双鬼分别排招，教学扑击及之后的常规招式不冒充 AI，两步各有自己的结果',()=>{
   const log=battleLog(),s=createDuoBattle()
   queueBossPlan(s,s.boss,2)

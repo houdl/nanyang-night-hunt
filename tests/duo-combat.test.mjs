@@ -99,11 +99,14 @@ test('双鬼分头追击，错开首扑，分别窃能，队友可替失主追�
   const { player: p, partner: q, boss: b, twin } = s
   q.energy = 19
   until(s, () => b.action === 'windup')
+  assert.deepEqual([b.duration, twin.duration], [1.45, 1.45 + RULES.twinDelay])
   assert.deepEqual(bosses(s).map(b => b.targetSeat), [0, 1])
   until(s, () => b.action === 'pounce')
   const first = s.time
   until(s, () => twin.action === 'pounce')
   assert.ok(Math.abs(s.time - first - RULES.twinDelay) < 1e-6)
+  until(s, () => twin.attacks === 2)
+  assert.deepEqual([b.duration, twin.duration], [1.05, 1.05])
   until(s, () => event(s, 'steal'))
   assert.deepEqual(event(s, 'steal'), { type: 'steal', seat: 0, bossId: 0, target: 'player', amount: 35 })
   until(s, () => event(s, 'steal'))
@@ -235,7 +238,7 @@ test('一人倒地后输入失效，另一人可独立完成战斗，JSON 快照
     const { partner: q } = s
     const b = bosses(s)[q.targetBoss]
     const distance = gap(q, b)
-    const incoming = bosses(s).find(enemy => enemy.action === 'windup' && enemy.progress > .85)
+    const incoming = bosses(s).find(enemy => enemy.action === 'windup' && enemy.progress > .9)
     const dodge = !!incoming && (q.counterCd > 0 || q.energy < RULES.counterCost) && !q.dodgeCd
     const controls = {
       ...(dodge ? { x: Math.cos(incoming.yaw), z: -Math.sin(incoming.yaw) } : distance > 1.4 ? toward(q, b) : idle),

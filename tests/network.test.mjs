@@ -122,7 +122,8 @@ test('合击双圈亮起时断线，重连保留落点与剩余时间，接招�
     for(const [peer,p] of [[host,player],[guest,partner]]) {
       const b=p.targetBoss===1?twin:boss
       const dx=b.x-p.x,dz=b.z-p.z,gap=Math.hypot(dx,dz)
-      const follow=gap>(p===player?1.5:4)
+      // 药师跟近剑客，使两名玩家进入合击范围。
+      const follow=gap>(p===player?1.5:3)
       const defend=!!paused && b.action==='windup' && b.progress>.78
       peer.send('input',{seq,input:{x:follow?dx/gap:0,z:follow?dz/gap:0,attack:true,
         dash:p===player?seq===0:!shades.length,counter:p===player?defend:p.hp<90,dodge:p===partner && defend}})

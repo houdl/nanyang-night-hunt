@@ -1,4 +1,4 @@
-import type { Battle } from './combat'
+import { inGuardArc, inSkillArea, type Battle } from './combat.ts'
 import type { Profession } from './character'
 import { memories, clues } from './petMemory.ts'
 import { requestChoice } from './agentUsage.ts'
@@ -84,6 +84,8 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
       : p.hp<p.maxHp*.4 ? 'hurt' : b.enraged ? 'rage' : 'engage'
     decide({stage:state.alley?2:1, job:p.job, situation},time)
     if(b.action==='windup' && b.skill==='blink') visible=local('快离开眼纹圈')
+    else if(b.action==='guard' && p.job==='pendekar') visible=local(inGuardArc(b,p)?'先停手，绕到背后！':'它背对你，趁机出刀！')
+    else if(b.action==='windup' && b.toyol?.response==='riposte') visible=local(inSkillArea(b,p)?'快躲开反击！':'避开正面的爪击')
     else if(b.action==='windup' && b.predicted) visible=local(touch?'立即变向或侧闪':'变向或按空格侧闪')
     else if(p.petTarget) visible=local('我来捡回能量')
     else if(b.action==='flee') visible=local('击中小鬼，夺回能量')

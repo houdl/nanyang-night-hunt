@@ -8,8 +8,8 @@ const tick=(s,keys=idle)=>stepBattle(s,keys,1/60)
 const memory=()=>({misses:0,retreats:0,intercepts:0})
 const near=(n,expected)=>assert.ok(Math.abs(n-expected)<1e-6,n+' ≠ '+expected)
 
-test('小鬼前两扑保持教学移速，之后常态、六成强化和三成狂暴分开计算',()=>{
-  for(const [attacks,hp,speed] of [[0,520,3.25],[1,300,3.25],[2,313,4.8],[2,312,5.4],[5,156,6.3]]) {
+test('小鬼首扑后加速追击，之后常态、六成强化和三成狂暴分开计算',()=>{
+  for(const [attacks,hp,speed] of [[0,520,3.25],[1,520,4.6],[1,300,4.6],[2,313,4.8],[2,312,5.4],[5,156,6.3]]) {
     const s=createBattle(),b=s.boss
     Object.assign(b,{attacks,hp,z:-7,enraged:hp<=156})
     tick(s)

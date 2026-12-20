@@ -90,6 +90,7 @@ test('藤网能截停首关扑击和第二关滑行，命中时消耗一次并�
     assert.equal(s.fields.length,0)
     assert.equal(s.player.hp,s.player.maxHp)
     assert.equal(s.boss.action,'stunned')
+    assert.equal(s.boss.duration,1.65)
     assert.equal(s.boss.stagger,s.boss.maxStagger)
     assert.equal(s.boss.stealing,false)
     assert.ok(!run(s,120).some(h=>h.type==='snare'))
