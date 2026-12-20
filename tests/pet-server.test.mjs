@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {Readable} from 'node:stream'
 import {petMiddleware,petPlanner,readPetModel} from '../server/pet.mjs'
+import {AGENT_CONFIG} from '../src/game/agentConfig.ts'
 
 const model={endpoint:'https://example.invalid/v1/chat/completions',key:'test-only',model:'test'}
 const input={stage:1,job:'ranger',situation:'ward'}
@@ -73,23 +74,39 @@ test('拒绝跨站、非白名单数据、超长正文和自定义提示，Funne
   assert.equal(calls,1)
 })
 
-test('网关并发最多四个，一小时最多32次，失败后一分钟内避免重试',async()=>{
+test('网关失败后一分钟内避免重试，到期可再次请求',async()=>{
   let clock=0,calls=0
   const plan=petPlanner(model,async()=>{calls++;throw Error('offline')},()=>clock)
-  const contexts=['healer','ranger','bomoh','pendekar'].map(job=>({...input,job,situation:'engage'}))
-  for(let i=0;i<9;i++){
-    await Promise.all([...contexts,{...input,situation:'rage'}].map(plan))
-    await plan(contexts[0])
-    assert.equal(calls,Math.min((i+1)*4,32))
-    clock+=60001
-  }
-  clock=3601000
   await plan(input)
-  assert.equal(calls,33)
+  clock=59999
+  await plan(input)
+  assert.equal(calls,1)
+  clock=60000
+  await plan(input)
+  assert.equal(calls,2)
 })
 
 const telemetry={stage:1,job:'ranger',kind:'ranger',walk:4,chase:7,near:4,far:2,side:3,
   strikes:3,threats:1,hurt:0,dodges:1,ward:true,weak:false,history:[5,4,3,2,2,2]}
+
+test('每小时额度由所有 Agent 共享，缓存不占额度，满额仍可读缓存，满一小时恢复',async()=>{
+  let clock=0,calls=0
+  const plan=petPlanner(model,async()=>{calls++;return answer('{"choice":1}')},()=>clock)
+  const api=petMiddleware(plan)
+  assert.equal(await plan(input),1)
+  assert.equal(await plan(input),1)
+  for(let i=1;i<AGENT_CONFIG.hourlyLimit;i++) {
+    assert.equal(await plan.order({...telemetry,walk:i%100,chase:Math.floor(i/100)}),1)
+  }
+  assert.equal(calls,AGENT_CONFIG.hourlyLimit)
+  clock=3599999
+  assert.deepEqual(await metered(api,allyPath,allyView),[204,'',{source:'limit'}])
+  assert.deepEqual(await metered(api,'/api/pet',input),[200,'{"choice":1}',{source:'cache'}])
+  assert.equal(calls,AGENT_CONFIG.hourlyLimit)
+  clock=3600000
+  assert.deepEqual(await metered(api,allyPath,allyView),[200,'{"choice":1}',{source:'model'}])
+  assert.equal(calls,AGENT_CONFIG.hourlyLimit+1)
+})
 
 test('选招只传双方汇总和对应三招的实战记录，网页单机与房间复用判断，不同走位重新判断',async()=>{
   const requests=[]
@@ -472,12 +489,29 @@ test('AI 队友拒绝任何缺项、额外字段和非第二关输入，离线�
   assert.deepEqual(await metered(broken,allyPath,allyView),[204,'',{source:'error'}])
 })
 
-test('Boss、AI 队友、灵宠选招和提示共用并发预算，限流请求不计 token',async()=>{
-  const planner=petPlanner(model,async()=>reply({total_tokens:2}))
-  const pending=[planner(input),planner.order(telemetry),planner.boss(bossView),planner.boss({...bossView,stage:2})]
-  const receipts=[]
-  assert.equal(await planner.boss({...bossView,dodges:12},undefined,item=>receipts.push(item)),undefined)
-  assert.equal(await planner.ally(allyView,undefined,item=>receipts.push(item)),undefined)
-  assert.deepEqual(receipts,[{source:'limit'},{source:'limit'}])
-  assert.deepEqual(await Promise.all(pending),[0,0,0,0])
+test('各类 Agent 共用并发预算，满载时合并相同请求，超额不计用量，成功与异常均释放名额',async()=>{
+  const requests=[]
+  const planner=petPlanner(model,()=>{
+    const pending=Promise.withResolvers()
+    requests.push(pending)
+    return pending.promise
+  })
+  const pursuit={stage:1,job:'ranger',decision:'call',toyolHp:60,hp:80,allyHp:null,
+    gap:3,playerGap:0,wounds:0,hurt:5,move:'idle'}
+  const pending=[planner(input),planner.order(telemetry),planner.boss(bossView),planner.pursuit(pursuit)]
+  for(let i=pending.length;i<AGENT_CONFIG.maxConcurrent;i++)pending.push(planner.ally({...allyView,hits:i}))
+  assert.equal(requests.length,AGENT_CONFIG.maxConcurrent)
+  const api=petMiddleware(planner)
+  const duplicate=planner(input)
+  assert.deepEqual(await metered(api,allyPath,allyView),[204,'',{source:'limit'}])
+  requests[0].resolve(answer('{"choice":0}'))
+  assert.deepEqual(await Promise.all([pending[0],duplicate]),[0,0])
+  const retry=planner.ally(allyView)
+  assert.equal(requests.length,AGENT_CONFIG.maxConcurrent+1)
+  requests[1].reject(Error('offline'))
+  assert.equal(await pending[1],undefined)
+  const again=planner.boss({...bossView,dodges:12})
+  assert.equal(requests.length,AGENT_CONFIG.maxConcurrent+2)
+  for(const request of requests.slice(2))request.resolve(answer('{"choice":1}'))
+  assert.ok((await Promise.all([...pending.slice(2),retry,again])).every(choice=>choice===1))
 })

@@ -5,7 +5,7 @@ import { agentUsage, metered, usageSummary } from '../src/game/agentUsage.ts'
 import { allyDirector } from '../src/game/allyDirector.ts'
 import { createAlleyBattle, createDuoBattle, allyInput, stepDuoBattle } from '../src/game/combat.ts'
 
-test('共享真人攻守、距离与引滑次数，同一托管席位只按战斗时钟发起三次选择，缓存标识与费用不重复',async()=>{
+test('共享真人攻守与引滑次数，首次观察两秒，常态每八秒可再问，超过三次仍可决策且缓存不重复计费',async()=>{
   const s=createAlleyBattle('ranger','bomoh')
   const meter=agentUsage()
   const calls=[]
@@ -33,18 +33,69 @@ test('共享真人攻守、距离与引滑次数，同一托管席位只按战�
   assert.deepEqual(calls[0],{stage:2,job:'bomoh',mate:'ranger',hp:100,allyHp:58,gap:7,mateGap:2,
     ropeCd:0,hits:1,hurt:1,slips:1,sand:false,weak:true,rage:false,targeted:true,move:'idle'})
   assert.equal(s.partner.allyTactic.source,'model')
-  for(const time of [10.99,11,19.99,20,31,52]) {
+  for(const time of [9.99,10,17.99,18,26,34,42,50]) {
     s.time=time
     brain.input(s)
     await flush()
-    assert.equal(calls.length,time<11?1:time<20?2:3)
-    if(time===11)assert.equal(s.partner.allyTactic.source,'cache')
+    assert.equal(calls.length,1+Math.floor((time-2)/8))
   }
-  assert.equal(s.partner.allyTactic.source,'local')
+  assert.equal(s.partner.allyTactic.source,'cache')
   assert.equal(calls[1].hits,0)
   assert.equal(usageSummary(meter).total,'14')
-  assert.equal(usageSummary(meter).cache,2)
+  assert.equal(usageSummary(meter).cache,6)
   assert.equal(usageSummary(meter).calls,1)
+})
+
+test('任一方生命不超过 35% 或首领狂暴时缩短至五秒，恢复后按当前战况重算间隔',async()=>{
+  const s=createAlleyBattle()
+  const times=[]
+  const brain=allyDirector(1,async()=>{ times.push(s.time);return 1 })
+  async function at(time) {
+    s.time=time
+    brain.input(s)
+    await flush()
+  }
+  await at(0)
+  await at(2)
+  s.player.hp=35
+  await at(6.99)
+  await at(7)
+  s.player.hp=36
+  await at(12)
+  await at(15)
+  s.partner.maxHp=200
+  s.partner.hp=69
+  await at(20)
+  s.partner.hp=100
+  await at(25)
+  s.boss.enraged=true
+  await at(26)
+  await at(30.99)
+  await at(31)
+  assert.deepEqual(times,[2,7,15,20,26,31])
+})
+
+test('慢回复不并发补发，超时的旧建议不会覆盖本地行动',async()=>{
+  const s=createAlleyBattle()
+  s.boss.enraged=true
+  const pending=Promise.withResolvers()
+  const calls=[]
+  const brain=allyDirector(0,async()=>{
+    calls.push(s.time)
+    return calls.length===1 ? pending.promise : 2
+  })
+  for(const time of [0,2,7,12,17]) {
+    s.time=time
+    brain.input(s)
+  }
+  assert.deepEqual(calls,[2])
+  pending.resolve(0)
+  await flush()
+  assert.equal(s.player.allyTactic.source,'local')
+  brain.input(s)
+  await flush()
+  assert.deepEqual(calls,[2,17])
+  assert.equal(s.player.allyTactic.choice,2)
 })
 
 test('模型三选一确实改变普通按键，紧急闪避优先，不能直接改血量和技能冷却',async()=>{
@@ -79,8 +130,8 @@ test('模型三选一确实改变普通按键，紧急闪避优先，不能直�
   }
 })
 
-test('无模型、非法选项、超时、跨局和真人接管都不会写入队友战术',async()=>{
-  for(const mode of ['off','invalid','fail','late','reset','suspend']) {
+test('无模型、非法选项、超时、目标已死、跨局和真人接管都不会写入队友战术',async()=>{
+  for(const mode of ['off','invalid','fail','late','bossDead','reset','suspend']) {
     const pending=Promise.withResolvers()
     let signal
     const d=allyDirector(1,mode==='off'?undefined:async(o,abort)=>{
@@ -93,6 +144,7 @@ test('无模型、非法选项、超时、跨局和真人接管都不会写入�
     s.time=2
     assert.deepEqual(d.input(s),allyInput(s,1))
     if(mode==='late')s.time=18
+    if(mode==='bossDead')s.boss.hp=0
     if(mode==='reset')d.reset()
     if(mode==='suspend')d.suspend()
     pending.resolve(mode==='invalid'?4:0)

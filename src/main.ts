@@ -5,6 +5,7 @@ import { cleared, type Stage } from './game/progress'
 import { setupRoute } from './ui/route'
 import { actionList, symbols } from './ui/skills'
 import { KITS } from './game/combat'
+import { PURSUIT } from './game/pursuit'
 import { petJournal } from './ui/petJournal'
 import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
@@ -123,13 +124,14 @@ const audio = gameAudio(sound)
 const depart = el('depart') as HTMLButtonElement
 depart.disabled = !viewer
 depart.onclick = () => launch(1)
-function launch(stage:Stage,pursuit=false) {
+// 营地和地图从第一关出发都包含跨关事件，只有明确选择单关计时才关闭。
+function launch(stage:Stage,pursuit=stage===1,back=depart) {
   const outfit=appearance(character)
   try {
     enterHunt(outfit, audio, map => {
       refresh()
       if(map) route.show()
-      else (pursuit?pursuitOpen:depart).focus({preventScroll:true})
+      else back.focus({preventScroll:true})
     }, undefined, stage,pursuit)
   } catch (error) {
     console.error(error)
@@ -150,10 +152,11 @@ route.trigger.disabled=!viewer
 
 const pursuitOpen=el('pursuit-open') as HTMLButtonElement
 const pursuitMenu=el('pursuit-menu') as HTMLDialogElement
+el('pursuit-times').textContent=`单人 ${PURSUIT.soloAt} 秒、双人 ${PURSUIT.duoAt} 秒后，最后一只小鬼可求援。油鬼仔最多助战 ${PURSUIT.assistance} 秒，伤势带入雨巷。`
 pursuitOpen.disabled=!viewer
 pursuitOpen.onclick=()=>pursuitMenu.showModal()
 el('pursuit-back').onclick=()=>pursuitMenu.close()
-el('pursuit-solo').onclick=()=>{ pursuitMenu.close(); launch(1,true) }
+el('pursuit-solo').onclick=()=>{ pursuitMenu.close(); launch(1,true,pursuitOpen) }
 el('pursuit-duo').onclick=()=>{ pursuitMenu.close(); coop.inviteTo(1,true) }
 pursuitMenu.onkeydown=e=>{
   if(e.code==='KeyT' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat) {

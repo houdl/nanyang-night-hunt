@@ -52,13 +52,13 @@
         <div id="palettes"></div>
         <div class="camp-actions">
           <button id="save" type="button" aria-label="保存角色" title="保存角色">保存</button>
-          <button id="depart" class="primary" type="button"><span>进入第一关</span>
+          <button id="depart" class="primary" type="button" title="单人联战 · 小鬼可召唤油鬼仔或逃往雨巷"><span>进入第一关</span>
             <svg viewBox="0 0 24 24"><path d="M2 12h19m-7-6 7 6-7 6"/></svg>
           </button>
         </div>
         <button id="pursuit-open" type="button" aria-haspopup="dialog" aria-controls="pursuit-menu" aria-keyshortcuts="L">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7M12 5l7 7-7 7"/></svg>
-          两关联战 <kbd>L</kbd>
+          联战选项 <kbd>L</kbd>
         </button>
         <div class="keyboard-guide"><kbd>1–4</kbd> 选职业 <kbd>Enter</kbd> 确认 <kbd>M</kbd> 声音</div>
         <p id="notice" role="status"></p>
@@ -73,10 +73,10 @@
       <div class="party-kicker">村口夜市　→　雨后巷道</div>
       <h2 id="pursuit-title">两关联战</h2>
       <div class="divider"><i></i></div>
-      <p><b>夜市求援</b>单人 30 秒、双人 12 秒后，最后一只小鬼可求援。油鬼仔最多助战 10 秒，伤势带入雨巷。</p>
+      <p><b>夜市求援</b><span id="pursuit-times"></span></p>
       <p><b>拦住小鬼</b>小鬼残血逃跑时，3 秒内打出失衡可打断。若它逃脱，追入雨巷击败它才算首关通关。</p>
       <p><b>追击补给</b>追入雨巷，存活者回复 50% 最大生命。单人获 AI 增援。</p>
-      <p class="pursuit-rule">两关合计用时，单关最佳成绩不变。</p>
+      <p class="pursuit-rule">进入第一关默认联战。单关计时请前往夜狩地图。</p>
       <button class="primary" id="pursuit-solo" autofocus>单人出发 <kbd>↵</kbd></button>
       <button id="pursuit-duo" aria-keyshortcuts="T">双人协战 <kbd>T</kbd></button>
       <button id="pursuit-back">返回营地 <kbd>Esc</kbd></button>

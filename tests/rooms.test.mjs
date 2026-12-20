@@ -652,7 +652,7 @@ test('第二关只为掉线席位询问队友战术，重连立即归还控制�
   }
 })
 
-test('反复重连不重置同一席位的三次额度，缓存回复只记命中次数',async()=>{
+test('反复重连后同一席位可以继续询问，第四次缓存回复仍只记命中次数',async()=>{
   const {a,b,tick,peer}=alleySession({
     async ally(data,signal,report) {
       report({source:'cache'})
@@ -664,14 +664,14 @@ test('反复重连不重置同一席位的三次额度，缓存回复只记命�
   guest.disconnect()
   a.input(0,{attack:true})
   for (let n=1;n<=4;n++) {
-    tick(n===1 ? 135 : 60*10)
+    tick(n===1 ? 135 : 60*8)
     await new Promise(setImmediate)
     tick(3)
     const {player,partner,agentUsage}=a.state
     assert.ok(player.hp && partner.hp)
-    assert.equal(agentUsage.ally.cache,Math.min(3,n))
+    assert.equal(agentUsage.ally.cache,n)
     assert.equal(agentUsage.ally.total,0)
-    assert.equal(partner.allyTactic.source,n<=3?'cache':'local')
+    assert.equal(partner.allyTactic.source,'cache')
     const {code,token}=guest.seat
     guest=peer()
     guest.command('resume',{code,token})
@@ -711,7 +711,7 @@ test('重连取消模型请求，短时反复掉线不重置间隔，两人离�
   back.disconnect()
   requests[0].resolve()
   await new Promise(setImmediate)
-  tick(60*8)
+  tick(60*7)
   assert.equal(requests.length,1)
   assert.notEqual(a.state.partner.allyTactic?.source,'model')
   tick(60*2)

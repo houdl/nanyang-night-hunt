@@ -2,7 +2,7 @@ import type {Battle,Boss} from './combat.ts'
 import {localPursuitChoice} from './pursuitDirector.ts'
 
 export const PURSUIT={
-  soloAt:30, duoAt:12, decisionTime:2, assistance:10, injuryCap:.2,
+  soloAt:20, duoAt:12, decisionTime:2, assistance:10, injuryCap:.2,
   escapeHp:.2, escapeTime:3, heal:.5,
 } as const
 

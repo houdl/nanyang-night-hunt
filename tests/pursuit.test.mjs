@@ -3,6 +3,7 @@ import test from 'node:test'
 import {ALLEY,allyInput,bosses,createPursuitBattle,createPursuitAlley,createBattle,createAlleyBattle,
   isMinyak,stepDuoBattle,timeToImpact} from '../src/game/combat.ts'
 import {pursuitDirector} from '../src/game/pursuitDirector.ts'
+import {PURSUIT,updatePursuit} from '../src/game/pursuit.ts'
 import {fromMySeat,tweenBattle} from '../src/game/duo.ts'
 import {combatCues} from '../src/audio/cues.ts'
 
@@ -31,7 +32,7 @@ function answer(s,kind,value=true) {
 }
 function assist(s=first(),survivor=0) {
   if(s.partner)Object.assign(survivor?s.boss:s.twin,{hp:0,action:'dead'})
-  s.time=s.partner?12:30
+  s.time=s.partner?PURSUIT.duoAt:PURSUIT.soloAt
   tick(s)
   answer(s,'call')
   answer(s,'answer')
@@ -53,9 +54,9 @@ function escape(s=first(),survivor=0) {
   return s
 }
 
-test('联战与单关互不影响。单人需破阵并满 30 秒，双人满 12 秒且只剩一只',()=>{
+test('联战与单关互不影响。单人需破阵并满 20 秒，双人满 12 秒且只剩一只',()=>{
   const solo=first()
-  run(solo,1799)
+  run(solo,20*60-1)
   assert.equal(solo.pursuit.question,undefined)
   tick(solo)
   assert.equal(solo.pursuit.question.kind,'call')
@@ -66,8 +67,11 @@ test('联战与单关互不影响。单人需破阵并满 30 秒，双人满 12 
   tick(pair)
   assert.deepEqual([pair.pursuit.question.kind,pair.pursuit.question.bossId],['call',1])
   const opening=createPursuitBattle()
+  opening.time=PURSUIT.soloAt
+  updatePursuit(opening,()=>assert.fail('仍有幻影时不能求援'))
+  assert.equal(opening.pursuit.question,undefined)
   opening.boss.hp=20
-  tick(opening)
+  updatePursuit(opening,()=>assert.fail('仍有幻影时不能召唤援军'))
   assert.equal(opening.pursuit.question,undefined)
   for(const s of [createBattle(),createAlleyBattle()]) {
     s.time=40

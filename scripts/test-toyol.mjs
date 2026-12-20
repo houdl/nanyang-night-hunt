@@ -2,6 +2,7 @@
 import {createBattle,createDuoBattle,KITS,stepBattle,stepDuoBattle} from '../src/game/combat.ts'
 import {bossDirector} from '../src/game/bossDirector.ts'
 import {bossTactics,queueBossPlan} from '../src/game/bossTactics.ts'
+import {PURSUIT} from '../src/game/pursuit.ts'
 
 const hz=60
 // --pursuit 只旁观现有战斗，估计求援窗口，不改输入、首领决策或血量。
@@ -14,9 +15,9 @@ function watchWindow(s) {
   return ()=>{
     if(s.status!=='playing')return
     row.time=s.time
-    if(row.canCall || s.shades.length || s.time<(row.duo?12:30))return
+    if(row.canCall || s.shades.length || s.time+1e-9<(row.duo?PURSUIT.duoAt:PURSUIT.soloAt))return
     const alive=[s.boss,s.twin].filter(b=>b?.hp)
-    row.canCall=alive.length===1 && alive[0].hp>alive[0].maxHp*.2
+    row.canCall=alive.length===1 && alive[0].hp>alive[0].maxHp*PURSUIT.escapeHp
   }
 }
 const styles=['原地普攻','跟进普攻','绕场普攻','预警后撤','技能跟进','主动防御']
@@ -120,7 +121,8 @@ if(pursuit) {
   console.table([false,true].map(duo=>{
     const rows=windows.filter(row=>row.duo===duo)
     const reached=t=>rows.filter(row=>row.time>=t).length
-    return {模式:duo?'双人':'单人',局数:rows.length,'12 秒':reached(12),'30 秒':reached(30),
-      '45 秒':reached(45),'60 秒':reached(60),门槛秒数:duo?12:30,可求援:rows.filter(row=>row.canCall).length}
+    const threshold=duo?PURSUIT.duoAt:PURSUIT.soloAt
+    return {模式:duo?'双人':'单人',局数:rows.length,门槛秒数:threshold,达到门槛:reached(threshold),
+      '30 秒':reached(30),'45 秒':reached(45),'60 秒':reached(60),可求援:rows.filter(row=>row.canCall).length}
   }))
 }

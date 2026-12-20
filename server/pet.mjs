@@ -7,15 +7,19 @@ import { allyTactics } from '../src/game/allyDirector.ts'
 import { bossTactics, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
 import { ALLEY, ARENA_RADIUS } from '../src/game/combat.ts'
 import { PURSUIT } from '../src/game/pursuit.ts'
+import { AGENT_CONFIG } from '../src/game/agentConfig.ts'
 
-// 仅服务端在启动时按主机指定的路径读取。没有配置时本地灵宠依然可用。
-export function readPetModel(file) {
-  if(!file) return
+// 三项配置整体读取。项目里明确留空时停用模型，避免误用旧文件中的凭据。
+export function readPetModel(file,env={}) {
   try {
-    const {MODEL_BASE_URL:base,MODEL_NAME:model,MODEL_API_KEY:key}=parseEnv(readFileSync(file,'utf8'))
+    if(file && !['MODEL_BASE_URL','MODEL_NAME','MODEL_API_KEY'].some(k=>Object.hasOwn(env,k))) {
+      env=parseEnv(readFileSync(file,'utf8'))
+    }
+    const {MODEL_BASE_URL:base,MODEL_NAME:model,MODEL_API_KEY:key}=env
+    if(!base?.trim() || !model?.trim() || !key?.trim())return
     const url=new URL(base)
-    if(!key || !model || url.protocol!=='https:' || url.username || url.password || url.search || url.hash) return
-    return {model,key,endpoint:url.href.replace(/\/+$/,'')+'/chat/completions'}
+    if(url.protocol!=='https:' || url.username || url.password || url.search || url.hash) return
+    return {model:model.trim(),key:key.trim(),endpoint:url.href.replace(/\/+$/,'')+'/chat/completions'}
   } catch { return }
 }
 
@@ -258,7 +262,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     const existing=cache.get(id)
     if(existing) return finish('cache',(await existing.result).choice)
     if(now-windowStart>=3600000) { windowStart=now; count=0 }
-    if(count>=32 || inflight>=4) return finish('limit')
+    if(count>=AGENT_CONFIG.hourlyLimit || inflight>=AGENT_CONFIG.maxConcurrent) return finish('limit')
     count++
     inflight++
     // 单个玩家离场不取消其他人正在共用的模型请求。

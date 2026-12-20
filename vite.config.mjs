@@ -3,13 +3,14 @@ import { attachCoop } from './server/network.mjs'
 import { petMiddleware, petPlanner, readPetModel } from './server/pet.mjs'
 
 export default defineConfig(({ mode }) => {
-  const { NIGHT_HUNT_FUNNEL_HOST: host, NIGHT_HUNT_PET_ENV: petEnv } = loadEnv(mode, process.cwd(), 'NIGHT_HUNT_')
+  const env = loadEnv(mode, process.cwd(), ['NIGHT_HUNT_', 'MODEL_'])
+  const host = env.NIGHT_HUNT_FUNNEL_HOST
   if (host && !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(host)) {
     throw new Error('NIGHT_HUNT_FUNNEL_HOST 需要完整的 Funnel 主机名，不含协议、端口或路径')
   }
   const allowedHosts = host ? [host] : []
   function connect({ httpServer, middlewares }) {
-    const planner=petPlanner(readPetModel(petEnv))
+    const planner=petPlanner(readPetModel(env.NIGHT_HUNT_PET_ENV,env))
     middlewares.use(petMiddleware(planner, host))
     if (httpServer) attachCoop(httpServer, host, planner)
   }

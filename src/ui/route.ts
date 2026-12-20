@@ -14,7 +14,7 @@ const route = [
   ['陆','珍尼湖','珍尼湖巨龙','Naga Tasik Chini','八人团本','登上发光石台避开湖浪，合力击碎巨龙的护体鳞片。'],
 ]
 
-export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:(id:Stage)=>void) {
+export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolean)=>void, invite:(id:Stage)=>void) {
   const camp=document.querySelector('main')!
   const trigger=document.querySelector<HTMLButtonElement>('#map-open')!
   const dialog=document.createElement('dialog')
@@ -30,7 +30,10 @@ export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:
       <p id="map-meta"></p><h2 id="map-name"></h2>
       <div class="map-band"><i></i></div>
       <h3 id="map-enemy"></h3><p id="map-brief"></p>
-      <p id="map-team"></p><p id="map-status"></p>
+      <p id="map-team"></p>
+      <div class="map-record"><p id="map-status"></p>
+        <button id="map-single" title="只挑战夜市，记录个人最佳用时。小鬼不会求援或逃往雨巷。">单关计时</button>
+      </div>
       <button class="primary" id="map-start"></button>
       <button id="map-invite">双人协战　<kbd>T</kbd></button>
     </section>
@@ -38,7 +41,7 @@ export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:
   dialog.querySelector('img')!.src=camp.querySelector<HTMLImageElement>('.brand img')!.src
   document.body.append(dialog)
   const get=(id:string)=>dialog.querySelector<HTMLElement>('#'+id)!
-  const islands=get('islands'), start=get('map-start'), coop=get('map-invite')
+  const islands=get('islands'), start=get('map-start'), coop=get('map-invite'), single=get('map-single')
   let index=1, view:ReturnType<typeof chart>|undefined
   const pins=route.map(([num,name],i)=>{
     const pin=document.createElement('button')
@@ -63,7 +66,7 @@ export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:
     get('map-enemy').innerHTML=boss+' <em>'+english+'</em>'
     const job=character.profession
     const tips=guide(job,KITS[job],matchMedia('(pointer:coarse)').matches)
-    get('map-brief').textContent=i===0 ? brief+tips.opening+'，追击逃跑的小鬼，夺回能量。' :
+    get('map-brief').textContent=i===0 ? brief+tips.opening+'。联战中小鬼可召来油鬼仔，残血时可逃往雨巷。' :
       i===1 ? '靠近金色绳索，'+tips.sand+'。引油鬼仔滑过巷心，等它跌倒后，'+tips.pressure+'。' : brief
     get('map-team').hidden=i>=2
     get('map-team').textContent=getProfession(job).name+(i===1?'　＋　AI '+getProfession(companionFor(job)).name:'　·　独行')
@@ -71,7 +74,8 @@ export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:
     get('map-status').textContent=i>=2?'尚未开放':practice?'首关通关后解锁战绩，现可演练':
       best?'已通关　·　个人最佳 '+best.toFixed(1)+' 秒':cleared(stage)?'已通关':'已开放'
     start.hidden=coop.hidden=i>=2
-    start.textContent=stage===1?'单人出发':practice?'携 AI 伙伴演练':'携 AI 伙伴出发'
+    single.hidden=i!==0
+    start.textContent=stage===1?'单人联战':practice?'携 AI 伙伴演练':'携 AI 伙伴出发'
   }
   function close() {
     view?.dispose()
@@ -96,6 +100,7 @@ export function setupRoute(character:Character, launch:(id:Stage)=>void, invite:
   get('map-close').onclick=close
   dialog.oncancel=e=>{ e.preventDefault(); close() }
   start.onclick=()=>{if(index<2){close(); launch(index===1?2:1)}}
+  single.onclick=()=>{if(index===0){close(); launch(1,false)}}
   coop.onclick=()=>{if(index<2){close(); invite(index===1?2:1)}}
   dialog.onkeydown=e=>{
     if(e.altKey||e.metaKey||e.ctrlKey||e.isComposing)return

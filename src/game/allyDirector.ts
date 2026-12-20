@@ -1,4 +1,5 @@
 import { allyInput, type AllyTactic, type Battle, type Player } from './combat.ts'
+import { AGENT_CONFIG } from './agentConfig.ts'
 import type { Profession } from './character'
 import type { ModelCall } from './agentUsage'
 
@@ -11,13 +12,14 @@ export type AllyObservation={
 
 const cap=(n:number)=>Math.min(99,Math.round(n))
 const hp=(p:Player)=>Math.ceil(100*p.hp/p.maxHp)
+const lowHp=(p:Player)=>p.hp/p.maxHp<=AGENT_CONFIG.urgentHpRatio
 const counters=()=>({hits:0,hurt:0,slips:0})
 
-// 按战斗时钟采样。真人接管立即撤销请求，反复断线不能刷新同一局的次数。
+// 真人接管立即撤销请求。同一局再次托管时，重新观察两秒并保留上次询问的时间。
 export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   let battle:Battle|undefined, actor:Player|undefined
   let pending:AbortController|undefined
-  let start=0,next=0,requests=0
+  let start=0,lastRequest=-Infinity
   let stats=counters()
 
   function suspend() {
@@ -30,14 +32,13 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   function reset() {
     suspend()
     battle=undefined
-    start=next=requests=0
+    lastRequest=-Infinity
   }
 
   async function ask(s:Battle,p:Player,mate:Player,data:AllyObservation) {
     if(!plan)return
-    requests++
     const now=s.time
-    next=now+9
+    lastRequest=now
     const call=pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
     const finish=()=>{
@@ -49,7 +50,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       let cached=false
       const choice=await plan(data,call.signal,r=>{cached=r.source==='cache'})
       if(call.signal.aborted || s!==battle || actor!==p || s.status!=='playing' ||
-        !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
+        !s.boss.hp || !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
       p.allyTactic={choice,source:cached?'cache':'model',active:false,until:s.time+9}
     } catch {
       // 未收到合法选项时沿用原有的即时行动。
@@ -75,7 +76,10 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       else stats.hurt++
     }
     const weak=b.action==='stunned' || b.action==='recover'
-    if(plan && !pending && requests<3 && s.time-start>=2 && s.time>=next) {
+    // 受伤或回血可以立即改变本轮的等待时间。未完成的请求不会叠加。
+    const urgent=b.enraged || lowHp(p) || lowHp(mate)
+    const interval=urgent ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
+    if(plan && !pending && s.time+1e-9>=Math.max(start+2,lastRequest+interval)) {
       const skill=b.skill
       const move=b.action!=='windup' && b.action!=='pounce' ? 'idle' :
         skill==='spin' || skill==='jets' || skill==='rush' || skill==='return' ? skill : 'slide'
