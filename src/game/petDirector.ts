@@ -22,6 +22,7 @@ function sample(p:Player,b:Battle['boss']) {
 const cap=(n:number)=>Math.min(99,Math.round(n))
 const windowStats=()=>({walk:0,chase:0,side:0,strikes:0,threats:0,hurt:0,dodges:0})
 type Ledger=ReturnType<typeof petLedger>
+const resting=(p:Player)=>p.petLife?.action==='down' || p.petLife?.action==='retreat'
 
 // 每名真人有自己的观察窗口。此对象放在模拟快照以外，异步结果只进入下一次合法出手的优先级。
 export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void) {
@@ -43,6 +44,13 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
     if(!p?.hp || s.status!=='playing') {
       if(p)delete p.petOrder
       reset()
+      return
+    }
+    // 暂停观察，不重置本局请求预算。受伤前的建议不能在归队后执行。
+    if(resting(p)) {
+      pending?.abort()
+      pending=previous=undefined
+      delete p.petOrder
       return
     }
     if(s.shades.length || !s.time)return
@@ -109,7 +117,7 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
       const tactic=p.allyTactic ?? mate.allyTactic
       observation.team={
         kind:kindOfPet(s,mate),
-        move:mate.petTarget ? null : attack?.move ?? nextPetMove(s,mate).move,
+        move:mate.petTarget || (mate.petLife && mate.petLife.action!=='follow') ? null : attack?.move ?? nextPetMove(s,mate).move,
         same:(attack?.bossId ?? mate.targetBoss ?? 0)===(p.targetBoss??0),
         tactic:s.alley && tactic && tactic.until>now ? tactic.choice : null,
       }
@@ -120,7 +128,7 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
     const call=pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
     plan(observation,call.signal).then(choice=>{
-      if(call.signal.aborted || !p.hp || s.status!=='playing' || s.time-now>14 ||
+      if(call.signal.aborted || !p.hp || resting(p) || s.status!=='playing' || s.time-now>14 ||
           choice===undefined || !Number.isInteger(choice) || !moves[choice]) return
       const {walk,chase,strikes,threats}=observation
       const move=moves[choice]

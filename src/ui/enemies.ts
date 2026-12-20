@@ -1,5 +1,6 @@
-import { ALLEY, inGuardArc, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
-import { ambushMoves, bossTactics, responseNames, skillNames, toyolEmpowered, toyolPressing, twinNames } from '../game/bossTactics.ts'
+import { ALLEY, inGuardArc, isMinyak, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
+import { ambushMoves, bossTactics, responseNames, skillNames, toyolEmpowered, toyolPressing } from '../game/bossTactics.ts'
+import { bossLabel } from '../game/battleLog.ts'
 
 type Boss = Battle['boss']
 
@@ -82,6 +83,7 @@ export function bossStrategy(b:Boss,alley:boolean,shades:number,executingAI:bool
 // 上方只报招式、目标和剩余时间，距离或状态变化不能挤掉预警。
 export function toyolIntent(b:Boss, multiple:boolean, shades:number) {
   if (!b.hp) return ''
+  if (b.action==='escape') return '即将逃脱 '+Math.max(.1,b.duration*(1-b.progress)).toFixed(1)+' 秒'
   const victim=b.targetSeat===0?'你':'队友'
   if (shades) return multiple ? '瞄准'+victim : '幻影 × '+shades
   if (b.action==='guard') {
@@ -128,37 +130,53 @@ export function alleyIntent(b:Boss) {
   return stage+move+' · '+(locked?'锁定':'追踪')+target+timing
 }
 
-// 一场战斗内敌人顺序固定。倒地后保留原席位，避免剩余血条突然换边。
-export function enemyBars(root: HTMLElement, enemies: Boss[], alley: boolean) {
+export function enemyTitle(s:Battle,b:Boss) {
+  const name=bossLabel(s,b)
+  return name==='油鬼仔' || name==='小鬼' ? name : name+'小鬼'
+}
+
+export function enemyIntent(s:Battle,b:Boss) {
+  if(!isMinyak(s,b))return toyolIntent(b,!!s.twin,s.shades.length)
+  if(!b.hp)return ''
+  if(s.twin && b.action==='windup') {
+    const seconds=Math.max(.1,(1-b.progress)*b.duration).toFixed(1)
+    const attack=b.skill ? skillNames[b.skill] : '滑行'
+    return attack+' '+seconds+' 秒'
+  }
+  return alleyIntent(b)
+}
+
+// 援军可能新增一席或替换倒地的小鬼。保留两个血条节点，按快照更新身份。
+export function enemyBars(root: HTMLElement) {
   const template = root.querySelector<HTMLElement>('.foe')!
-  const multiple = enemies.length>1
-  root.classList.toggle('multiple',multiple)
-  const bars = enemies.map((_,index) => {
+  const bars = Array.from({length:2},() => {
     const item = template.cloneNode(true) as HTMLElement
     const find = (selector:string) => item.querySelector<HTMLElement>(selector)!
-    if (alley) {
-      set(find('strong'),'油鬼仔')
-      set(find('em'),'ORANG MINYAK')
-    } else if (multiple) {
-      set(find('strong'),(twinNames[index] ?? String(index+1))+'小鬼')
-      find('em').remove()
-    }
-    return {item,hp:find('.boss-hp'),value:find('.boss-txt'),stagger:find('.stagger'),
+    return {item,name:find('strong'),en:find('em'),hp:find('.boss-hp'),value:find('.boss-txt'),stagger:find('.stagger'),
       shadow:find('.shadow'),marked:find('.marked'),poison:find('.poison'),slowed:find('.slowed'),
       rage:find('.rage'),intent:find('.intent'),debuff:find('.debuff')}
   })
-  root.replaceChildren(...bars.map(bar=>bar.item))
-  return (foes:Boss[],target:number,shades:number) => {
+  root.replaceChildren(bars[0].item)
+  return (state:Battle,foes:Boss[],target:number) => {
+    const multiple=foes.length>1
+    root.classList.toggle('multiple',multiple)
+    const second=bars[1].item
+    if(multiple && !second.parentNode)root.append(second)
+    else if(!multiple && second.parentNode)second.remove()
     for (const [index, b] of foes.entries()) {
       const bar=bars[index]
+      const oil=isMinyak(state,b)
+      set(bar.name,enemyTitle(state,b))
+      bar.en.hidden=multiple
+      if(!multiple)set(bar.en,oil?'ORANG MINYAK':'TOYOL')
       const dead=!b.hp
-      const warning=b.action==='windup' || b.action==='pounce' || b.action==='guard'
+      const warning=b.action==='windup' || b.action==='pounce' || b.action==='guard' || b.action==='escape'
       bar.item.classList.toggle('locked',multiple && !dead && index===target)
       bar.item.classList.toggle('defeated',dead)
-      set(bar.value,multiple && dead?'已击败':Math.ceil(100*b.hp/b.maxHp)+'%')
+      set(bar.value,multiple && dead?oil && !state.alley?'已撤离':'已击败':Math.ceil(100*b.hp/b.maxHp)+'%')
       bar.hp.style.transform='scaleX('+b.hp/b.maxHp+')'
       bar.stagger.style.transform='scaleX('+(dead?0:b.stagger/b.maxStagger)+')'
-      const phase=bossPhase(b,alley)
+      const phase=bossPhase(b,oil)
       bar.rage.hidden=!phase
       set(bar.rage,phase)
       bar.debuff.hidden=dead || !(b.ward>0 || b.mark>0 || b.poison>0 || b.slow>0)
@@ -169,7 +187,7 @@ export function enemyBars(root: HTMLElement, enemies: Boss[], alley: boolean) {
         bar.slowed.hidden=!b.slow
       }
       bar.intent.classList.toggle('warning',warning)
-      set(bar.intent,alley?alleyIntent(b):toyolIntent(b,multiple,shades))
+      set(bar.intent,enemyIntent(state,b))
     }
   }
 }

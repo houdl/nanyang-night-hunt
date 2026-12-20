@@ -14,6 +14,26 @@
 .agent-title:before,.agent-title svg { width:2em; flex:none }
 .agent-title strong { font:700 1.22em var(--serif); letter-spacing:.05em }
 .agent-title span { margin-left:auto; color:var(--accent); font-weight:600 }
+.pet-life {
+  display:grid; grid-template-columns:4.2em 1fr 3.7em; align-items:center; gap:.35em;
+  margin-top:4px; white-space:nowrap; line-height:1.4; --life:var(--accent);
+}
+.pet-life b { color:#fff3d9; font-weight:500 }
+.pet-life b span { display:inline-block; width:2em; margin-right:.2em; color:#b8d0ce }
+.pet-life strong { color:var(--life); text-align:right; font-weight:600 }
+.pet-life [role=meter] {
+  position:relative; background:#061119; border-bottom:2px solid #59635c;
+  text-align:center; font:600 .94em/1.25 system-ui; color:#fff;
+}
+.pet-life i {
+  position:absolute; inset:0 0 -2px; transform-origin:left;
+  background:linear-gradient(90deg,transparent,var(--life)); border-bottom:2px solid var(--life);
+}
+.pet-life [role=meter] span { position:relative; display:block; background:#041621ad }
+.pet-life[data-tone=hit] { --life:#ff9577 }
+.pet-life[data-tone=low] { --life:var(--gold) }
+.pet-life[data-tone=idle] { --life:#eed7b1 }
+.pet-life:is([data-tone=aid],[data-tone=heal]) { --life:#bdfb8f }
 .agent-note { color:#f8f0db; min-height:1.5em; margin:4px 0 6px }
 #boss-feed .agent-note { white-space:pre-line }
 .agent-feed ol { list-style:none; padding:0; margin:0 }
@@ -50,6 +70,7 @@
   .agent-title { gap:4px }
   .agent-title strong { font-size:1.1em; letter-spacing:0 }
   .agent-title:before,.agent-title svg { width:1.6em }
+  .pet-life { margin-top:2px; gap:2px }
   .agent-note { margin:2px 0 }
   .agent-feed li,.agent-feed li:first-child { padding:1px 4px; margin:0; line-height:1.4 }
   .agent-feed li:nth-child(n+4) { display:none }
@@ -68,6 +89,9 @@
 @media (max-width:360px) {
   .agent-feed,#ally:not([hidden]) ~ .agent-feed { width:40vw; padding-inline:4px }
   .agent-title strong { font-size:1em }
+}
+@media (max-width:410px) {
+  #pet-feed { min-width:138px; padding-inline:4px }
 }
 @media (max-height:610px) and (min-width:611px),(max-width:610px) and (max-height:720px) {
   .agent-feed li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
@@ -112,13 +136,38 @@
   #ally.managed ~ .agent-feed li span { display:none }
   #ally.managed ~ #stick { width:74px }
 }
-/* 小屏横握时保留三列，避免托管接手或退出时移动操作区。 */
+/* 小屏横握时两关都保留三列，避免托管接手或退出时移动操作区。 */
 @media (min-width:540px) and (max-width:610px) and (max-height:480px) {
-  .alley .vitals,.alley #ally { width:29vw }
-  .alley #ally ~ #enemy { top:var(--top); width:34vw }
-  .alley #ally ~ .agent-feed { top:calc(var(--top) + 114px); width:28vw }
-  .alley #hint { left:40%; bottom:4%; max-width:38vw; font-size:11px; padding-inline:3px }
-  .alley #actions { display:flex; gap:10px }
-  .alley #actions i { width:42px }
-  .alley #actions [data-action=attack] i { width:50px }
+  #hunt .vitals,#hunt #ally { width:29vw }
+  #hunt #ally ~ #enemy { top:var(--top); width:34vw }
+  #hunt #ally ~ .agent-feed { top:calc(var(--top) + 114px); width:28vw }
+  #hunt #hint { left:40%; bottom:4%; max-width:38vw; font-size:11px; padding-inline:3px }
+  #hunt #actions { display:flex; gap:10px }
+  #hunt #actions i { width:42px }
+  #hunt #actions [data-action=attack] i { width:50px }
+}
+/* 低高度优先保留血量和最新动作，完整记录仍在暂停战报里。 */
+@media (min-width:941px) and (min-height:561px) and (max-height:680px) {
+  #pet-feed { font-size:12px }
+  #pet-feed li:nth-child(n+4),#pet-feed li span { display:none }
+}
+@media (max-width:610px) and (max-height:625px),(min-width:540px) and (max-height:460px) {
+  #pet-feed li:nth-child(n+2),#pet-feed li span { display:none }
+  #pet-feed .agent-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+}
+@media (min-width:540px) and (max-height:366px),(max-width:610px) and (max-height:570px) {
+  #hunt #stick { width:74px }
+  #pet-feed .agent-note { display:none }
+}
+@media (min-width:540px) and (max-height:350px),(max-width:610px) and (max-height:550px) {
+  #pet-feed .agent-total { display:none }
+}
+@media (max-width:539px) and (max-height:535px) {
+  #hunt #ally.managed ~ .agent-feed { top:calc(var(--top) + 198px) }
+  #boss-feed .agent-note,#boss-feed li:nth-child(n+2),#boss-feed li span { display:none }
+  #hunt #hint { bottom:calc(var(--bottom) + 145px); font-size:11px; padding-block:3px }
+}
+@media (min-width:540px) and (max-height:375px) {
+  #boss-feed li:nth-child(n+2),#boss-feed li span { display:none }
+  #boss-feed .agent-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 }

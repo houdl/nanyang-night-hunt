@@ -1,7 +1,8 @@
-import { ALLEY, type Battle, type BattleEvent, type Boss, type Player } from './combat.ts'
+import { ALLEY, RULES, isMinyak, type Battle, type BattleEvent, type Boss, type Player } from './combat.ts'
 import { ambushMoves, bossTactics, responseNames, skillNames as moves, twinNames as twins } from './bossTactics.ts'
 import { petMoves, petSkills, type PetMove, type PetSource } from './petCombat.ts'
 import { petNames } from './petPlans.ts'
+import { PET_LIFE } from './petLife.ts'
 
 export type LogEntry = {time:number,name:string,result:string,detail:string}
 type Cast = {
@@ -9,9 +10,16 @@ type Cast = {
 }
 type PetTrack = {
   order?:{move:PetMove,until:number,line:LogEntry}
-  cast?:Cast, id?:number
+  cast?:Cast & {targets?:string[]}, id?:number
 }
-type BossTrack = {choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean}}
+type BossTrack = {who:string,choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean}}
+
+// 夜市中援军可以替换任意一席，雨巷中的逃跑者仍需沿用原来的名字。
+export function bossLabel(s:Battle,b:Boss) {
+  if(isMinyak(s,b))return '油鬼仔'
+  if(b.escapedFrom!==undefined)return b.maxHp===RULES.duoBossHp/2 ? twins[b.escapedFrom] : '小鬼'
+  return s.twin && s.partner ? twins[b===s.boss?0:1] : '小鬼'
+}
 
 const sources:Record<PetSource,string>={agent:'AI',memory:'记忆',local:'本地'}
 // 客机已把自身换到 0 号席。招式属于唯一的灵宠，同职业时也能认出真实的出手者。
@@ -24,15 +32,16 @@ const join=(parts:string[])=>parts.join(' · ')
 export function battleLog() {
   const pet:LogEntry[]=[],boss:LogEntry[]=[]
   const allies:PetTrack[]=[],foes:BossTrack[]=[]
-  let revision=0,lastTime=-1
+  let revision=0,lastTime=-1,pursuitCount=0,offset=0
 
   function reset() {
     pet.length=boss.length=allies.length=foes.length=0
     lastTime=-1
+    pursuitCount=offset=0
     revision++
   }
   function add(list:LogEntry[],time:number,name:string,result:string,detail:string) {
-    const line={time,name,result,detail}
+    const line={time:time+offset,name,result,detail}
     list.unshift(line)
     if(list.length>60) list.pop()
     revision++
@@ -80,6 +89,18 @@ export function battleLog() {
 
   function watchPet(s:Battle,p:Player,seat:number,events:BattleEvent[]) {
     const t=allies[seat]??={}
+    const whose=players[seat]+'的灵宠'
+    for(const e of events) {
+      if((e.seat??0)!==seat)continue
+      switch(e.type) {
+        case 'petHurt': add(pet,s.time,'灵宠受击','−'+e.amount,whose); break
+        case 'petDodge': add(pet,s.time,'灵宠避险','侧移',whose); break
+        case 'petHeal': add(pet,s.time,'回春雾','+'+e.amount,whose); break
+        case 'petAid': add(pet,s.time,'灵宠互助','+'+e.amount,whose+'获救援'); break
+        case 'petDown': add(pet,s.time,'灵宠休养',PET_LIFE.reviveDelay+' 秒',whose); break
+        case 'petRevive': add(pet,s.time,'灵宠归队','+'+e.amount,whose); break
+      }
+    }
     const attack=p.petAttack
     const cast=events.find(e=>e.type==='petCast' && (e.seat??0)===seat)
     const info=(move:PetMove,source:PetSource)=>join([players[seat]+'的'+owner[move],sources[source]])
@@ -94,6 +115,8 @@ export function battleLog() {
       }
       t.id=attack?.id
       t.cast=start(pet,s.time,petSkills[move].name,info(move,source))
+      // 召援替换已倒地的首领时，不改写此前命中的名字。
+      if(s.twin)t.cast.targets=[bossLabel(s,s.boss),bossLabel(s,s.twin)]
       const follow=cast?.petFollow??attack?.follow
       if(follow)t.cast.notes.push('接'+owner[follow]+'的'+petSkills[follow].name)
     }
@@ -101,7 +124,7 @@ export function battleLog() {
     if(c) {
       for(const e of events) if(e.petMove && (e.seat??0)===seat) effect(c,e,true)
       const done=!attack || !p.hp || s.status!=='playing'
-      if(events.length || done)report(c,s.twin ? twins : undefined,done ? '中断' : undefined)
+      if(events.length || done)report(c,c.targets,done ? '中断' : undefined)
       if(done) delete t.cast
     }
     // 记忆偏好会周期性刷新，仅实际出招时记账。过期的 AI 建议不算命中或落空。
@@ -118,10 +141,16 @@ export function battleLog() {
   }
 
   function watchBoss(s:Battle,b:Boss,id:number,events:BattleEvent[]) {
-    const t=foes[id]??={}
-    const who=s.alley ? '油鬼仔' : s.twin ? twins[id] : '小鬼'
+    const who=bossLabel(s,b),oil=isMinyak(s,b)
+    if(foes[id]?.who!==who) {
+      const old=foes[id]
+      if(old?.cast)report(old.cast,s.partner?players:undefined,'中断')
+      if(old?.guard)update(old.guard,'被打断')
+      foes[id]={who}
+    }
+    const t=foes[id]
     const plan=b.plan
-    const combo=plan && bossTactics[s.alley ? 2 : 1][plan.choice]
+    const combo=plan && bossTactics[oil ? 2 : 1][plan.choice]
     const changed=t.choice!==plan?.choice || t.step!==plan?.step
     t.choice=plan?.choice
     t.step=plan?.step
@@ -148,7 +177,7 @@ export function battleLog() {
     const active=b.action==='windup' || b.action==='pounce'
     if(active && !t.cast) {
       // 折返的回程沿用去程记录。只有步数真正增加的那招属于 AI，插入的闪现和后续轮换仍是本地招式。
-      const move=b.skill==='return' ? 'rush' : b.skill??(s.alley?'slide':'pounce')
+      const move=b.skill==='return' ? 'rush' : b.skill??(oil?'slide':'pounce')
       const memory=b.toyol, ambush=memory?.ambush
       const intercept=ambush && ambushMoves[ambush.step-1]===move
       const response=memory?.response
@@ -177,10 +206,10 @@ export function battleLog() {
     const c=t.cast
     if(!c)return
     const before=c.notes.length
-    if(s.alley) {
+    if(s.alley && oil) {
       // 只记录本次滑行新留下的油污，不能把上一次还未消散的区域也算进来。
       const pool=s.alley.pools?.at(-1)
-      if(pool && pool.until>=c.line.time+ALLEY.poolTime && !c.notes.includes('留下油污'))c.notes.push('留下油污')
+      if(pool && pool.until>=c.line.time-offset+ALLEY.poolTime && !c.notes.includes('留下油污'))c.notes.push('留下油污')
       if(b.skill==='return' && b.action==='windup') {
         const lock='回冲锁定'+players[b.targetSeat??0]
         if(!c.notes.includes(lock))c.notes.push(lock)
@@ -188,7 +217,7 @@ export function battleLog() {
     }
     for(const e of events) if(!e.petMove && (e.bossId??0)===id)effect(c,e,false)
     const done=!active || s.status!=='playing'
-    const interrupted=b.action==='dead' || b.action==='stunned' || active
+    const interrupted=b.action==='dead' || b.action==='stunned' || b.action==='escape' || active
     if(events.length || done || before!==c.notes.length)report(c,s.partner ? players : undefined,done ? interrupted ? '中断' : '落空' : undefined)
     if(done) delete t.cast
   }
@@ -198,10 +227,21 @@ export function battleLog() {
     if(s.time===lastTime && s.status!=='playing')return
     const events=s.time===lastTime ? [] : s.events
     lastTime=s.time
+    offset=s.pursuit?.firstTime??0
     watchPet(s,s.player,0,events)
     if(s.partner)watchPet(s,s.partner,1,events)
     watchBoss(s,s.boss,0,events)
     if(s.twin)watchBoss(s,s.twin,1,events)
+    // 房间快照包含整份联战决定，按已消费的条数补齐，重连和重复帧不重记。
+    const log=s.pursuit?.log
+    if(log && pursuitCount<log.length) {
+      while(pursuitCount<log.length) {
+        const e=log[pursuitCount++]
+        add(boss,e.time-(e.stage===1?offset:0),e.name,e.result,e.detail)
+      }
+      // 重连时同时收到本关当前招式和更早的夜市决定。
+      boss.sort((a,b)=>b.time-a.time)
+    }
   }
   // plan.step 在收招后仍保留，用本次起手记录区分第 2 招执行中和后续本地轮换。
   const executingAI=(id:number)=>!!foes[id]?.cast?.ai

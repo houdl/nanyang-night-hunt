@@ -1,13 +1,14 @@
 // 每个连接只能控制一个席位。房间不依赖 WebSocket，收发边界是解码后的消息对象。
 import { randomBytes, randomInt } from 'node:crypto'
 import { defaultCharacter, palettes, professions } from '../src/game/character.ts'
-import { createAlleyBattle, createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { createAlleyBattle, createDuoBattle, createPursuitBattle, createPursuitAlley, stepDuoBattle } from '../src/game/combat.ts'
+import { pursuitDirector } from '../src/game/pursuitDirector.ts'
 import { allyDirector } from '../src/game/allyDirector.ts'
 import { kindOfPet } from '../src/game/petCombat.ts'
 import { petLedger } from '../src/game/petExperience.ts'
 import { petDirector } from '../src/game/petDirector.ts'
 import { bossDirector } from '../src/game/bossDirector.ts'
-import { agentUsage, metered } from '../src/game/agentUsage.ts'
+import { agentUsage, carryUsage, metered } from '../src/game/agentUsage.ts'
 import { lessonsFor } from '../src/game/petPlans.ts'
 
 const MAX_ROOMS = 100
@@ -19,7 +20,8 @@ const neutral = () => ({ x: 0, z: 0, attack: false, dodge: false, counter: false
 const keys = ['attack', 'dodge', 'counter', 'dash']
 const token = () => randomBytes(24).toString('base64url')
 const connected = room => room.seats.every(seat => seat?.peer)
-const assisted = room => room.stage===2 && room.state && room.seats.some(s => s.peer)
+const crossing = room => room.pursuit && room.stage===2 && room.phase==='intro'
+const assisted = room => room.stage===2 && room.state && !crossing(room) && room.seats.some(s => s.peer)
 const error = (peer, message) => peer.send({ type: 'error', message })
 
 function newSeat(raw) {
@@ -40,6 +42,7 @@ function broadcast(room, packet) {
 function describe(room) {
   broadcast(room, {
     type: 'room', stage: room.stage, next: room.seats.map(s => !!s?.next), phase: room.phase, round: room.round,
+    ...(room.pursuit ? {pursuit:true} : {}),
     characters: room.seats.map(s => s?.character ?? null),
     connected: room.seats.map(s => !!s?.peer),
     retry: room.seats.map(s => !!s?.retry),
@@ -92,15 +95,22 @@ function consume(seat, time) {
 
 function begin(room, time, nextStage=false) {
   room.bossDirector?.reset()
+  room.pursuitDirector?.reset()
   room.prompts?.abort()
+  // 联战换关只有房间能结算。练习再战从原始入场快照恢复，不重复扣血或加血。
+  if(room.pursuit && nextStage) {
+    room.entry=createPursuitAlley(room.state)
+    room.entry.agentUsage=carryUsage(room.state.agentUsage)
+  }
   if (nextStage) room.stage=2
   room.phase = room.round && !nextStage ? 'ready' : 'intro'
   room.round++
   room.activity = time
   const jobs=room.seats.map(seat=>seat.character.profession)
-  room.state = room.stage===2 ? createAlleyBattle(...jobs) : createDuoBattle(...jobs)
+  if(room.pursuit)room.state=room.entry ? structuredClone(room.entry) : createPursuitBattle(...jobs)
+  else room.state = room.stage===2 ? createAlleyBattle(...jobs) : createDuoBattle(...jobs)
   const round=room.round
-  const meter=room.state.agentUsage=agentUsage()
+  const meter=room.state.agentUsage??=agentUsage()
   const changed=()=>{
     if(round===room.round && !room.prompts.signal.aborted)
       broadcast(room,{type:'usage',round,meter})
@@ -108,6 +118,8 @@ function begin(room, time, nextStage=false) {
   room.prompts=new AbortController()
   room.hint=room.planner && metered(()=>meter.hint,room.planner,changed)
   room.bossDirector=room.planner?.boss && bossDirector(metered(()=>meter.boss,room.planner.boss,changed))
+  room.pursuitDirector=room.pursuit && room.stage===1 ? pursuitDirector(
+    room.planner?.pursuit && metered(()=>meter.boss,room.planner.pursuit,changed)) : undefined
   const choosePet=room.orderPet && metered(()=>meter.pet,room.orderPet,changed)
   const chooseAlly=room.planner?.ally && metered(()=>meter.ally,room.planner.ally,changed)
   for(const [i,p] of [room.state.player,room.state.partner].entries()) {
@@ -141,6 +153,7 @@ function advance(room, time) {
     // 第二关托管时每步只接收一个来源的输入，原玩家重连即接回同一角色。
     const inputs = room.seats.map(seat => seat.peer ? consume(seat,time) : seat.allyDirector.input(state))
     stepDuoBattle(state, inputs, 1 / HZ)
+    if(room.pursuitDirector)room.pursuitDirector.observe(state)
     room.bossDirector?.observe(state)
     for(const seat of room.seats) seat.director.observe(state)
     for (const [i, actor] of [state.player, state.partner].entries()) {
@@ -153,6 +166,10 @@ function advance(room, time) {
     if (state.events.some(e => e.type === 'break')) room.slowTicks = Math.round(.52 * HZ)
     if (state.status !== 'playing') {
       for (const seat of room.seats) seat.allyDirector?.suspend()
+      if(state.status==='escaped') {
+        snapshot(room)
+        return begin(room,time,true)
+      }
       room.phase = 'settled'
       room.activity = time
       describe(room)
@@ -188,6 +205,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
   function close(room, message) {
     room.prompts?.abort()
     room.bossDirector?.reset()
+    if(room.pursuitDirector)room.pursuitDirector.reset()
     for(const seat of room.seats) {
       seat?.director?.reset()
       seat?.allyDirector?.reset()
@@ -198,7 +216,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
   }
 
   function expired(room, time) {
-    if (room.stage===2 && room.state) {
+    if (room.stage===2 && room.state && !crossing(room)) {
       for (const seat of room.seats) {
         if (!seat.peer && time >= seat.deadline) seat.token = null
       }
@@ -238,6 +256,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
       let code
       do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
       const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage:msg.stage===2 ? 2 : 1, orderPet, planner }
+      room.pursuit=room.stage===1 && msg.pursuit===true
       rooms.set(code, room)
       return bind(room, 0, peer, time)
     }
@@ -262,6 +281,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
     if (!member) return enter(peer, msg, time)
     const { room, seat } = member
     if (expired(room, time)) return
+    if(room.pursuit && msg.round!==undefined && msg.round!==room.round)return
     switch (msg.type) {
       case 'hint':
         return hint(room,seat,msg)
@@ -275,7 +295,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
       case 'ready':
         if (room.phase !== 'intro') return
         seat.ready = true
-        if (room.seats.every(s => s.ready || (room.stage===2 && !s.peer))) {
+        if (room.seats.every(s => s.ready || (room.stage===2 && !crossing(room) && !s.peer))) {
           room.phase = 'ready'
           room.activity = time
           describe(room)
@@ -310,6 +330,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
     const { room, seat } = member
     members.delete(peer)
     seat.peer = null
+    if(room.pursuit && room.phase==='intro')seat.ready=false
     room.activity = now()
     seat.deadline = room.activity + RESUME_MS
     if (assisted(room)) {

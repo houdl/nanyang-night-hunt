@@ -7,20 +7,20 @@
 #coop:hover,#party form button:hover,#copy-link:hover { background-color:#29515e; color:white; border-color:var(--gold) }
 #coop svg { width:19px }
 #coop kbd { font-size:11px; padding:1px 4px }
-#party {
+#party,#pursuit-menu {
   --line:#e6c17d66;
   position:fixed; width:min(428px,92vw); max-height:92svh; padding:36px clamp(22px,4.5vw,42px) 22px;
   border:1px solid var(--line); text-align:center; color:inherit; margin:auto;
   background:radial-gradient(ellipse at top,#163b43 0%,#09202b 48%,#05141f 96%);
   box-shadow:inset 0 0 0 5px #04141b,inset 0 0 0 6px #ecc57133,0 24px 100px #000b;
 }
-#party::backdrop { background:#000d17b8; backdrop-filter:blur(5px) }
-#party[open] { animation:arrive .21s ease-out }
+#party::backdrop,#pursuit-menu::backdrop { background:#000d17b8; backdrop-filter:blur(5px) }
+#party[open],#pursuit-menu[open] { animation:arrive .21s ease-out }
 @keyframes arrive { from { opacity:0; transform:translateY(8px) } }
 #dismiss { position:absolute; right:11px; top:11px; color:var(--gold); display:grid; place-items:center; width:36px; height:36px }
 .party-kicker { color:var(--gold); font-size:13px; letter-spacing:.2em }
-#party-title { margin:8px 0 0; letter-spacing:.18em; padding-left:.18em; font-size:clamp(30px,5.6vh,44px) }
-#party .divider { display:flex; margin:18px 0 24px }
+#party-title,#pursuit-title { margin:8px 0 0; letter-spacing:.18em; padding-left:.18em; font-size:clamp(30px,5.6vh,44px) }
+#party .divider,#pursuit-menu .divider { display:flex; margin:18px 0 24px }
 #party p,#party label { font-size:14px; line-height:1.65; letter-spacing:.04em; color:#cedddc }
 #party .primary { margin-top:18px; min-height:50px; font-size:18px }
 #party-jobs { display:grid; grid-template-columns:repeat(4,1fr); margin:16px 0 11px; border-block:1px solid var(--line) }
@@ -78,5 +78,49 @@
   #coop svg,#coop kbd { display:none }
 }
 @media (max-width:360px) { .brand img { display:none } #coop { margin-right:5px } }
+
+#pursuit-open,#pursuit-duo {
+  display:flex; align-items:center; justify-content:center; gap:9px;
+  width:100%; margin-top:10px; min-height:40px; color:#ffe0a1;
+  border:1px solid #dfb875a6; background:linear-gradient(90deg,#072432a6,#145058ce,#072432a6);
+  font:600 clamp(15px,1.15vw,20px) var(--serif); letter-spacing:.16em;
+}
+#pursuit-open:hover,#pursuit-duo:hover { color:white; border-color:var(--gold) }
+#pursuit-open svg { width:17px }
+#pursuit-open kbd,#pursuit-menu kbd { font:12px system-ui; letter-spacing:0 }
+#pursuit-menu p { text-align:left; font-size:15px; line-height:1.8; margin-bottom:12px; color:#d5e5e4 }
+#pursuit-menu b { color:var(--gold); margin-right:9px }
+#pursuit-menu .pursuit-rule { font-size:13px; color:#94dccb; text-align:center }
+#pursuit-back { margin-top:10px; padding:8px 12px; font-size:14px }
+@media (pointer:coarse) { #pursuit-open kbd,#pursuit-menu kbd { display:none } }
+@media (min-width:861px) and (max-height:780px) {
+  main .camp-actions { margin-top:14px }
+  #pursuit-open,.custom .keyboard-guide { margin-top:8px }
+}
+@media (min-width:650px) and (max-height:650px) {
+  main .camp-actions { margin-top:8px; padding-right:32%; gap:6px }
+  #pursuit-open { position:absolute; margin:0; right:0; bottom:0; height:42px; width:30%; font-size:14px; letter-spacing:.04em }
+  #pursuit-open svg,#pursuit-open kbd,main #depart svg,.custom .keyboard-guide { display:none }
+  main #depart { padding:0; font-size:14px; letter-spacing:.03em }
+}
+@media (max-height:680px),(max-width:380px) {
+  #pursuit-menu { padding:20px 18px 10px }
+  #pursuit-menu .divider { margin:12px 0 14px }
+  #pursuit-menu p { font-size:14px; line-height:1.6; margin-bottom:9px }
+  #pursuit-solo { min-height:42px }
+}
+@media (max-height:540px) {
+  #pursuit-menu { padding:14px 22px 8px; width:min(530px,94vw); max-height:96svh }
+  #pursuit-menu .divider { display:none }
+  #pursuit-title { margin:6px 0; font-size:22px }
+  #pursuit-menu p { font-size:13px; margin:5px 0; line-height:1.6 }
+  #pursuit-menu button { min-height:34px; margin-top:4px }
+}
+@media (min-width:480px) and (max-height:440px) {
+  #pursuit-menu[open] { display:grid; grid-template-columns:1fr 1fr; gap:0 10px }
+  #pursuit-menu>:not(button),#pursuit-back { grid-column:1/-1 }
+  #pursuit-menu p { margin-block:2px }
+  #pursuit-menu #pursuit-back { padding:3px 8px; min-height:30px }
+}
 @media (pointer:coarse) { #coop kbd { display:none } }
 @media (prefers-reduced-motion:reduce) { #party[open] { animation:none } }

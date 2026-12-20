@@ -62,7 +62,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
     if(battle!==s) { reset(); battle=s }
     const p=seat===0?s.player:s.partner, mate=seat===0?s.partner:s.player
     const {alley,boss:b}=s
-    if(!alley || !p?.hp || !mate?.hp || s.status!=='playing') {
+    if(!alley || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
       if(actor)suspend()
       return allyInput(s,seat)
     }

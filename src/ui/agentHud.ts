@@ -1,10 +1,13 @@
-import type { Battle } from '../game/combat'
+import type { Battle, Player } from '../game/combat'
+import type { Seat } from '../game/duo'
 import type { Profession } from '../game/character'
-import { battleLog, type LogEntry } from '../game/battleLog'
+import { battleLog, bossLabel, type LogEntry } from '../game/battleLog'
 import { type AgentUsage, type UsageBucket, usageSummary } from '../game/agentUsage'
-import { twinNames } from '../game/bossTactics'
+import { isMinyak } from '../game/combat'
+import { pursuitStrategy } from './pursuitHud'
 import { bossPhase, bossStrategy } from './enemies'
 import { allyTokens } from './allyHud'
+import { petRoster, petVitals } from './petLifeHud'
 import { petNames, petSpecies } from '../game/petPlans'
 import { petSkills } from '../game/petCombat'
 import './agentHud.css'
@@ -59,9 +62,38 @@ function feed(node:HTMLElement,title:string,pet?:Profession) {
   return {role,name,status:find('.agent-title span'),note:find('.agent-note'),total:find('.agent-total'),update}
 }
 
-export function createAgentHud(root:HTMLElement,kind:Profession,initial:Battle,coop:boolean) {
+function petBar(before:HTMLElement,owner:string,kind:Profession) {
+  const row=document.createElement('div')
+  row.className='pet-life'
+  row.innerHTML='<b><span></span></b><div role="meter" aria-valuemin="0"><i></i><span></span></div><strong></strong>'
+  const [name,meter,status]=row.children
+  set(name.firstChild!,owner)
+  name.append(petNames[kind])
+  meter.setAttribute('aria-label',owner+'的灵宠'+petNames[kind]+'生命')
+  const bar=meter.firstElementChild as HTMLElement
+  before.before(row)
+  return (p:Player,time:number)=>{
+    const v=petVitals(p,time)
+    const value=v.hp+'/'+v.maxHp
+    if(meter.lastChild!.textContent!==value) {
+      set(meter.lastChild!,value)
+      meter.setAttribute('aria-valuenow',String(v.hp))
+      meter.setAttribute('aria-valuemax',String(v.maxHp))
+      bar.style.transform='scaleX('+v.hp/v.maxHp+')'
+    }
+    if(row.dataset.tone!==v.tone)row.dataset.tone=v.tone
+    set(status,v.status)
+    return v
+  }
+}
+
+export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
+  const coop=seat!==undefined
+  const {mine:kind,ally}=petRoster(initial,seat)
   const log=battleLog()
   const pet=feed(root.querySelector('#pet-feed')!,petNames[kind],kind)
+  const ownBar=petBar(pet.note,'我',kind)
+  const allyBar=ally && petBar(pet.note,'队友',ally)
   const boss=feed(root.querySelector('#boss-feed')!,initial.alley?'油鬼仔':initial.twin?'双鬼':'小鬼')
   const report=root.querySelector('#usage-report')!
   const history=root.querySelector<HTMLDetailsElement>('#agent-history')!
@@ -77,22 +109,25 @@ export function createAgentHud(root:HTMLElement,kind:Profession,initial:Battle,c
       hudRev=log.revision
     }
     const {player:p,boss:b,twin}=state
-    const pick=p.petReviews?.at(-1)
-    set(pet.status,tip?.online?'AI 新领悟':tip?.remembered?'已掌握':
-      meter.hint.pending?'AI 分析中':status(meter.pet,!!pick))
+    const life=ownBar(p,state.time)
+    if(state.partner)allyBar?.(state.partner,state.time)
+    const review=p.petReviews?.at(-1)
+    // 休养前取消的指令仅留在战报里，归队后不再显示成待执行建议。
+    const pick=review?.used || (p.petOrder?.source==='agent' && p.petOrder.until>=state.time) ? review : undefined
+    set(pet.status,life.headline || (tip?.online?'AI 新领悟':tip?.remembered?'已掌握':
+      meter.hint.pending?'AI 分析中':status(meter.pet,!!pick)))
     const suggestion=pick && (pick.used?'AI 已执行 · ':'AI 建议 · ')+petSkills[pick.move].name
-    set(pet.note,tip?.text || suggestion || (p.hp?'命中首领后出击':'主人已倒地'))
+    set(pet.note,life.note || tip?.text || suggestion || '命中首领后出击')
     set(pet.total,'出击 '+(p.petStats?.casts??0)+'　经验 +'+(p.petStats?.hits??0))
     const target=(!p.hp && state.partner ? state.partner : p).targetBoss
     const selected=twin?.hp && (!b.hp || target===1) ? twin : b
     const id=selected===b?0:1
-    const phase=bossPhase(selected,!!state.alley)
-    if(!state.alley) {
-      // 极窄屏会收起“首领”前缀，强化和狂暴仍跟着当前目标的名字显示。
-      set(boss.role,phase?'':'首领 · ')
-      set(boss.name,(phase?phase+' · ':'')+(twin?twinNames[id]:'小鬼'))
-    }
-    const strategy=bossStrategy(selected,!!state.alley,state.shades.length,log.executingAI(id))
+    const oil=isMinyak(state,selected)
+    const phase=bossPhase(selected,oil)
+    // 极窄屏会收起“首领”前缀，强化和狂暴仍跟着当前目标的名字显示。
+    set(boss.role,phase?'':'首领 · ')
+    set(boss.name,(phase?phase+' · ':'')+bossLabel(state,selected))
+    const strategy=pursuitStrategy(state,selected) ?? bossStrategy(selected,oil,state.shades.length,log.executingAI(id))
     set(boss.status,strategy.status??status(meter.boss,false))
     set(boss.note,strategy.note)
     set(boss.total,scope+' '+usageSummary(meter).total+' tokens')
@@ -138,5 +173,5 @@ export function createAgentHud(root:HTMLElement,kind:Profession,initial:Battle,c
     history.open=false
     journal.replaceChildren()
   }
-  return {observe:log.observe,render,review,reset}
+  return {kind,observe:log.observe,render,review,reset}
 }

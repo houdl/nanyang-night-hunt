@@ -655,6 +655,21 @@ function animateToyol(eyes, loot, j, state, time, fall, recoil) {
     if (state.skill==='curse') loot.emissiveIntensity+=.99*roar
   } else if (action === 'arrival') {
     landToyol(j, t)
+  } else if (action === 'escape') {
+    // 与偷能后奔跑的 flee 分开。原地合爪结印，回头确认退路，最后下蹲蓄势。
+    const gather=smooth(t,0,.19),crouch=smooth(t,.66,1)
+    const glance=sin(PI*smooth(t,.18,.73))
+    const bend=.32*gather+.63*crouch
+    j.hips.position.y-=.112*bend
+    j.legL.rotation.x=j.legR.rotation.x=-.67*bend
+    j.kneeL.rotation.x=j.kneeR.rotation.x=1.13*bend
+    j.body.rotation.set(.09+.32*bend,-.46*glance,0)
+    j.head.rotation.set(-.06-.37*bend,-.8*glance,.16*glance)
+    reachHand(j.armR,j.elbowR,j.wristR,new T.Vector3(-.105,.31,.48),-1,gather)
+    reachHand(j.armL,j.elbowL,j.wristL,new T.Vector3(.105,.31,.48),1,gather)
+    j.bag.rotation.set(-.18*gather,.22*glance,.08*sin(PI*t*9))
+    loot.emissiveIntensity=.24+1.74*t
+    eyes.emissiveIntensity+=.88*t
   } else if (action === 'idle') {
     const wave = sin(time*3.4)
     j.body.rotation.y = .09*wave

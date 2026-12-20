@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { CHARGE } from '../game/roles.ts'
+import { isMinyak } from '../game/combat.ts'
 import { createSpellBatches, sprite } from './professionBatches.js'
 
 const {sin,cos,PI}=Math, tau=2*PI
@@ -77,7 +78,7 @@ export function createProfessionEffects(scene,team,partner,reduced,jumpHeight) {
       origins.set(s.id,start)
     }
     const boss=s.bossId===1 ? state.twin : state.boss
-    const height=s.shadeId!==undefined ? .62 : .98+(state.alley || !boss ? 0 : jumpHeight(boss))
+    const height=s.shadeId!==undefined ? .62 : .98+(!boss || isMinyak(state,boss) ? 0 : jumpHeight(boss))
     const arc=reduced ? 0 : herb ? .94 : seeker ? .5 : fire ? .34 : .055
     const dx=(s.x-s.fromX)/Math.max(.0001,t), dz=(s.z-s.fromZ)/Math.max(.0001,t)
     const yaw=t ? Math.atan2(dx,dz) : (s.seat===1 ? state.partner : state.player).yaw
@@ -246,7 +247,7 @@ export function createProfessionEffects(scene,team,partner,reduced,jumpHeight) {
         if(actor?.hp && actor.shield>0)batch.ward(actor,reduced ? 0 : time*4)
       }
       for(const enemy of [state.boss,state.twin]){
-        if(enemy)status(enemy,time,state.alley ? 0 : jumpHeight(enemy))
+        if(enemy)status(enemy,time,isMinyak(state,enemy) ? 0 : jumpHeight(enemy))
       }
       // 终结一击可直接结算，该帧快照可能还保留刚命中或到期的条目。
       for(const id of origins.keys())if(!state.shots.some(s=>s.id===id))origins.delete(id)

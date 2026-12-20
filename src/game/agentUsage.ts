@@ -8,6 +8,17 @@ export type UsageBucket={
 export type AgentUsage=Record<'pet'|'boss'|'hint'|'ally',UsageBucket>
 const bucket=():UsageBucket=>({input:0,output:0,total:0,partial:false,unknown:false,pending:0,cache:0,calls:0})
 export const agentUsage=():AgentUsage=>({pet:bucket(),boss:bucket(),hint:bucket(),ally:bucket()})
+
+// 联战只继承已收到的回执。上一关未完的请求不再等待，不能把残留的「分析中」带到雨巷。
+export function carryUsage(meter:AgentUsage):AgentUsage {
+  const next=structuredClone(meter)
+  for(const part of Object.values(next)) {
+    if(part.pending)part.unknown=part.partial=true
+    part.pending=0
+    delete part.last
+  }
+  return next
+}
 const valid=(n?:number):n is number=>n!==undefined && Number.isSafeInteger(n) && n>=0
 
 export function recordUsage(part:UsageBucket,receipt:UsageReceipt) {

@@ -108,7 +108,7 @@ function launch(s:Battle,p:Player,enemies:Boss[],fx:Effects) {
 }
 
 export function stepPet(s:Battle,p:Player,enemies:Boss[],dt:number,fx:Effects) {
-  if(!p.hp || p.petTarget || s.shades.length || s.status!=='playing') {
+  if(!p.hp || p.petTarget || (p.petLife && p.petLife.action!=='follow') || s.shades.length || s.status!=='playing') {
     delete p.petAttack
     return
   }

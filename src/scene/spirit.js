@@ -2,8 +2,9 @@ import * as T from 'three'
 import { createLandSpirit } from './landSpirit.js'
 import { createMoonMoth } from './moonMoth.js'
 import { contactShadow } from './surfaces.js'
-import { createPetMotion, detour, pulse } from './petMotion.js'
+import { afterglow, createPetMotion, detour, pulse } from './petMotion.js'
 import { createPetEffects } from './petEffects.js'
+import { PET_LIFE } from '../game/petLife.ts'
 
 const {sin,cos,PI}=Math
 const {smoothstep,clamp}=T.MathUtils
@@ -191,7 +192,7 @@ export function createSpiritModel(job) {
   return createLandSpirit(job)
 }
 
-export function createSpirit(job='pendekar',partner=false) {
+export function createSpirit(job='pendekar',partner=false,allyJob,alley=false) {
   const actor=new T.Group()
   actor.name=partner ? 'partnerSpirit' : 'spirit'
   actor.visible=false
@@ -199,7 +200,7 @@ export function createSpirit(job='pendekar',partner=false) {
   const {model,animate}=createSpiritModel(job)
   actor.add(model)
   const motion=createPetMotion(land)
-  const effects=createPetEffects(actor,job)
+  const effects=createPetEffects(actor,job,allyJob)
   const shade=land && contactShadow(1.63,.035)
   if(shade)actor.add(shade)
   const home=new T.Vector3(),launch=new T.Vector3(),axis=new T.Vector3()
@@ -209,6 +210,8 @@ export function createSpirit(job='pendekar',partner=false) {
   let side=partner ? 1 : -1,fetching=false,returning=1,lastProgress=0,stand,attackId
   function reset() {
     actor.visible=false
+    model.scale.setScalar(1)
+    model.rotation.set(0,0,0)
     effects.reset()
     attackId=undefined
     side=partner ? 1 : -1
@@ -216,7 +219,7 @@ export function createSpirit(job='pendekar',partner=false) {
     returning=1
     lastProgress=0
   }
-  function update(p,ally,camera,time,dt,reduced=false) {
+  function update(p,ally,camera,time,dt,reduced=false,battleTime=time) {
     if(!p?.hp){reset();return}
     if(stand)stand.visible=false
     const clock=time+offset
@@ -229,21 +232,38 @@ export function createSpirit(job='pendekar',partner=false) {
     if(Math.abs(ndc)>.68)side=-Math.sign(ndc)
     else if(Math.abs(ndc)<.53 && Math.abs(separation)>.58)side=Math.sign(separation)
     const narrow=camera.aspect<.85
-    // 待命巡游只在镜头就位后开始。靠近画面边缘时收窄横移，给主人留出挥刀的空间。
-    const roam=reduced ? 0 : smoothstep(time,1.2,2.3)
-    const margin=(.84-ndc*side)*Math.max(.1,-relative.z)/camera.projectionMatrix.elements[0]
-    const width=side*Math.min((narrow ? 1.08 : 1.38)+roam*.22*sin(clock*1.88),Math.max(.73,margin))
-    const back=(land ? -.15 : .05)+roam*.46*sin(clock*1.53)
-    home.set(p.x+width*axis.x-back*axis.z,land ? 0 : 1.44,p.z+width*axis.z+back*axis.x)
     const fresh=!actor.visible
     actor.visible=true
     actor.scale.setScalar((narrow ? .43 : .54)*clamp(-relative.z/6,.61,1))
-    const target=p.petTarget,follow=1-Math.exp(-dt*(land ? 10 : 14))
-    const attack=target ? undefined : p.petAttack
+    const life=p.petLife
+    const resting=life?.action==='down',evading=life?.action==='evade',retreating=life?.action==='retreat'
+    const busy=resting || evading || retreating
+    const target=busy ? null : p.petTarget
+    const attack=busy || target ? undefined : p.petAttack
+    if(life)home.set(life.x,land ? 0 : resting ? .39 : 1.44,life.z)
+    else if(alley && battleTime===0){
+      // 等待首个输入时还没有模拟坐标，按固定出生点左右分开，避开拉绳柱。
+      home.set(p.x+Math.sign(p.x)*PET_LIFE.homeX,land ? 0 : 1.44,p.z+PET_LIFE.alleyZ)
+    }else {
+      // 开场镜头与没有灵宠坐标的旧快照按镜头构图待命。
+      const roam=reduced ? 0 : smoothstep(time,1.2,2.3)
+      const margin=(.84-ndc*side)*Math.max(.1,-relative.z)/camera.projectionMatrix.elements[0]
+      const width=side*Math.min((narrow ? 1.08 : 1.38)+roam*.22*sin(clock*1.88),Math.max(.73,margin))
+      const back=(land ? -.15 : .05)+roam*.46*sin(clock*1.53)
+      home.set(p.x+width*axis.x-back*axis.z,land ? 0 : 1.44,p.z+width*axis.z+back*axis.x)
+    }
     const pos=actor.position
     before.copy(pos)
     let dive=0,facing=0
-    if(target){
+    if(busy){
+      // 撤退和侧闪打断未结束的拾球与进攻，不再沿旧轨迹返航。
+      fetching=false
+      attackId=undefined
+      returning=1
+      lastProgress=0
+      pos.copy(home)
+      dive=resting ? 1 : evading ? .53 : .32
+    }else if(target){
       attackId=undefined
       const t=clamp(target.progress,0,1)
       if(!fetching || t<lastProgress){
@@ -271,17 +291,21 @@ export function createSpirit(job='pendekar',partner=false) {
         attackId=undefined
         launch.copy(pos)
         fetching=false
-        if(land)detour(launch,home,p,bend)
+        if(land && !life)detour(launch,home,p,bend)
       }
       returning=Math.min(1,returning+dt/.42)
       dive=smoothstep(lastProgress,.4,1)*(1-smoothstep(returning,0,.67))
-      if(fresh)pos.copy(home)
+      if(life){
+        // 模拟已给出返程路线，拾球后只补飞行高度。
+        pos.copy(home)
+        if(!land && returning<1)pos.y=T.MathUtils.lerp(launch.y,home.y,smoothstep(returning,0,1))
+      }else if(fresh)pos.copy(home)
       else if(returning<1) {
         const f=smoothstep(returning,0,1)
         pos.lerpVectors(launch,home,f)
         if(land)pos.addScaledVector(bend,sin(PI*f))
         else if(!reduced)pos.y+=.17*sin(PI*returning)
-      }else pos.lerp(home,follow)
+      }else pos.lerp(home,1-Math.exp(-dt*(land ? 10 : 14)))
     }
     const dx=pos.x-before.x,dz=pos.z-before.z
     const speed=fresh || !dt ? 0 : Math.min(1,Math.hypot(dx,dz)/(5.3*dt))
@@ -289,19 +313,23 @@ export function createSpirit(job='pendekar',partner=false) {
     let yaw=land ? p.yaw+side*.49 : cameraYaw+(moth ? PI+side*.29 : -side*1.95)
     if(target)yaw=Math.atan2(target.x-launch.x,target.z-launch.z)
     if(attack && attack.progress<.75)yaw=facing
-    else if((land || attack) && speed>.17)yaw=Math.atan2(dx,dz)
+    else if((land || attack || busy) && speed>.17)yaw=Math.atan2(dx,dz)
     const delta=yaw-actor.rotation.y
     actor.rotation.y+=Math.atan2(sin(delta),cos(delta))*(fresh ? 1 : 1-Math.exp(-dt*(attack ? 24 : 16)))
     if(shade) {
       shade.position.y=.035-pos.y/actor.scale.y
       shade.material.uniforms.strength.value=1/(1+pos.y*2.5)
     }
-    if(moth){
-      model.position.y=reduced ? 0 : .11*sin(clock*3.67)
-      model.rotation.z=reduced ? 0 : .096*sin(clock*2.03)
-    }
-    animate(clock,reduced,speed,dive,reduced ? undefined : attack)
-    effects.update(attack,time,reduced)
+    const still=reduced || resting
+    const hit=still ? 0 : afterglow(battleTime,life?.hitAt,.32)
+    const waking=still ? 0 : afterglow(battleTime,life?.revivedAt,.48)
+    const spread=resting ? .78 : 1+.12*hit-.22*waking
+    model.scale.set(spread,resting ? .57 : 1-.23*hit-.43*waking,spread)
+    model.rotation.x=-.22*hit
+    model.rotation.z=still ? 0 : evading ? side*.25 : moth ? .096*sin(clock*2.03) : 0
+    if(moth)model.position.y=still ? 0 : .11*sin(clock*3.67)
+    animate(clock,still,speed,dive,still ? undefined : attack)
+    effects.update(attack,battleTime,reduced,life,ally)
   }
   function preview(time,reduced,halfWidth) {
     reset()

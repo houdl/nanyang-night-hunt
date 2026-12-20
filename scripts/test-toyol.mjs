@@ -4,6 +4,21 @@ import {bossDirector} from '../src/game/bossDirector.ts'
 import {bossTactics,queueBossPlan} from '../src/game/bossTactics.ts'
 
 const hz=60
+// --pursuit 只旁观现有战斗，估计求援窗口，不改输入、首领决策或血量。
+const pursuit=process.argv.includes('--pursuit')
+const windows=[]
+function watchWindow(s) {
+  if(!pursuit)return
+  const row={duo:!!s.partner,time:0,canCall:false}
+  windows.push(row)
+  return ()=>{
+    if(s.status!=='playing')return
+    row.time=s.time
+    if(row.canCall || s.shades.length || s.time<(row.duo?12:30))return
+    const alive=[s.boss,s.twin].filter(b=>b?.hp)
+    row.canCall=alive.length===1 && alive[0].hp>alive[0].maxHp*.2
+  }
+}
 const styles=['原地普攻','跟进普攻','绕场普攻','预警后撤','技能跟进','主动防御']
 const labels={pendekar:'剑客',bomoh:'咒师',ranger:'游侠',healer:'药师'}
 const choices=bossTactics[1].map((_,i)=>i)
@@ -35,12 +50,14 @@ function input(s,style,delay,p=s.player) {
 // 依次模拟两种选招编号。若触发第 3、4 次询问，按相同顺序循环，模型延时按战斗时间计。
 async function run(job,style,pair,delay=.25,latency=3) {
   const s=createBattle({opening:true,job})
+  const watch=watchWindow(s)
   let pending,requests=0,hits=0
   const director=pair && bossDirector(()=>new Promise(resolve=>{
     pending={at:s.time+latency,resolve,choice:pair[requests++%pair.length]}
   }))
   for(let i=0;i<hz*90 && s.status==='playing';i++) {
     stepBattle(s,input(s,style,delay),1/hz)
+    watch?.()
     director?.observe(s)
     if(pending && s.time>=pending.at) {
       pending.resolve(pending.choice)
@@ -71,6 +88,7 @@ console.table(report)
 // 房主和客人的席位顺序都保留。两人各自根据自动锁定的目标作出反应。
 function duo(job,ally,style,plans) {
   const s=createDuoBattle(job,ally)
+  const watch=watchWindow(s)
   if(plans) {
     queueBossPlan(s,s.boss,plans[0])
     queueBossPlan(s,s.twin,plans[1])
@@ -78,6 +96,7 @@ function duo(job,ally,style,plans) {
   let paired=false
   for(let i=0;i<hz*90 && s.status==='playing';i++) {
     stepDuoBattle(s,[input(s,style,.25),input(s,style,.25,s.partner)],1/hz)
+    watch?.()
     if(s.boss.toyol?.response==='slamPair' || s.twin.toyol?.response==='slamPair')paired=true
   }
   return {status:s.status,hp:s.player.hp+s.partner.hp,both:!!(s.player.hp && s.partner.hp),paired}
@@ -95,4 +114,13 @@ console.table(teamStyles.map(style=>duoBatch(style,[null])))
 if(process.argv.includes('--pairs')) {
   console.log('双鬼各自预排一套连招，遍历全部职业与选招组合。')
   console.table(teamStyles.map(style=>duoBatch(style,pairs)))
+}
+if(pursuit) {
+  console.log('仅统计该时刻仍在战斗的局数。可求援表示此后有一只小鬼存活且生命高于 20%。')
+  console.table([false,true].map(duo=>{
+    const rows=windows.filter(row=>row.duo===duo)
+    const reached=t=>rows.filter(row=>row.time>=t).length
+    return {模式:duo?'双人':'单人',局数:rows.length,'12 秒':reached(12),'30 秒':reached(30),
+      '45 秒':reached(45),'60 秒':reached(60),门槛秒数:duo?12:30,可求援:rows.filter(row=>row.canCall).length}
+  }))
 }

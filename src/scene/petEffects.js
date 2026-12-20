@@ -1,5 +1,7 @@
 import * as T from 'three'
 import { petImpactAt, petSkills } from '../game/petCombat.ts'
+import { PET_LIFE } from '../game/petLife.ts'
+import { afterglow } from './petMotion.js'
 
 const {sin,cos,PI}=Math, tau=2*PI
 const {clamp,smoothstep,lerp}=T.MathUtils
@@ -7,7 +9,7 @@ const palette={
   pendekar:[0xff751c,0xffce48], bomoh:[0xb47dff,0xffedaf],
   ranger:[0x25f4bf,0xfaff8e], healer:[0xff6197,0x9dffa9],
 }
-const star=0, stroke=1, moon=2, scratch=3, petal=4, feather=5, thorn=6
+const star=0, stroke=1, moon=2, scratch=3, petal=4, feather=5, thorn=6, cross=7
 
 // 每只灵宠只在首次出手时分配一批四边形。线段的端点随场景投影，
 // 飞羽、月刃和爪痕始终向镜头展开，以免近战俯视时变成一条细线。
@@ -76,6 +78,10 @@ function effectsBatch(actor) {
           float w=1.-p.y*p.y;
           core=1.-smoothstep(.08,.23,bend+.23*p.y*p.y);
           glow=w*exp(-3.*bend);
+        }else if(shape>6.5){
+          float edge=max(min(d.x,d.y)-.24,max(d.x,d.y)-.73);
+          core=1.-smoothstep(-.04,.08,edge);
+          glow=exp(-6.*max(edge,0.));
         }else{
           float w=1.-p.y*p.y;
           float rib=abs(p.x-.24*w);
@@ -132,9 +138,10 @@ function effectsBatch(actor) {
   return {mote,beam,dart,finish}
 }
 
-export function createPetEffects(actor,job) {
+export function createPetEffects(actor,job,allyJob) {
   const [color,accent]=palette[job]
   const land=job==='pendekar'||job==='healer'
+  const aidHeight=allyJob==='ranger'||allyJob==='bomoh' ? 1.44 : .36
   const source=new T.Vector3(), a=new T.Vector3(), b=new T.Vector3()
   const shots=Array.from({length:3},()=>new T.Vector3())
   const trail=Array.from({length:10},()=>new T.Vector3())
@@ -258,14 +265,9 @@ export function createPetEffects(actor,job) {
     }
   }
 
-  function update(attack,_time,reduced=false){
-    if(!attack || attack.progress>=1){ reset();return }
-    const {id:next,x,z,move,progress:t}=attack
-    if(next!==id || t<previous){reset(); id=next}
-    batch??=effectsBatch(actor)
+  function strike(attack,reduced){
+    const {x,z,move,progress:t}=attack
     const spec=petSkills[move]
-    source.copy(actor.position)
-    if(land)source.y+=.36
     const charge=smoothstep(t,0,.17)*(1-smoothstep(t,.28,.5))
     batch.mote(star,source.x,source.y,source.z,.58,.58,color,charge*(reduced ? .36 : .62),0,.15)
     if(spec.kind==='area')wave(attack,spec,t,reduced)
@@ -295,7 +297,77 @@ export function createPetEffects(actor,job) {
       }
     }
     previous=t
-    batch.finish()
+  }
+
+  // 防护、休养与出击共享同一批几何体。休养环逐段点亮，时间完全取自战斗快照。
+  function lifeEffects(life,ally,time,reduced){
+    const {x,y,z}=source
+    const resting=life.action==='down'
+    const hit=afterglow(time,life.hitAt,.35),aid=afterglow(time,life.aidAt,1.05)
+    const heal=Math.max(aid,afterglow(time,life.healAt,.84))
+    const wake=afterglow(time,life.revivedAt,.87)
+    if(life.action==='follow' && !hit && !heal && !wake)return
+    batch??=effectsBatch(actor)
+    const mint=0x37ffc4,amber=0xffb535,cyan=0x57cfff
+    if(resting || life.action==='retreat'){
+      const elapsed=life.reviveAt==null ? 0 : 1-(life.reviveAt-time)/PET_LIFE.reviveDelay
+      for(let i=0;i<=24;i++){
+        const angle=tau*i/24
+        b.set(x+.53*sin(angle),.07,z-.53*cos(angle))
+        if(i)batch.beam(a,b,.078,resting ? cyan : amber,resting && i/24>elapsed ? .18 : .82)
+        a.copy(b)
+      }
+      if(resting){
+        batch.mote(moon,x,y+.49,z,.28,.28,0xffde83,.97,-.45)
+        return
+      }
+    }
+    if(life.action==='evade'){
+      const yaw=actor.rotation.y,dx=sin(yaw),dz=cos(yaw)
+      for(const sign of [-1,1]){
+        a.set(x+sign*.35*dz,y,z-sign*.35*dx)
+        b.set(a.x-.92*dx,y+.14,a.z-.92*dz)
+        batch.beam(a,b,.1,cyan,.94)
+        if(!reduced)batch.mote(feather,b.x,b.y,b.z,.1,.22,cyan,.84,sign*1.1)
+      }
+    }
+    if(hit)batch.mote(star,x,y,z,.83,.73,0xff462b,hit*(reduced ? .55 : 1),.74,.42)
+    if(heal){
+      batch.mote(cross,x,y+.55+(reduced ? 0 : .44*(1-heal)),z,.24,.24,mint,heal,0,.28)
+      const from=ally?.petLife
+      if(aid && ally?.hp && from?.hp){
+        // 援救时光点沿两宠之间的弧线流向受援者。
+        for(let i=0;i<=12;i++){
+          const u=i/12
+          b.set(lerp(from.x,x,u),lerp(aidHeight,y,u)+.72*sin(PI*u),lerp(from.z,z,u))
+          if(i)batch.beam(a,b,.07,mint,.56*aid)
+          if(!reduced && Math.round(12*(1-aid))===i)batch.mote(star,b.x,b.y,b.z,.4,.4,accent,aid)
+          a.copy(b)
+        }
+      }
+    }
+    if(wake){
+      const rise=reduced ? .4 : 1-wake
+      for(let i=0;i<8;i++){
+        const angle=tau*i/8, r=.38+.32*rise
+        batch.mote(petal,x+r*sin(angle),y+.73*rise,z+r*cos(angle),.15,.32,
+          i%2 ? accent : mint,wake,.66*sin(angle))
+      }
+    }
+  }
+
+  function update(attack,time,reduced=false,life,ally){
+    const active=attack && attack.progress<1
+    if(id!==undefined && (!active || attack.id!==id || attack.progress<previous))reset()
+    source.copy(actor.position)
+    if(land)source.y+=.36
+    if(active){
+      id=attack.id
+      batch??=effectsBatch(actor)
+      strike(attack,reduced)
+    }
+    if(life)lifeEffects(life,ally,time,reduced)
+    batch?.finish()
   }
   return {update,reset}
 }

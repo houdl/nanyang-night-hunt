@@ -8,7 +8,10 @@ const cards = [
   { start: INTRO.landing-.05, end: INTRO.split+.34, sub:'窃能者', title:'小鬼', caption:'TOYOL', side:'right' },
 ]
 export function prologue(root: HTMLElement, sound: GameAudio, skip: () => void, job:Profession, alley=false, twins=false) {
-  const scenes = alley ? [
+  const scenes = alley && twins ? [
+    {...cards[0],sub:'两关联战',title:'追入雨巷',caption:'LORONG HUJAN'},
+    {...cards[1],sub:'油鬼仔 · 小鬼',title:'双敌夹击',caption:'追上小鬼，击败两名首领'},
+  ] : alley ? [
     {...cards[0],sub:'第二关',title:'雨后巷道',caption:'LORONG HUJAN'},
     {...cards[1],sub:'潜行者',title:'油鬼仔',caption:'ORANG MINYAK'},
   ] : twins ? [cards[0], {...cards[1],side:'center',sub:'金瞳 · 紫瞳',title:'双生小鬼'}] : cards

@@ -1,5 +1,6 @@
 import type { Profession } from './character'
 import type { Battle, BattleEvent, Boss, Player } from './combat'
+import { isMinyak } from './pursuit.ts'
 
 type Kit = {
   attack:string, q:string, e:string, range:number
@@ -47,7 +48,7 @@ const fields = {
   bind:    {radius:3.6, duration:3, interval:.75},
   thunder: {radius:3.35, duration:.75, interval:0},
   net:     {radius:1.85, duration:4.5, interval:0},
-  mist:    {radius:4.6, duration:4, interval:1},
+  mist:    {radius:4.6, duration:4, interval:1, heal:6},
   venom:   {radius:2.3, duration:3, interval:1},
 }
 const gap = (a:Point,b:Point) => Math.hypot(a.x-b.x,a.z-b.z)
@@ -135,7 +136,7 @@ function hitBasic(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
     s.fields.push({kind:'venom',id:s.nextId++,seat:shot.seat,x:b.x,z:b.z,duration,radius,remaining:duration,pulse:1})
   }
   // 同一只小鬼在短时间内连续挨远射才开盾，失衡与逃跑时仍可追击。
-  if(!s.alley && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' &&
+  if(!isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
      Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)>3.5) {
     b.rangedHits++
     b.hitWindow=2
@@ -181,10 +182,18 @@ function tickField(s:Battle,f:Field,enemies:Boss[],fx:Effects) {
   const inside=(p:Point)=>gap(f,p)<=f.radius
   if(f.kind==='mist') {
     for(const p of [s.player,s.partner]) {
-      if(!p?.hp || !inside(p) || p.hp===p.maxHp) continue
-      const amount=Math.min(6,p.maxHp-p.hp)
-      p.hp+=amount
-      fx.emit(s,p,{type:'heal', target:'player', amount, x:p.x,z:p.z})
+      if(!p?.hp) continue
+      if(p.hp<p.maxHp && inside(p)) {
+        const amount=Math.min(fields.mist.heal,p.maxHp-p.hp)
+        p.hp+=amount
+        fx.emit(s,p,{type:'heal', target:'player', amount, x:p.x,z:p.z})
+      }
+      const pet=p.petLife
+      if(!pet || pet.hp<=0 || pet.action==='down' || pet.hp>=pet.maxHp || !inside(pet)) continue
+      const amount=Math.min(fields.mist.heal,pet.maxHp-pet.hp)
+      pet.hp+=amount
+      pet.healAt=s.time
+      fx.emit(s,p,{type:'petHeal',target:'pet',amount,x:pet.x,z:pet.z})
     }
     return
   }

@@ -123,14 +123,14 @@ const audio = gameAudio(sound)
 const depart = el('depart') as HTMLButtonElement
 depart.disabled = !viewer
 depart.onclick = () => launch(1)
-function launch(stage:Stage) {
+function launch(stage:Stage,pursuit=false) {
   const outfit=appearance(character)
   try {
     enterHunt(outfit, audio, map => {
       refresh()
       if(map) route.show()
-      else depart.focus({preventScroll:true})
-    }, undefined, stage)
+      else (pursuit?pursuitOpen:depart).focus({preventScroll:true})
+    }, undefined, stage,pursuit)
   } catch (error) {
     console.error(error)
     el('notice').textContent = '无法进入场景，请检查 WebGL 支持后刷新'
@@ -148,6 +148,20 @@ coop.open.disabled = !viewer
 const route=setupRoute(character,launch,coop.inviteTo)
 route.trigger.disabled=!viewer
 
+const pursuitOpen=el('pursuit-open') as HTMLButtonElement
+const pursuitMenu=el('pursuit-menu') as HTMLDialogElement
+pursuitOpen.disabled=!viewer
+pursuitOpen.onclick=()=>pursuitMenu.showModal()
+el('pursuit-back').onclick=()=>pursuitMenu.close()
+el('pursuit-solo').onclick=()=>{ pursuitMenu.close(); launch(1,true) }
+el('pursuit-duo').onclick=()=>{ pursuitMenu.close(); coop.inviteTo(1,true) }
+pursuitMenu.onkeydown=e=>{
+  if(e.code==='KeyT' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat) {
+    e.preventDefault()
+    el('pursuit-duo').click()
+  }
+}
+
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
 const camp = document.querySelector('main')!
 window.addEventListener('keydown', e => {
@@ -157,7 +171,12 @@ window.addEventListener('keydown', e => {
     sound.click()
     return
   }
-  if (camp.hidden || coop.dialog.open || journal.dialog.open) return
+  if (camp.hidden || coop.dialog.open || journal.dialog.open || pursuitMenu.open) return
+  if (e.code==='KeyL' && !e.repeat) {
+    e.preventDefault()
+    pursuitOpen.click()
+    return
+  }
   if (e.code==='KeyG' && !e.repeat) {
     e.preventDefault()
     route.trigger.click()

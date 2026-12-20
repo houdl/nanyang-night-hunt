@@ -49,6 +49,30 @@ function session(orderPet, planner) {
 const framesOf = peer => peer.packets.filter(m => m.type === 'frame')
 const eventsOf = peer => framesOf(peer).flatMap(m => m.state.events)
 
+test('房间同步灵宠生命，断线重连保留受击状态，输入无法改写血量',()=>{
+  const {a,b,ready,tick,peer}=session()
+  ready({profession:'ranger'},{profession:'ranger'})
+  for(let i=0;i<450 && a.room.phase!=='settled';i++) {
+    a.input(i,{attack:true,petLife:{hp:600}})
+    b.input(i,{attack:true,petLife:{hp:0}})
+    tick(3)
+    if(a.state.events.some(e=>e.type==='petHurt'))break
+  }
+  const e=a.state.events.find(e=>e.type==='petHurt')
+  assert.ok(e)
+  const key=e.seat===0?'player':'partner'
+  assert.equal(a.state[key].petLife.hp,60-e.amount)
+  assert.deepEqual(a.state,b.state)
+  const {code,token}=b.seat
+  b.disconnect()
+  tick(60)
+  const back=peer()
+  back.command('resume',{code,token})
+  assert.deepEqual(back.state[key].petLife,b.state[key].petLife)
+  tick(6)
+  assert.deepEqual(back.state,a.state)
+})
+
 test('联机提示只接受当前轮本席位的合法战况，每席每局限三种、间隔四秒，重连不重置', async () => {
   const calls=[]
   const {a,b,ready,tick,peer,advance}=session(undefined,async encounter=>{

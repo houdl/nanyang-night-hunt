@@ -5,7 +5,8 @@ import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
 import { allyTactics } from '../src/game/allyDirector.ts'
 import { bossTactics, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
-import { ARENA_RADIUS } from '../src/game/combat.ts'
+import { ALLEY, ARENA_RADIUS } from '../src/game/combat.ts'
+import { PURSUIT } from '../src/game/pursuit.ts'
 
 // 仅服务端在启动时按主机指定的路径读取。没有配置时本地灵宠依然可用。
 export function readPetModel(file) {
@@ -25,6 +26,12 @@ const oilMetrics=['side','approach','slips']
 const oilFlags=['sand','oily','rage']
 const allyMetrics=['gap','mateGap','ropeCd','hits','hurt','slips']
 const allyFlags=['sand','weak','rage','targeted']
+const pursuitFields=['stage','job','decision','toyolHp','hp','allyHp','gap','playerGap','wounds','hurt','move']
+const pursuitChoices={
+  call:['独自作战','向油鬼仔求援'],
+  answer:['拒绝支援','到夜市支援小鬼'],
+  escape:['留下死战','逃往雨巷'],
+}
 const allyFields=['stage','job','mate','hp','allyHp',...allyMetrics,...allyFlags,'move']
 const allyMoves=['idle','slide','rush','return','spin','jets']
 const allyGoals=['引导滑行穿过沙地，准备拉绳铺沙','抓住首领破绽，与真人合力进攻','靠近真人，按职业治疗、护盾或拦截']
@@ -81,6 +88,27 @@ function validAlly(input) {
     [input.hp,input.allyHp].every(n=>Number.isInteger(n) && n>=0 && n<=100) &&
     allyMetrics.every(k=>counter(input[k])) && allyFlags.every(k=>typeof input[k]==='boolean') &&
     allyMoves.includes(input.move)
+}
+
+function validPursuit(input) {
+  if(!input || input.stage!==1 || Object.keys(input).length!==pursuitFields.length ||
+    !pursuitFields.every(k=>Object.hasOwn(input,k)))return false
+  const {job,decision,toyolHp,hp,allyHp,gap,playerGap,wounds,hurt,move}=input
+  const within=(n,max)=>Number.isInteger(n) && n>=0 && n<=max
+  return professions.some(p=>p.id===job) && typeof decision==='string' && Object.hasOwn(pursuitChoices,decision) &&
+    within(toyolHp,100) && toyolHp>0 && (decision==='escape')===(toyolHp<=PURSUIT.escapeHp*100) &&
+    within(hp,100) && hp>0 && (allyHp===null || within(allyHp,100)) &&
+    within(gap,ARENA_RADIUS*2) && within(playerGap,ARENA_RADIUS*2) && (allyHp>0 || playerGap===0) &&
+    within(wounds,ALLEY.bossHp*PURSUIT.injuryCap) && within(hurt,999) && (move==='idle' || twinMove(move))
+}
+
+function pursuitPrompt(o) {
+  return {
+    夜市战况:{小鬼生命百分比:o.toyolHp,小鬼近四秒受伤:o.hurt,小鬼当前招式:skillNames[o.move]??null,
+      目标生命百分比:o.hp,另一个玩家生命百分比:o.allyHp,目标距离米:o.gap,玩家间距米:o.playerGap,
+      油鬼仔累计伤势:o.wounds,油鬼仔伤势上限:ALLEY.bossHp*PURSUIT.injuryCap},
+    choices:pursuitChoices[o.decision].map((text,id)=>({id,text})),
+  }
 }
 
 function allyPrompt(o) {
@@ -170,7 +198,14 @@ async function choose(model,encounter,send) {
   const {stage,job,situation}=encounter
   const boss=stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
   let context,task
-  if(situation) {
+  if(encounter.decision) {
+    context=pursuitPrompt(encounter)
+    task={
+      call:'你是村口夜市最后一只小鬼。结合近四秒受伤和玩家实力，决定是否向油鬼仔求援。只有一次机会，油鬼仔可以拒绝。',
+      answer:'你是油鬼仔。收到小鬼求援，独立决定是否拒绝。最多支援'+PURSUIT.assistance+'秒，只用直线滑行。受伤会带到雨巷，兼顾小鬼面临的压力和保留自身战力。',
+      escape:'你是村口夜市最后一只小鬼。选择死战或逃到雨巷与油鬼仔会合。逃跑需要'+PURSUIT.escapeTime+'秒且可被失衡打断，追来的玩家可恢复最大生命的'+(PURSUIT.heal*100)+'%。',
+    }[encounter.decision]
+  } else if(situation) {
     context={condition:situations[situation],choices:tactics(encounter).map((text,id)=>({id,text}))}
     task='你是南洋夜狩玩家的灵宠战术助手。为当前职业和战况选择一条最有用、能立即执行的提示。'
   } else if(encounter.kind) {
@@ -187,21 +222,24 @@ async function choose(model,encounter,send) {
     if(encounter.phase!==undefined)task+='对频繁后撤的玩家优先封路，连续落空时换用更可能命中的组合。'
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
   }
-  const actor=encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
+  const actor=encounter.decision==='answer' ? {boss:'油鬼仔'} :
+    encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
+  const format=encounter.decision ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
+    '请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'
   const response=await send(model.endpoint,{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(12500),
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(encounter.decision ? PURSUIT.decisionTime*1000 : 12500),
     headers:{'Authorization':'Bearer '+model.key,'Content-Type':'application/json'},
     body:JSON.stringify({
       model:model.model,max_tokens:1024,reasoning_effort:'low',response_format:{type:'json_object'},
       messages:[
-        {role:'system',content:task+'请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'},
+        {role:'system',content:task+format},
         {role:'user',content:JSON.stringify({...actor,role:professions.find(p=>p.id===job).name,...context})},
       ],
     }),
   })
   const result=await response.json()
   const choice=response.ok ? readChoice(result?.choices?.[0]) : undefined
-  return {choice,tokens:tokenUsage(result?.usage)}
+  return {choice:encounter.decision && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage)}
 }
 
 // 只有第一次请求计入用量。后续缓存命中，包括正在等待同一响应的请求，都不重复计数。
@@ -250,6 +288,10 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     const id=validAlly(input) && ['ally',...allyFields.map(k=>input[k])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
+  plan.pursuit=(input,signal,onUsage)=>{
+    const id=validPursuit(input) && ['pursuit',...pursuitFields.map(k=>input[k])].join('/')
+    return run(id,input,60000,signal,onUsage)
+  }
   plan.boss=(input,signal,onUsage)=>{
     // 协战信息只由房间内的观察器附加。单机 HTTP 接口继续严格校验原有字段。
     const {team,...base}=input??{}
@@ -269,6 +311,7 @@ export function petMiddleware(plan,host) {
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
     ['/api/pet/order',[validOrder,plan.order,288]],
     ['/api/boss/order',[validBoss,plan.boss]],
+    ['/api/boss/pursuit',[validPursuit,plan.pursuit]],
     ['/api/ally/order',[validAlly,plan.ally]],
   ])
   return async function(req,res,next) {

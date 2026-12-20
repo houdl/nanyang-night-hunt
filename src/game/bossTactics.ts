@@ -53,7 +53,8 @@ export type BossPlan = {choice:number, step:number}
 
 export function queueBossPlan(state:Battle,boss:Boss,choice:number):boolean {
   if(state.status!=='playing' || !boss || (boss!==state.boss && boss!==state.twin) ||
-      !boss.hp || boss.action==='dead') return false
+      !boss.hp || boss.action==='dead' || boss.action==='escape' ||
+      (boss.kind && (boss.kind==='minyak')!==!!state.alley)) return false
   const options=bossTactics[state.alley ? 2 : 1]
   if(!Number.isInteger(choice) || !options[choice]) return false
   if(boss.plan && boss.plan.step<options[boss.plan.choice].moves.length) return false

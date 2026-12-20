@@ -1,4 +1,4 @@
-import { inGuardArc, inOil, inSkillArea, sandProtects, type Battle } from './combat.ts'
+import { inGuardArc, inOil, inSkillArea, isMinyak, sandProtects, type Battle } from './combat.ts'
 import type { Profession } from './character'
 import { memories, clues } from './petMemory.ts'
 import { requestChoice } from './agentUsage.ts'
@@ -95,10 +95,13 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
   function read(state:Battle,touch:boolean):Reply {
     const {player:p,time}=state
     if(!p.hp || state.status!=='playing' || state.shades.length || !time) return silence
-    const warning=state.alley && alleyWarning(state)
+    const warning=state.alley && state.boss.hp && alleyWarning(state)
     if(time<nextRead) return warning?local(warning):visible
     nextRead=time+.1
     const b=p.targetBoss===1 && state.twin ? state.twin : state.boss
+    if(b.action==='escape')return visible=local('快打出失衡，阻止它逃走！')
+    if(!state.alley && isMinyak(state,b))return visible=local(b.action==='windup'?'侧移避开援军滑行！':'打伤援军，雨巷里更轻松！')
+    if(state.alley && !isMinyak(state,b))return visible=local(warning||'集火小鬼，完成追击！')
     const parry=!state.alley && p.job==='pendekar' && b.action==='windup' && !b.skill
     const situation=parry ? 'parry' : b.ward && p.job!=='pendekar' ? 'ward'
       : p.hp<p.maxHp*.4 ? 'hurt' : b.enraged ? 'rage' : 'engage'

@@ -99,6 +99,8 @@ test('单人实战按模拟进度俯冲到球上，拾取后在半秒内平滑�
   assert.equal(scene.getObjectByName('partnerSpirit'),undefined)
   const draw=()=>view.update(state,0,state.time,dt,'active')
   const orb={x:2.5,z:4,amount:20,readyAt:0}
+  // 第一次模拟后才有战斗内的灵宠站位，开场镜头用的是另一套构图。
+  stepBattle(state,{x:0,z:0,attack:false,dodge:false,counter:false,dash:false},dt)
   state.orb=orb
   draw()
   const home=spirit.position.clone()

@@ -20,7 +20,8 @@ export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
   if(usage.pending)source+=(source?' · ':'')+'等待模型'
   let cue=order?directions[order.choice]:state.time?'留意首领预警':'开战后选战术'
   const locked=b.action==='windup' && (b.skill==='return' || b.progress>=ALLEY.lockAt)
-  if(sandProtects(state,p))cue='准备一起集火'
+  if(!b.hp && state.twin?.hp)cue='一起追击小鬼'
+  else if(sandProtects(state,p))cue='准备一起集火'
   else if(b.action==='windup' && inSkillArea(b,p))cue='先离开预警区'
   else if(!isAreaSkill(b.skill) && (b.action==='pounce' || locked))cue='让开滑行路线'
   return {task,source,cue,tokens:allyTokens(usage),active:!!order?.active}

@@ -10,7 +10,7 @@ import { createProfessionEffects, spellColor } from './professionEffects.js'
 import { createSkillEffects } from './skillEffects.js'
 import { createAlley } from './alley.js'
 import { createMinyak, createOilEffects } from './minyak.js'
-import { ALLEY, RULES, SKILLS, isAreaSkill } from '../game/combat.ts'
+import { ALLEY, RULES, SKILLS, isAreaSkill, isMinyak } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
 const gold = 0xffdb81, jade = 0x68ffec, red = 0xff573f
@@ -21,6 +21,8 @@ const twins = [
   { key:'twin', orb:'twinOrb', variant:'violet', tint:0xcf95ff, danger:0xd02cff, edge:0xff9bfb },
 ]
 const single = { key:'boss', orb:'orb', variant:'gold', tint:red, dropTint:jade, danger:red, edge:0xff9470 }
+const support = twins.map(style=>({...style,tint:0x67dfff,dropTint:style.tint}))
+const survivorStyle = {...twins[0],key:'twin',orb:'twinOrb'}
 const flat = (color, opacity=1) => new T.MeshBasicMaterial({
   color, opacity, side:T.DoubleSide, transparent:true, depthWrite:false, fog:false,
 })
@@ -162,8 +164,8 @@ function playerEffects(scene, partner=false) {
   }
 }
 
-function jumpHeight(b) {
-  if(b.action!=='pounce')return 0
+function jumpHeight(b,oil=false) {
+  if(oil || b.action!=='pounce')return 0
   const height=b.skill==='slam' ? 1.9 : isAreaSkill(b.skill) ? 0 : .38
   return height*sin(PI*b.progress)
 }
@@ -172,20 +174,20 @@ function needsHeadroom(b) {
   return b.skill==='slam' && (b.action==='windup' || b.action==='pounce')
 }
 
-function bossEffects(scene, style, reduced, alley) {
-  const telegraph=warning(scene,alley ? ALLEY.slideWidth : RULES.pounceWidth,alley,style,reduced)
-  const area=createSkillEffects(scene,style,reduced,alley)
+function bossEffects(scene, style, reduced, oil) {
+  const telegraph=warning(scene,oil ? ALLEY.slideWidth : RULES.pounceWidth,oil,style,reduced)
+  const area=createSkillEffects(scene,style,reduced,oil)
   const {mark,halo,shadow}=actorMark(scene,style.tint)
   mark.name=style.key+'Mark'
-  const ward=!alley && guardShield(shadowColor,true)
-  const guard=!alley && guardArc(SKILLS.clawHalf)
+  const ward=!oil && guardShield(shadowColor,true)
+  const guard=!oil && guardArc(SKILLS.clawHalf)
   if(ward){
     ward.name=style.key+'Ward'
     guard.name=style.key+'Guard'
     mark.add(ward,guard)
   }
   const rage=floor(mark,new T.RingGeometry(.79,.87,32),red,.06)
-  const stun=floor(mark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,alley ? 2.25 : 1.89)
+  const stun=floor(mark,new T.RingGeometry(.32,.38,16,1,0,5.3),gold,oil ? 2.25 : 1.89)
   const orb = new T.Group()
   const color=style.dropTint ?? style.tint
   orb.name=style.orb
@@ -195,6 +197,7 @@ function bossEffects(scene, style, reduced, alley) {
   beam.position.y=.95
   orb.add(core,beam)
   floor(orb,new T.RingGeometry(.54,.61,32),color,.095)
+  let escape
   return (b,ball,time,pose,size)=>{
     orb.visible=!!ball && !pose
     if(ball){
@@ -203,6 +206,16 @@ function bossEffects(scene, style, reduced, alley) {
       core.rotation.y=time*3
     }
     const alive=b?.hp>0
+    const channel=alive && !pose && b.action==='escape'
+    if(channel && !escape){
+      // 金色读条贴在小鬼脚下，地面青色法阵与伤害预警区分开。
+      escape=floor(mark,new T.RingGeometry(.98,1.09,72,1,PI/2),gold,.075,1)
+      escape.name=style.key+'Escape'
+    }
+    if(escape){
+      escape.visible=channel && size>0
+      if(escape.visible)escape.geometry.setDrawRange(0,6*Math.ceil(72*b.progress))
+    }
     telegraph(!pose && alive ? b : null)
     area(!pose && alive ? b : null)
     if(ward)ward.visible=alive && !pose && b.ward>0
@@ -218,14 +231,14 @@ function bossEffects(scene, style, reduced, alley) {
     if(!mark.visible)return
     mark.position.set(b.x,0,b.z)
     halo.visible=alive && (!pose || pose.split>.85)
-    const lift=pose?.altitude ?? (alley ? 0 : jumpHeight(b))
+    const lift=pose?.altitude ?? jumpHeight(b,oil)
     if(ward && ward.visible){
       ward.position.y=.94+lift
       ward.material.uniforms.phase.value=reduced ? .51 : (time*1.22)%1
     }
     shadow.material.uniforms.strength.value=size/(1+lift*1.9)
     shadow.scale.setScalar(1+lift*.23)
-    rage.visible=b.enraged && alive
+    rage.visible=b.enraged && alive && !channel && !pose
     stun.visible=b.action==='stunned' && alive
     stun.rotation.z=reduced ? 0 : time*6
   }
@@ -239,12 +252,12 @@ function targetMarker(scene,reduced) {
   tag.material.depthTest=edge.material.depthTest=false
   tag.add(edge)
   scene.add(tag)
-  return (b,color,time,camera)=>{
+  return (b,enemy,time,camera)=>{
     tag.visible=!!b
     if(!b)return
-    tag.material.color.setHex(color)
-    const lift=jumpHeight(b)
-    tag.position.set(b.x,2.24+lift+(reduced ? 0 : .055*sin(time*5)),b.z)
+    tag.material.color.setHex(enemy.style.tint)
+    const height=enemy.oil ? 2.63 : 2.24+jumpHeight(b)
+    tag.position.set(b.x,height+(reduced ? 0 : .055*sin(time*5)),b.z)
     tag.quaternion.copy(camera.quaternion)
     tag.scale.setScalar(T.MathUtils.clamp(camera.position.distanceTo(tag.position)/11,.86,2))
   }
@@ -255,26 +268,53 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const market = alley ? createAlley(scene,reduced) : createMarket(scene)
   const team = createSwordsman(appearance)
   const other = partnerOutfit && createSwordsman(partnerOutfit)
-  const spirit=createSpirit(petFor(appearance.job,partnerOutfit?.job,seat))
-  const companion=partnerOutfit && createSpirit(petFor(partnerOutfit.job,appearance.job,1-seat),true)
-  const styles = other && !alley ? twins : [single]
-  const enemies = styles.map(style=>{
-    const model = alley ? createMinyak(reduced) : createToyol(style.variant)
-    if(!alley)model.actor.name=style.key+'Toyol'
-    scene.add(model.actor)
-    return { ...model, style, fx:bossEffects(scene,style,reduced,alley), defeatedAt:null }
-  })
-  const oil = alley && createOilEffects(scene,enemies[0].actor,reduced)
-  const showTarget = enemies.length>1 && targetMarker(scene,reduced)
+  const ownPet=petFor(appearance.job,partnerOutfit?.job,seat)
+  const otherPet=partnerOutfit && petFor(partnerOutfit.job,appearance.job,1-seat)
+  const spirit=createSpirit(ownPet,false,otherPet,alley)
+  const companion=partnerOutfit && createSpirit(otherPet,true,ownPet,alley)
+  // 援军会复用已阵亡小鬼的席位。模型、预警和油迹同生同灭，空位不预载另一种首领。
+  const initial=other && !alley ? twins : [single]
+  const enemies=[]
+  let showTarget
+  function release(enemy){
+    enemy.root.removeFromParent()
+    disposeModel(enemy.root)
+  }
+  function occupy(i,style,minyak){
+    const old=enemies[i]
+    if(old?.style===style && !!old.oil===minyak)return
+    if(old)release(old)
+    const root=new T.Group()
+    const model=minyak ? createMinyak(reduced) : createToyol(style.variant)
+    if(!minyak)model.actor.name=style.key+'Toyol'
+    root.add(model.actor)
+    const fx=bossEffects(root,style,reduced,minyak)
+    const oil=minyak && createOilEffects(root,model.actor,reduced)
+    enemies[i]={...model,root,style,fx,oil,defeatedAt:null}
+    scene.add(root)
+    if(i===1)showTarget??=targetMarker(scene,reduced)
+  }
+  function syncEnemies(state){
+    const count=state?.twin ? 2 : initial.length
+    if(count<enemies.length)release(enemies.pop())
+    for(let i=0;i<count;i++){
+      const b=state?.[twins[i].key]
+      const oil=b ? isMinyak(state,b) : alley
+      const style=oil && !alley ? support[i] :
+        i===1 && alley && b?.escapedFrom!==1 ? survivorStyle : initial[i] ?? twins[i]
+      occupy(i,style,oil)
+    }
+  }
+  syncEnemies()
   const selfFx = playerEffects(scene)
   const allyFx = other && playerEffects(scene,true)
   const fx = createImpacts(scene,reduced)
   const renderShades = !alley && shadeActors(scene,reduced)
   const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
   const allySword = (partnerOutfit?.job ?? 'pendekar')==='pendekar' ? other : null
-  const magic = enchantments(scene,sword,allySword,reduced,styles,alley)
+  const magic = enchantments(scene,sword,allySword,reduced,enemies,alley)
   const spells = (!sword || (other && !allySword)) && createProfessionEffects(scene,team,other,reduced,jumpHeight)
-  let previousTime=0
+  let previousTime=0,departedAt
   const clip = new T.Plane()
   market.props.material.clippingPlanes=[clip]
   scene.add(team.hero,spirit.actor)
@@ -284,7 +324,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   }
   const center=new T.Vector3()
   let distance=0, pitch=0
-  function frame(p,b,yaw,dt,formation,partner,live) {
+  function frame(p,b,yaw,dt,state,partner,live) {
+    const formation=state.shades.length>0
     const others=live.filter(actor=>actor!==b)
     if(partner)others.push(partner)
     const c=cos(yaw),s=sin(yaw)
@@ -322,7 +363,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     // 闪现和绕圈预判的落点可能在玩家身后。把整个预警圈并入镜头坐标下的构图范围。
     for(const boss of live) {
       if(boss.action!=='windup' && boss.action!=='pounce')continue
-      const radius=boss.skill==='blink' ? SKILLS.blinkRadius :
+      const radius=live.length>1 && isMinyak(state,boss) && !isAreaSkill(boss.skill) ?
+        ALLEY.slideWidth/2 : boss.skill==='blink' ? SKILLS.blinkRadius :
         boss.skill==='slam' && (boss.toyol?.predictedOrbit || boss.toyol?.response) ? SKILLS.slamRadius : 0
       if(!radius)continue
       const dx=boss.targetX-x,dz=boss.targetZ-z
@@ -350,50 +392,75 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   }
   function update(state,yaw,time,dt,phase) {
     const {player:p,boss:b}=state
+    syncEnemies(state)
     const ally=other && state.partner
     const intro=phase==='intro'
     const pose=intro ? openingPose(time) : null
+    const departed=state.status==='escaped'
+    if(departed)departedAt??=time
+    else departedAt=undefined
+    const vanish=departed ? T.MathUtils.smoothstep(time-departedAt,0,.55) : 0
     team.hero.position.set(p.x,0,p.z)
     team.hero.rotation.y=p.yaw
     const idle=phase==='ready' || state.shades.length>0
-    team.update(pose ? {...p,action:'draw',progress:pose.draw} : p,time)
+    team.update(pose && p.hp ? {...p,action:'draw',progress:pose.draw} : p,time)
     if (pose && alley) pose.altitude=0
     const live=[]
     for(const enemy of enemies){
-      const {actor,style}=enemy
+      const {actor,style,oil}=enemy
       const boss=state[style.key]
+      const withdrawn=oil && !alley && !boss?.hp
+      const escaping=departed && !oil && boss?.hp>0
+      if(oil && !alley && boss){
+        if(enemy.present!==!!boss.hp && previousTime>0)fx.burst(boss,'oil',style.tint)
+        enemy.present=!!boss.hp
+      }
       if(!boss || boss.hp>0) enemy.defeatedAt=null
       // 联机快照可能在首只倒地后才到达。此时也要播放退场，再保留掉落物。
       else if(state.twin && state.status==='playing') enemy.defeatedAt ??= time
-      const size=enemy.defeatedAt===null ? 1 : 1-T.MathUtils.smoothstep(time-enemy.defeatedAt,.62,1.1)
+      const fade=enemy.defeatedAt===null ? 0 : T.MathUtils.smoothstep(time-enemy.defeatedAt,.62,1.1)
+      const size=withdrawn ? 0 : 1-(escaping ? vanish : fade)
       actor.visible=!!boss && size>0 && (!intro || time>=INTRO.arrival)
       enemy.fx(boss,state[style.orb],time,pose,size)
       if(!boss)continue
       if(boss.hp>0) live.push(boss)
       actor.position.set(boss.x,pose?.altitude ?? 0,boss.z)
       actor.rotation.y=boss.yaw
+      if(escaping && !reduced){
+        actor.position.y=vanish*2.15
+        actor.rotation.y+=vanish*PI
+      }
       actor.scale.setScalar(max(.001,size))
       const motion=pose ? {...boss,action:'arrival',progress:pose.descent} :
         idle && boss.hp>0 ? {...boss,action:'idle'} : boss
       if(size>0)enemy.update(motion,time)
-      if(oil)oil.update(motion,time,state)
+      if(oil){
+        if(size>0)oil.update(motion,time,state)
+        else oil.reset()
+      }
     }
     if (other) other.hero.visible=!!ally
     if (ally) {
       other.hero.position.set(ally.x,0,ally.z)
       other.hero.rotation.y=ally.yaw
-      other.update(pose ? {...ally,action:'draw',progress:pose.draw} : ally,time)
+      other.update(pose && ally.hp ? {...ally,action:'draw',progress:pose.draw} : ally,time)
     }
     // 自己倒地后跟随存活的同伴，双方都倒地则保留本机视角。
     const survivor=ally?.hp>0 ? ally : null
     const focus=p.hp<=0 && survivor ? survivor : p
     const partner=focus===p ? survivor : null
-    const preferred=state[(styles[focus.targetBoss] ?? styles[0]).key]
+    const preferred=state[(twins[focus.targetBoss] ?? twins[0]).key]
     const target=preferred?.hp>0 ? preferred : live[0] ?? preferred ?? b
-    frame(focus,target,yaw,dt,state.shades.length>0,partner,live)
+    frame(focus,target,yaw,dt,state,partner,live)
+    if(departed && !reduced){
+      // 只在战斗已结算后推进镜头，不打扰玩家最后一击。
+      const look=new T.Vector3(target.x,1+vanish,target.z)
+      camera.position.lerp(look,.24*vanish)
+      camera.lookAt(look.lerp(center,1-.68*vanish))
+    }
     if (pose) {
-      openingCamera(camera,center,time,pose,reduced,!!ally,state.twin)
-      if(alley && time>=INTRO.arrival){
+      openingCamera(camera,center,time,pose,reduced,!!ally,state.twin,b)
+      if(alley && !state.twin && time>=INTRO.arrival){
         // 油鬼仔从石缝现身，镜头从地面向上抬，再交还双人战斗视角。
         const pull=T.MathUtils.smoothstep(time,4.95,INTRO.end)
         camera.position.y+=.54*(1-pull)
@@ -401,14 +468,14 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       }
       if(time>=INTRO.sword && time<INTRO.arrival) clip.constant=70
       if(time>=INTRO.landing && previousTime<INTRO.landing) {
-        for(const {style} of enemies) {
+        for(const {style,oil} of enemies) {
           const boss=state[style.key]
-          if(boss)fx.burst(boss,alley?'oil':'land',state.twin ? style.tint : undefined)
+          if(boss?.hp)fx.burst(boss,oil?'oil':'land',state.twin ? style.tint : undefined)
         }
       }
       if(time>=INTRO.slash && previousTime<INTRO.slash) {
-        if (sword) fx.burst(p,'draw')
-        if (ally && allySword) fx.burst(ally,'draw')
+        if (sword && p.hp) fx.burst(p,'draw')
+        if (ally?.hp && allySword) fx.burst(ally,'draw')
       }
     }
     if(pose && time>=INTRO.sword && previousTime<INTRO.sword){
@@ -416,14 +483,13 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       companion?.reset()
     }
     const inShot=!pose || time<INTRO.arrival
-    spirit.update(inShot ? p : null,ally,camera,time,dt,reduced)
-    companion?.update(inShot ? ally : null,p,camera,time,dt,reduced)
+    spirit.update(inShot ? p : null,ally,camera,time,dt,reduced,state.time)
+    companion?.update(inShot ? ally : null,p,camera,time,dt,reduced,state.time)
     previousTime=time
     if(renderShades) renderShades(state,time,pose)
     if(showTarget){
       const active=state.twin && !intro && !idle && target.hp>0 && state.status==='playing'
-      const style=styles.find(item=>state[item.key]===target)
-      showTarget(active ? target : null,style.tint,time,camera)
+      showTarget(active ? target : null,enemies[target===state.twin ? 1 : 0],time,camera)
     }
     selfFx(p,pose,time,camera)
     if(allyFx)allyFx(ally,pose,time,camera)
@@ -433,6 +499,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     market.update(time,camera,pose?.omen ?? (state.shades.length ? .26 : 0),state.alley)
   }
   function event(e,state,time){
+    syncEnemies(state)
     const {type,target,seat=0,bossId=0,x=0,z=0,ability}=e
     const actor=seat===1 ? state.partner : state.player
     const enemy=enemies[bossId]
@@ -443,7 +510,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(type==='block'){
       if(!ability && !e.petMove && boss) {
         fx.burst({x:x+.85*sin(boss.yaw),z:z+.85*cos(boss.yaw),y:.82},'guard',gold)
-      } else fx.burst({x,z,y:.95+(boss ? jumpHeight(boss) : 0)},'guard',shadowColor)
+      } else fx.burst({x,z,y:.95+(boss ? jumpHeight(boss,enemy.oil) : 0)},'guard',shadowColor)
     }
     if(type==='snare')fx.burst({x,z},'pickup',spellColor.net)
     if(type==='absorb')fx.burst({x,z},'guard',spellColor.shield)
@@ -453,7 +520,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
         const from=enemy.actor.position
         if(Math.hypot(from.x-x,from.z-z)>.75)fx.burst({x:from.x,y:.76,z:from.z},'shatter',shadowColor)
       }
-      fx.burst({x,z},alley?'oil':'land',alley ? 0xe478ff :
+      fx.burst({x,z},enemy.oil?'oil':'land',enemy.oil ? 0xe478ff :
         enemy.style.variant==='violet' ? 0xd570ff : 0xffae48)
     }
     if(type==='sand')fx.burst({x,z},'sand')
@@ -471,7 +538,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       const offset=.48/max(.48,Math.hypot(dx,dz))
       const point={x:x+dx*offset,z:z+dz*offset}
       if(ability) {
-        const height=.98+(alley ? 0 : jumpHeight(boss))
+        const height=.98+jumpHeight(boss,enemy.oil)
         fx.burst({...point,y:height},ability==='seeker' || ability==='thunder' ? 'strong' : 'spell',spellColor[ability])
       }else fx.burst(point,heavy ? 'strong' : 'cut')
     }
@@ -483,14 +550,16 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   }
   function reset(){
     distance=previousTime=0
+    departedAt=undefined
     fx.reset()
     magic.reset()
     spirit.reset()
     companion?.reset()
     if(spells)spells.reset()
-    if(oil)oil.reset()
+    syncEnemies()
     if(showTarget)showTarget(null)
     for(const enemy of enemies){
+      if(enemy.oil)enemy.oil.reset()
       enemy.defeatedAt=null
       enemy.actor.scale.setScalar(1)
       enemy.fx(null,null)

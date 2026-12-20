@@ -106,7 +106,7 @@ export function gameAudio(button:HTMLElement) {
         scene(place,angry?'rage':'battle')
       }
       combat(state,yaw)
-      if (state.status!=='playing') scene(place,state.status)
+      if (state.status==='won' || state.status==='lost') scene(place,state.status)
     },
   }
 }

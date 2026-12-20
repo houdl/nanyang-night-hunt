@@ -6,6 +6,7 @@ import type { AgentUsage } from './agentUsage'
 export type Seat = 0 | 1
 export type Room = {
   stage: 1 | 2
+  pursuit?: boolean
   next: [boolean,boolean]
   phase: 'lobby' | 'intro' | 'ready' | 'active' | 'settled'
   characters: [Character, Character | null]
@@ -65,6 +66,10 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
   }
   function blendPlayer(from:Battle['player'],to:Battle['player']) {
     const p=blend(from,to)
+    const old=from.petLife,life=to.petLife
+    if(old?.hp && life?.hp && old.revivedAt===life.revivedAt) {
+      p.petLife={...life,x:old.x+(life.x-old.x)*k,z:old.z+(life.z-old.z)*k}
+    }
     const last=from.petAttack, action=to.petAttack
     if(last && action && last.id===action.id && action.progress>=last.progress) {
       p.petAttack={...action,x:last.x+(action.x-last.x)*k,z:last.z+(action.z-last.z)*k,
@@ -80,8 +85,8 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
     ...next,
     player:blendPlayer(previous.player,next.player),
     partner:previous.partner && next.partner ? blendPlayer(previous.partner,next.partner) : next.partner,
-    boss:blend(previous.boss,next.boss),
-    twin:previous.twin && next.twin ? blend(previous.twin,next.twin) : next.twin,
+    boss:previous.boss.kind===next.boss.kind ? blend(previous.boss,next.boss) : next.boss,
+    twin:previous.twin && next.twin && previous.twin.kind===next.twin.kind ? blend(previous.twin,next.twin) : next.twin,
     shots:next.shots.map(shot=>{
       const old=previous.shots.find(item=>item.id===shot.id)
       if(!old) return shot

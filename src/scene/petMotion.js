@@ -8,6 +8,11 @@ export function pulse(t,at,width) {
   return 1-smoothstep(Math.abs(t-at),0,width)
 }
 
+// 战斗快照可能只有时间戳而没有当帧事件。先过滤未到达的时间，0 也是有效的起点。
+export function afterglow(now,at,duration) {
+  return at!=null && now>=at ? 1-smoothstep(now-at,0,duration) : 0
+}
+
 export function leap(t,start,end) {
   const k=clamp((t-start)/(end-start),0,1)
   return 4*k*(1-k)

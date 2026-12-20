@@ -2,6 +2,7 @@ import type { Battle, Boss, BossSkill, Player } from '../game/combat'
 import type { Effect } from './foley'
 import type { Ability } from '../game/roles'
 import type { PetMove } from '../game/petCombat'
+import { isMinyak } from '../game/pursuit.ts'
 
 export type PlayEffect = (id:Effect,pan?:number,level?:number,pitch?:number)=>void
 
@@ -61,10 +62,16 @@ export function combatCues(play:PlayEffect) {
       if (p.action==='counter') play('slash',side,gain,.87)
     }
     function enemy(b:Boss,id:number) {
-      const key=b.action+(b.skill ?? '')
+      const key=(b.kind??'')+b.action+(b.skill ?? '')
       if (key===threats[id]) return
       threats[id]=key
       const gain=b.targetSeat===1 ? .54 : 1
+      if (b.action==='escape') {
+        play('warning',pan(b),1,.74)
+        play('vanish',pan(b),.73,1.16)
+      }
+      if (b.kind==='minyak' && !state.alley && b.action==='chase' && !b.attacks)
+        play('summon',pan(b),.8,.7)
       if (b.action==='windup') {
         const sound=b.skill && skills[b.skill]
         play('warning',pan(b),gain,sound?.pitch ?? (b.predicted ? 1.31 : b.stealing ? 1.15 : 1))
@@ -72,7 +79,7 @@ export function combatCues(play:PlayEffect) {
       }
       // 滑行在起滑时出声。范围招只听 cast，重砸的跳起与落地相隔约 440 毫秒。
       if (b.action==='pounce') {
-        if (!b.skill) play(state.alley?'slide':'dash',pan(b),state.alley?1:.64,.81)
+        if (!b.skill) play(isMinyak(state,b)?'slide':'dash',pan(b),isMinyak(state,b)?1:.64,.81)
         else if (b.skill==='rush' || b.skill==='return') release(b.skill,pan(b),gain)
       }
     }

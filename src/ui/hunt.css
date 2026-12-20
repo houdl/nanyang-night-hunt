@@ -235,6 +235,7 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 .multiple .stagger { background:white }
 .multiple .intent { color:var(--eye); font-size:clamp(12px,1vw,16px); letter-spacing:.04em; white-space:nowrap }
 .multiple .intent.warning { color:#ffb8a0 }
+.pursuit .multiple .intent { white-space:normal; text-wrap:balance }
 .multiple .defeated { opacity:.7; filter:grayscale(.85) }
 @media (max-width:940px),(max-height:560px) {
   #enemy.multiple { width:40vw }

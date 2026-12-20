@@ -1,5 +1,5 @@
 import type { Profession } from './character.ts'
-import { ARENA_RADIUS, inOil, type Battle, type Boss, type Player } from './combat.ts'
+import { ARENA_RADIUS, inOil, isMinyak, type Battle, type Boss, type Player } from './combat.ts'
 import { ambushMoves, bossTactics, queueBossPlan, toyolEmpowered } from './bossTactics.ts'
 
 type TeamView={
@@ -11,7 +11,7 @@ type TeamView={
 function teamView(s:Battle,id:0|1):TeamView|undefined {
   if(!s.twin || !s.partner?.hp || !s.player.hp)return
   const ally=id===0 ? s.twin : s.boss
-  if(!ally.hp)return
+  if(!ally.hp || isMinyak(s,ally))return
   const {action,plan}=ally
   const ambush=ally.toyol?.ambush
   const next=ambush && ambushMoves[ambush.step]
@@ -52,6 +52,7 @@ function tracker(s:Battle,b:Boss) {
   }
 }
 type Tracker = ReturnType<typeof tracker>
+const regular=(s:Battle,b:Boss)=>b.action!=='escape' && isMinyak(s,b)===!!s.alley
 
 // 每套连招只算一次执行和至多一次命中。折返的回程仍在同一步，后续普通招式不计入连招。
 function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
@@ -132,7 +133,8 @@ export function bossDirector(plan:Plan) {
     call.signal.addEventListener('abort',finish,{once:true})
     try {
       const choice=await plan(data,call.signal)
-      if(!call.signal.aborted && s.time-now<=14 && choice!==undefined) queueBossPlan(s,b,choice)
+      if(!call.signal.aborted && s.time-now<=14 && choice!==undefined && regular(s,b))
+        queueBossPlan(s,b,choice)
     } catch {
       // 服务不可用时继续原有招式轮换。
     } finally {
@@ -192,8 +194,14 @@ export function bossDirector(plan:Plan) {
     if(s!==battle || s.status!=='playing')reset()
     if(s.status!=='playing' || s.shades.length)return
     battle=s
-    watch(s,s.boss,0)
-    if(s.twin)watch(s,s.twin,1)
+    // 客串首领只执行跨关动作，不能套用当前场地的连招。撤退或换位时一并取消旧请求。
+    for(const [b,t] of tracks) {
+      if((b===s.boss || b===s.twin) && regular(s,b))continue
+      t.pending?.abort()
+      tracks.delete(b)
+    }
+    if(regular(s,s.boss))watch(s,s.boss,0)
+    if(s.twin && regular(s,s.twin))watch(s,s.twin,1)
   }
 
   return {observe,reset}

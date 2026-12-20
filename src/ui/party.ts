@@ -64,7 +64,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     socket.send(JSON.stringify({type:'hint',id,round:party.room.round,situation:encounter.situation}))
   })
   let host:string|null = null, seq = 0, retryUntil = 0, timer = 0
-  let inBattle = false, stage: Stage=1
+  let inBattle = false, stage: Stage=1, pursuit=false
   const jobs=professions.map(job=>{
     const button=document.createElement('button')
     button.type='button'
@@ -81,10 +81,13 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     for (const button of jobs) button.setAttribute('aria-pressed', String(button.dataset.partyJob===job.id))
     byId('party-skills').textContent=job.name+'　·　'+[kit.attack,kit.q,kit.e].join(' / ')
   }
-  function showStage(id:Stage) {
+  function showStage(id:Stage,linked=false) {
     stage=id
-    dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
-    entry.querySelector('p')!.textContent=id===2?'拉绳铺沙，合力讨伐油鬼仔':'合力迎战金瞳、紫瞳两只小鬼'
+    pursuit=linked
+    dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=pursuit?'两关联战　·　夜市追入雨巷':
+      id===2?'第二关　·　雨后巷道':'第一关　·　村口夜市'
+    entry.querySelector('p')!.textContent=pursuit?'打伤援军，追击逃跑的小鬼，两关合计用时':
+      id===2?'拉绳铺沙，合力讨伐油鬼仔':'合力迎战金瞳、紫瞳两只小鬼'
   }
 
   function busy(pending:boolean) {
@@ -133,7 +136,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   function lobby() {
     if (!party) return
     const {room,seat,online}=party
-    showStage(room.stage ?? 1)
+    showStage(room.stage ?? 1,room.pursuit)
     const owner = seat===0
     entry.hidden = true
     hall.hidden = false
@@ -155,7 +158,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     })
     const invite = byId('invite-info')
     invite.hidden = !owner || !!room.characters[1]
-    link.value = (host || location.origin)+'/?room='+party.code+(room.stage===2?'&stage=2':'')
+    link.value = (host || location.origin)+'/?room='+party.code+(room.pursuit?'&pursuit=1':room.stage===2?'&stage=2':'')
     invite.querySelector('label')!.textContent = !host ? '仅限本机，另开一个标签页即可联调' :
       location.protocol === 'https:' ? '将邀请链接发给队友' : '将链接发给同一网络的伙伴'
     byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
@@ -201,7 +204,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
         code:ticket.code, seat:ticket.seat, online:true, room:msg, hint,
         send(type,input) {
           if (socket?.readyState!==WebSocket.OPEN || !party?.online) return
-          socket.send(JSON.stringify(input ? {type,seq:++seq,input} : {type}))
+          socket.send(JSON.stringify({type,round:party.room.round,...(input?{seq:++seq,input}:{})}))
         },
       }
       party.online = true
@@ -230,7 +233,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     channel.onopen = () => {
       if (socket!==channel) return
       const msg = ticket ? {type:'resume',code:ticket.code,token:ticket.token} :
-        {type:code.value?'join':'create',code:code.value,character,stage}
+        {type:code.value?'join':'create',code:code.value,character,stage,...(!code.value && pursuit ? {pursuit:true} : {})}
       channel.send(JSON.stringify(msg))
     }
     channel.onmessage = event => {
@@ -276,9 +279,9 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   start.onclick = () => party?.send('start')
   byId('exit-room').onclick = byId('dismiss').onclick = exit
   dialog.oncancel = e => { e.preventDefault(); exit() }
-  function inviteTo(id:Stage) {
+  function inviteTo(id:Stage,linked=false) {
     code.value=''
-    showStage(id)
+    showStage(id,linked)
     menu()
   }
   open.onclick = () => inviteTo(1)
@@ -286,7 +289,8 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   const invite = url.searchParams.get('room')
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   if (web && invite && /^\d{6}$/.test(invite)) {
-    showStage(url.searchParams.get('stage')==='2' ? 2 : 1)
+    showStage(url.searchParams.get('stage')==='2' ? 2 : 1,url.searchParams.get('pursuit')==='1')
+    url.searchParams.delete('pursuit')
     url.searchParams.delete('stage')
     code.value=invite
     url.searchParams.delete('room')
