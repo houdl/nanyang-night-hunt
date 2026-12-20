@@ -333,7 +333,10 @@ export function battleLog() {
       }
       while(aid && aidCount<aid.length) {
         const e=aid[aidCount++]
-        add(boss,e.time,e.name,e.result,e.detail)
+        const hits=e.damage?.map((n,i)=>n?players[i]+' −'+n:'').filter(Boolean)
+        const result=hits?.length ? hits.length===1 ? hits[0] : '两人 '+e.result : e.result
+        const detail=hits?.length===2 ? join([e.detail,...hits]) : e.detail
+        add(boss,e.time,e.name,result,detail)
       }
       // 重连时同时收到本关当前招式和更早的夜市决定。
       boss.sort((a,b)=>b.time-a.time)

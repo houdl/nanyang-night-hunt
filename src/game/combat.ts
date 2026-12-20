@@ -1070,7 +1070,7 @@ function collapseShore(state:Battle) {
 function applyAidHit(state:Battle,p:Player,damage:number) {
   if(p.action==='dodge')emit(state,p,{type:'evade',target:'player',aid:true})
   else if(p.action==='guard') {
-    pose(p,'counter',.45)
+    // 援军投影不在近战目标列表中。保留剩余格挡时间，不把回锋转给无关的主将。
     emit(state,p,{type:'guard',target:'player',aid:true})
   } else hurtPlayer(state,p,damage,undefined,{aid:true})
 }

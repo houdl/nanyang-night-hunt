@@ -5,7 +5,7 @@ import { createAlleyBattle, createStiltBattle, createLakeBattle, createPursuitAl
 import { fromMySeat } from '../src/game/duo.ts'
 import { battleLog } from '../src/game/battleLog.ts'
 import { combatCues } from '../src/audio/cues.ts'
-import { aidBrief, aidNotice, aidResult } from '../src/ui/aidHud.ts'
+import { aidBrief, aidButtonY, aidNotice, aidResult } from '../src/ui/aidHud.ts'
 
 function summon(s) {
   s.time=AID.callAt
@@ -35,6 +35,8 @@ test('两关地图说明和战斗提示一致，援军预警以实际站位为�
     const c=s.aid.guest.cast
     const target=c.seat?s.partner:s.player,other=c.seat?s.player:s.partner
     const read=seat=>aidNotice(fromMySeat(structuredClone(s),seat))
+    assert.match(read(c.seat).name,/瞄准你/)
+    assert.match(read(1-c.seat).name,/瞄准队友/)
     assert.match(read(c.seat).tip,stage===2?/离开圆圈/:/横移/)
     Object.assign(other,{x:c.x,z:c.z})
     assert.equal(read(1-c.seat).danger,true)
@@ -45,6 +47,10 @@ test('两关地图说明和战斗提示一致，援军预警以实际站位为�
     assert.match(aidNotice(s).tip,/反噬/)
     s.time=s.aid.guest.until
     updateAid(s)
+    if(stage===2) {
+      assert.equal(aidNotice(s).status,'撤离')
+      s.time+=2
+    }
     assert.equal(aidNotice(s),undefined)
     assert.equal(aidResult(s),'')
     s.status='won'
@@ -102,9 +108,81 @@ test('同一份房间快照不重复播放助战、预警和释放音效',()=>{
     s.time+=.7
     updateAid(s)
     play()
+    s.time=s.aid.guest.cast.at+.4
+    play()
     s.time=s.aid.guest.cast.hitAt
     updateAid(s,()=>{})
     play()
-    assert.deepEqual(audio,['summon','warning',s.alley?'steal':'splash'])
+    assert.deepEqual(audio,s.alley?['summon','warning','wisps','burst']:['summon','warning','splash'])
+  }
+})
+
+test('血咒剩余时间只算到落地。走出圈、格挡与拒绝求援有不同反馈',()=>{
+  for(const walk of [true,false]) {
+    const s=createAlleyBattle()
+    summon(s)
+    s.time+=.4
+    updateAid(s)
+    const c=s.aid.guest.cast
+    s.time=c.hitAt-.36
+    assert.match(aidNotice(s).tip,/血咒 0.4 秒/)
+    const p=c.seat?s.partner:s.player
+    if(walk)p.z+=4
+    else p.action='guard'
+    s.time=c.hitAt
+    updateAid(s,()=>{})
+    assert.equal(aidNotice(s).name,walk?'血咒落空':'血咒已化解')
+    s.time+=1.7
+    assert.equal(aidNotice(s).name,'飞头降助战')
+  }
+  const s=createAlleyBattle()
+  s.time=AID.callAt
+  updateAid(s)
+  s.aid.question.answer=true
+  updateAid(s)
+  s.aid.question.answer=false
+  updateAid(s)
+  assert.equal(aidNotice(s).status,'拒绝支援')
+  s.time+=2
+  assert.equal(aidNotice(s),undefined)
+})
+
+test('两端区分援军原先瞄准的人和实际受伤的人，重连后仍按本机席位展示',()=>{
+  for(const make of [createAlleyBattle,createStiltBattle]) {
+    const s=make()
+    summon(s)
+    s.time+=.7
+    updateAid(s)
+    const c=s.aid.guest.cast
+    const target=c.seat?s.partner:s.player
+    const mate=c.seat?s.player:s.partner
+    Object.assign(mate,{x:c.x,z:c.z})
+    Object.assign(target,{x:9,z:0})
+    s.time=c.hitAt
+    updateAid(s,(_,p,n)=>{p.hp-=n})
+    const loss=100-mate.hp
+    assert.ok(loss>0)
+    assert.equal(target.hp,100)
+    delete s.aid.guest
+    const read=seat=>{
+      const log=battleLog()
+      log.observe(fromMySeat(structuredClone(s),seat))
+      return log.boss.find(e=>e.name===(s.alley?'血咒':'潮息')).result
+    }
+    assert.equal(read(c.seat),'队友 −'+loss)
+    assert.equal(read(1-c.seat),'你 −'+loss)
+  }
+})
+
+test('血咒和潮息预警期间，机关提示避开猎人头顶准星，出招后复位',()=>{
+  const view={project:()=>[720,481]}
+  for(const s of [createAlleyBattle(),createStiltBattle()]) {
+    summon(s)
+    s.time+=.7
+    updateAid(s)
+    assert.ok(aidButtonY(s,view,725,480,688)<424)
+    assert.equal(aidButtonY(s,view,400,480,688),480)
+    s.aid.guest.cast.resolved=true
+    assert.equal(aidButtonY(s,view,725,480,688),480)
   }
 })

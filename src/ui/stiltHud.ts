@@ -1,3 +1,4 @@
+import { aidButtonY } from './aidHud.ts'
 import { canLightLamp, lampUnlocked, STILTS, KITS, type Battle } from '../game/combat.ts'
 import type { UsageBucket } from '../game/agentUsage'
 import { allyTokens } from './allyHud.ts'
@@ -128,8 +129,10 @@ export function stiltHud(root:HTMLElement,arena:View,coop:boolean,touch:boolean)
     if(pull.hidden)return
     const [x,y]=arena.project(lamp,2.65)
     if(!Number.isFinite(x+y)){pull.hidden=true;return}
-    pull.style.left=Math.min(root.clientWidth-66,Math.max(66,x))+'px'
-    pull.style.top=Math.min(root.clientHeight*.72,Math.max(root.clientHeight*.25,y))+'px'
+    const px=Math.min(root.clientWidth-66,Math.max(66,x))
+    const py=Math.min(root.clientHeight*.72,Math.max(root.clientHeight*.25,y))
+    pull.style.left=px+'px'
+    pull.style.top=aidButtonY(s,arena,px,py,root.clientHeight)+'px'
     pull.disabled=!order.canLight
     set(label,order.charging?light>=1?'灯已亮':'燃灯 '+Math.round(light*100)+'%' : order.canLight?'点亮引魂灯':
       order.lure?(partner?.hp?'搭档点灯':'引开飞头'):order.gap>STILTS.reach?'灯架 '+direction(lamp)+' '+Math.ceil(order.gap)+'m':lampUnlocked(s)?'准备点灯':'等待引离')

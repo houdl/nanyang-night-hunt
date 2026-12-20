@@ -9,15 +9,18 @@ type Stage=2|3
 type Point={x:number,z:number}
 type Seat=0|1
 type Cast=Point & {seat:Seat,at:number,hitAt:number,resolved?:true}
-type Guest=Point & {yaw:number,start:number,until:number,cast?:Cast,casts:number}
+type AidEntry=PursuitEntry & {damage?:[number,number]}
+type Guest=Point & {yaw:number,start:number,until:number,cast?:Cast,casts:number,firstSeat?:Seat}
 export type AidState={
-  stage:Stage,log:PursuitEntry[],wounds:number,linkedDamage:number,
+  stage:Stage,log:AidEntry[],wounds:number,linkedDamage:number,
   called?:true,question?:PursuitQuestion,guest?:Guest
 }
 
 export const AID={
   callAt:20, earlyAt:12, earlyHp:.5, duration:PURSUIT.assistance, injuryCap:.15,
-  radius:1.65, halfWidth:1.15, windup:1.55,
+  radius:2.05, halfWidth:1.15,
+  curse:{starts:[.3,4],windup:1.1,launch:.3},
+  tide:{starts:[.6,5],windup:1.55},
 } as const
 
 export const aidName=(stage:Stage)=>stage===2?'飞头降':'珍尼湖巨龙'
@@ -37,9 +40,9 @@ export function carryAidWounds(s:Battle,previous:Battle,advance:boolean) {
   if(s.stilts)s.stilts.hpFloor=s.boss.hp-STILTS.huntLimit
 }
 
-function record(s:Battle,name:string,result:string,detail:string) {
+function record(s:Battle,name:string,result:string,detail:string,damage?:[number,number]) {
   const a=s.aid!
-  a.log.push({stage:a.stage,time:s.time,name,result,detail})
+  a.log.push({stage:a.stage,time:s.time,name,result,detail,...(damage && {damage})})
 }
 
 export function dismissAid(s:Battle) {
@@ -47,8 +50,11 @@ export function dismissAid(s:Battle) {
   if(!a)return
   delete a.question
   if(!a.guest)return
+  const c=a.guest.cast
+  const interrupted=a.stage!==2 ? '' : !a.guest.casts ? '未及施放血咒 · ' :
+    c && !c.resolved ? '血咒中断 · ' : ''
   delete a.guest
-  record(s,aidName(a.stage),'撤离',a.wounds?'下关带伤入场 −'+a.wounds:'未受反噬')
+  record(s,aidName(a.stage),'撤离',interrupted+(a.wounds?'下关带伤入场 −'+a.wounds:'未受反噬'))
 }
 
 // 共享实际扣血，含灵宠与持续伤害。累计再取整，不会因多段攻击多算反噬。
@@ -106,7 +112,7 @@ function decide(s:Battle) {
     if(yes)ask(s,'answer')
     return
   }
-  record(s,name,yes?'接受求援':'拒绝支援',source+(yes?' · 攻击首领可反噬援军':' · 留守下关'))
+  record(s,name,yes?'接受求援':'拒绝支援',source+(yes?' · 援军将攻击猎人':' · 留守下关'))
   if(!yes)return
   const x=s.boss.x<=0?5.2:-5.2,z=-3.6
   a.guest={x,z,yaw:Math.atan2(-x,-z),start:s.time,until:s.time+AID.duration,casts:0}
@@ -128,30 +134,39 @@ export function updateAid(s:Battle,strike:Strike) {
     if(s.time+1e-9<c.hitAt)return
     if(!c.resolved) {
       c.resolved=true
-      let dealt=0
+      // 锁定的是起手时的位置。只把实际损失的生命记到各猎人席位，队友也可能走入预警。
+      const damage:[number,number]=[0,0]
+      let occupied=false
       for(const p of [s.player,s.partner]) {
-        if(!p?.hp || !inAidArea(s,p) || p.action==='hurt' || boundByThread(s,p))continue
+        if(!p?.hp || !inAidArea(s,p))continue
+        occupied=true
+        if(p.action==='hurt' || boundByThread(s,p))continue
         const before=p.hp
         // 灯亮后全队受到庇护，未点灯时只有守在灯架旁的猎人能减伤。
         const h=s.stilts
         const sheltered=h && (h.light>=1 || Math.hypot(p.x-h.lamp.x,p.z-h.lamp.z)<=STILTS.reach)
         strike(s,p,a.stage===2 ? 10 : sheltered ? 3 : 12)
-        dealt+=before-p.hp
+        damage[p===s.player?0:1]=before-p.hp
       }
-      record(s,move,dealt?'−'+dealt:'已化解',aidName(a.stage)+' · 援军')
+      const dealt=damage[0]+damage[1]
+      record(s,move,dealt?'−'+dealt:occupied?'已化解':'落空',aidName(a.stage)+'助战',damage)
     }
     if(s.time>=c.hitAt+.35)delete g.cast
     return
   }
-  if(g.casts>=2 || s.time<g.start+(g.casts?5:.6) || s.time+AID.windup>=g.until)return
+  const {starts,windup}=a.stage===2 ? AID.curse : AID.tide
+  if(g.casts>=starts.length || s.time+1e-9<g.start+starts[g.casts] || s.time+windup>=g.until)return
   const b=s.boss
   // 错开主将即将命中的滑行，不向正被束缚的猎人释放潮息。
-  if(s.alley && b.action==='windup' && Math.abs(b.duration*(1-b.progress)-AID.windup)<.65)return
-  const seat:Seat=g.casts===0 ? (b.targetSeat===0?1:0) : (b.targetSeat??0)
+  if(s.alley && b.action==='windup' && Math.abs(b.duration*(1-b.progress)-windup)<.65)return
+  // 油鬼仔收招后会换人。第二发血咒按第一发的实际目标换人，避免两发都追着 AI 队友。
+  const seat:Seat=g.firstSeat!==undefined ? (g.firstSeat===0?1:0) :
+    g.casts===0 ? (b.targetSeat===0?1:0) : (b.targetSeat??0)
   const target=seat?s.partner:s.player
   const p=target?.hp?target:seat?s.player:s.partner
   if(!p?.hp || boundByThread(s,p) || p.stoneUntil)return
-  g.cast={x:p.x,z:p.z,seat:p===s.player?0:1,at:s.time,hitAt:s.time+AID.windup}
+  g.cast={x:p.x,z:p.z,seat:p===s.player?0:1,at:s.time,hitAt:s.time+windup}
+  if(a.stage===2 && !g.casts)g.firstSeat=g.cast.seat
   const end=a.stage===3 ? aidEnd(g,p) : p
   g.yaw=Math.atan2(end.x-g.x,end.z-g.z)
   g.casts++

@@ -15,6 +15,7 @@ import { createChini, lakeCamera } from './chini.js'
 import { createNaga } from './naga.js'
 import { createMinyak, createOilEffects } from './minyak.js'
 import { aidEffects } from './aid.js'
+import { AID } from '../game/aid.ts'
 import { ALLEY, RULES, SKILLS, isAreaSkill, isMinyak } from '../game/combat.ts'
 
 const { sin, cos, max, min, PI } = Math
@@ -374,14 +375,9 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       depth*cos(pitch)+(1.13*cos(pitch)+depth*sin(pitch))/.328))
     const normal=fit()
     let target=normal
-    // 闪现和绕圈预判的落点可能在玩家身后。把整个预警圈并入镜头坐标下的构图范围。
-    for(const boss of live) {
-      if(boss.action!=='windup' && boss.action!=='pounce')continue
-      const radius=live.length>1 && isMinyak(state,boss) && !isAreaSkill(boss.skill) ?
-        ALLEY.slideWidth/2 : boss.skill==='blink' ? SKILLS.blinkRadius :
-        boss.skill==='slam' && (boss.toyol?.predictedOrbit || boss.toyol?.response) ? SKILLS.slamRadius : 0
-      if(!radius)continue
-      const dx=boss.targetX-x,dz=boss.targetZ-z
+    // 闪现、绕圈预判和血咒的落点可能留在玩家身后，直到爆发结束都保留在构图中。
+    function includeCircle(cx,cz,radius) {
+      const dx=cx-x,dz=cz-z
       const u=dx*c-dz*s,v=dx*s+dz*c
       const left=min(-side,u-radius),right=max(side,u+radius)
       const front=min(-depth,v-radius),rear=max(depth,v+radius)
@@ -391,6 +387,18 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       side=(right-left)/2
       depth=(rear-front)/2
       target=fit()
+    }
+    for(const boss of live) {
+      if(boss.action!=='windup' && boss.action!=='pounce')continue
+      const radius=live.length>1 && isMinyak(state,boss) && !isAreaSkill(boss.skill) ?
+        ALLEY.slideWidth/2 : boss.skill==='blink' ? SKILLS.blinkRadius :
+        boss.skill==='slam' && (boss.toyol?.predictedOrbit || boss.toyol?.response) ? SKILLS.slamRadius : 0
+      if(radius)includeCircle(boss.targetX,boss.targetZ,radius)
+    }
+    const curse=alley && state.aid?.guest?.cast
+    if(curse) {
+      includeCircle(curse.x,curse.z,AID.radius)
+      far=max(far,curse.x*s+curse.z*c+AID.radius)
     }
     // 角色突然分开时照常保底；预警引起的拉远和回收都与构图中心同步平滑。
     distance=max(normal*.92,T.MathUtils.lerp(distance,target,ease))

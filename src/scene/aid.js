@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { AID, aidEnd } from '../game/aid.ts'
+import { AID, aidEnd, inAidArea } from '../game/aid.ts'
 import { groundRing, disposeModel } from './surfaces.js'
 import { createPenanggalHead } from './penanggal.js'
 import { hauntMark } from './hauntMarks.js'
@@ -8,7 +8,7 @@ import { rays } from './nagaEffects.js'
 import { groundMark } from './nagaSkills.js'
 import { flare } from './nagaBreath.js'
 
-const {sin,PI}=Math
+const {sin}=Math
 const {smoothstep,clamp}=T.MathUtils
 const rose=0xff154e,foam=0x50ecff
 
@@ -46,8 +46,83 @@ function tide(root) {
   }
 }
 
+// 只标记站在危险区的猎人，准星中间留空，队友的金色菱形仍可辨认。
+function dangerMark(root,seat) {
+  const mark=new T.Mesh(new T.PlaneGeometry(.94,.94),new T.ShaderMaterial({
+    depthTest:false,depthWrite:false,transparent:true,
+    vertexShader:`
+      varying vec2 p;
+      void main() {
+        p=uv*2.-1.;
+        vec4 center=modelViewMatrix[3];
+        center.xy+=position.xy*clamp(-center.z/12.,.72,2.);
+        gl_Position=projectionMatrix*center;
+      }`,
+    fragmentShader:`
+      varying vec2 p;
+      void main() {
+        float r=length(p),axis=min(abs(p.x),abs(p.y));
+        float ring=max(abs(r-.64)-.072,.12-axis);
+        float tick=max(abs(r-.75)-.21,axis-.048);
+        float d=min(ring,tick);
+        float aa=max(.015,fwidth(d));
+        vec3 color=mix(vec3(1.,.94,.66),vec3(1.,.035,.008),smoothstep(-.04,.01,d));
+        gl_FragColor=vec4(color,1.-smoothstep(.045,.045+aa,d));
+        #include <colorspace_fragment>
+      }`,
+  }))
+  mark.name='aidDanger'+seat
+  mark.renderOrder=22
+  root.add(mark)
+  return (state,p,winding)=>{
+    mark.visible=!!(winding && p?.hp && inAidArea(state,p))
+    if(mark.visible)mark.position.set(p.x,2.66,p.z)
+  }
+}
+
+// 血咒只在落点判伤。用短尾迹标明飞行方向，即使目标已经出圈也完整播放炸开的过程。
+function bloodCurse(root,beam,fx,reduced) {
+  const mark=hauntMark(root,'aidCurse',AID.radius,rose,'fang')
+  const orb=flare(root,'aidBloodOrb')
+  const a=new T.Vector3(),b=new T.Vector3(),end=new T.Vector3()
+  let lastImpact
+  return (c,mouth,time,t,charge,flash)=>{
+    mark(c,t,charge+flash,charge)
+    if(!c)return orb(mouth,0,0,rose,t)
+    end.set(c.x,.17,c.z)
+    const launch=c.at+AID.curse.launch
+    if(time<launch)return orb(mouth,1.25,(time-c.at)/AID.curse.launch,rose,t)
+    if(c.resolved || time>=c.hitAt) {
+      if(lastImpact!==c.at) {
+        lastImpact=c.at
+        fx.burst(end,'land',rose)
+      }
+      orb(end,2.2,flash,rose,t)
+      beam(a.set(c.x,3.1,c.z),end,.95,rose,.85*flash)
+      return
+    }
+    // 沿抛物线越过场上角色，按战斗时钟定位，联机中途收到快照也能落在同一帧。
+    const flight=(time-launch)/(c.hitAt-launch)
+    const arc=(v,u)=>{
+      v.lerpVectors(mouth,end,u)
+      v.y+=6.8*u*(1-u)
+    }
+    arc(a,flight)
+    orb(a,1.55,1.15,rose,t)
+    if(reduced)return
+    for(let i=1;i<=10;i++) {
+      const u=Math.max(0,flight-i*.032)
+      arc(b,u)
+      const fade=1-i/11
+      beam(a,b,.12+.48*fade,rose,.93*fade)
+      if(u===0)break
+      a.copy(b)
+    }
+  }
+}
+
 // 援军只带头部、门环和本次助战技能。不注册战斗席位，也不创建后续关卡的灯、躯体或湖面。
-function apparition(scene,dragon,reduced) {
+function apparition(scene,dragon,reduced,fx) {
   const root=new T.Group(),portal=new T.Group()
   const naga=dragon && createNagaHead(),ghost=!dragon && createPenanggalHead()
   const head=dragon?naga.head:ghost.model
@@ -61,19 +136,22 @@ function apparition(scene,dragon,reduced) {
   root.add(portal)
   scene.add(root)
   const lane=dragon && tide(root)
-  const curse=!dragon && hauntMark(root,'aidCurse',AID.radius,rose,'fang')
-  const spark=flare(root,'aidSpark')
-  const {mesh,beam}=rays(root,4)
+  const spark=dragon && flare(root,'aidSpark')
+  const warnSelf=dangerMark(root,0),warnMate=dangerMark(root,1)
+  const {mesh,beam}=rays(root,dragon?1:10)
   mesh.name='aidRays'
-  const mouth=new T.Vector3(),target=new T.Vector3(),tip=new T.Vector3()
-  const link=new T.Vector3()
+  const curse=!dragon && bloodCurse(root,beam,fx,reduced)
+  const mouth=new T.Vector3(),target=new T.Vector3()
   let wounds,pulse=-1
   function update(state) {
-    const {aid:a,time,boss}=state,g=a.guest,c=g.cast
+    const {aid:a,time}=state,g=a.guest,c=g.cast
+    const winding=c && !c.resolved && time<c.hitAt
+    warnSelf(state,state.player,winding)
+    warnMate(state,state.partner,winding)
     const t=reduced?0:time
     const size=smoothstep(time-g.start,0,.47)*smoothstep(g.until-time,0,.42)
     const charge=c?clamp((time-c.at)/(c.hitAt-c.at),0,1):0
-    const flash=c && time>=c.hitAt ? 1-smoothstep(time-c.hitAt,0,.35):0
+    const flash=c && (c.resolved || time>=c.hitAt) ? 1-smoothstep(time-c.hitAt,0,.35):0
     if(wounds!==undefined && wounds<a.wounds)pulse=time
     wounds=a.wounds
     const hit=1-smoothstep(time-pulse,0,.24)
@@ -81,6 +159,8 @@ function apparition(scene,dragon,reduced) {
     portal.rotation.y=g.yaw
     portal.scale.setScalar(Math.max(.001,size))
     halo.rotation.z=.43*t
+    // 反噬只在援军自身的法环上闪金光，不向主将发射光束。
+    halo.material.uniforms.tint.value.setHex(hit>0?0xffc664:tint)
     halo.material.uniforms.intensity.value=.76+.36*charge+hit
     head.scale.setScalar(dragon?.49:.86)
     head.rotation.set(.11-.19*charge+.37*flash,.05*sin(1.7*t),.072*sin(2.4*t))
@@ -89,24 +169,24 @@ function apparition(scene,dragon,reduced) {
       naga.jaw.rotation.x=.14+.32*charge+.19*flash
       naga.whiskers.forEach((w,i)=>w.rotation.x=.13*sin(3*t+i)-.29*charge)
     } else {
+      if(c && !reduced) {
+        const cast=1-smoothstep(Math.abs(time-c.at-AID.curse.launch),0,.26)
+        head.position.z=.46*cast
+        head.rotation.x+=.42*cast
+      }
       ghost.silkMotion(t,.34+.39*flash,.15*sin(t*2.5))
       ghost.fire.emissive.setHex(rose)
       ghost.fire.emissiveIntensity=1+charge*1.63
     }
     reveal(state,null,t,charge,0,0)
-    const end=c && (dragon?aidEnd(g,c):c)
-    if(dragon)lane(g,end,charge,flash)
-    else curse(c,t,charge+flash,charge)
     head.localToWorld(mouth.set(0,dragon?-.68:-.3,dragon?1.86:.63))
-    spark(mouth,dragon?1.26:.86,(charge*.57+hit*.37+flash)*size,tint,t)
-    // 反噬时亮起从主将通往援军的金线。受击和危险区使用模拟秒数，暂停或重连不重播。
     mesh.count=0
-    if(hit>0)beam(link.set(boss.x,1.58,boss.z),portal.position,.19,0xffc664,.63*hit)
-    if(end && flash>0) {
-      target.set(end.x,.17,end.z)
-      beam(mouth,target,dragon?1.18:.49,tint,.91*flash)
-      if(!dragon)beam(target,tip.set(end.x,3.1,end.z),.95,tint,.68*flash)
-    }
+    if(dragon) {
+      const end=c && aidEnd(g,c)
+      lane(g,end,charge,flash)
+      spark(mouth,1.26,(charge*.57+flash)*size,tint,t)
+      if(end && flash>0)beam(mouth,target.set(end.x,.17,end.z),1.18,tint,.91*flash)
+    } else curse(c,mouth,time,t,charge,flash)
     mesh.visible=mesh.count>0
     if(mesh.visible)mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
   }
@@ -124,7 +204,7 @@ export function aidEffects(scene,fx,reduced) {
       actor=undefined
       return
     }
-    actor??=apparition(scene,state.aid.stage===3,reduced)
+    actor??=apparition(scene,state.aid.stage===3,reduced,fx)
     actor.update(state)
   }
 }

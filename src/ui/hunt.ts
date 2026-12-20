@@ -11,7 +11,7 @@ import { pursuitDirector, requestPursuitOrder } from '../game/pursuitDirector'
 import { dragonPhaseNames } from '../game/bossTactics'
 import { bossLabel, hauntFeedback } from '../game/battleLog'
 import { pursuitFirstCleared, pursuitHint, pursuitResult, pursuitTime } from './pursuitHud'
-import { aidResult } from './aidHud'
+import { aidButtonY, aidResult } from './aidHud'
 import { allyDirector, type AllyObservation } from '../game/allyDirector'
 import { createAgentHud } from './agentHud'
 import { allyOrder } from './allyHud'
@@ -288,7 +288,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     pull.hidden=!b.hp || p.hp<=0 || phase==='ending' || !Number.isFinite(px+py) ||
       (!close && !a.sand && a.cooldown>0 && (x<0 || x>field.clientWidth || y<0 || y>field.clientHeight))
     pull.style.left=px+'px'
-    pull.style.top=py+'px'
+    pull.style.top=aidButtonY(state,arena,px,py,field.clientHeight)+'px'
     pull.disabled=!canPull
     if(!canPull && !close && !a.cooldown) {
       const [cx,cy]=arena.project(p,1.4)
@@ -465,18 +465,19 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       node.onanimationend=()=>node.remove()
       return
     }
-    const aid=type==='heal' || type==='absorb'
-    if (ally && type!=='rage' && target!=='boss' && !aid) return
+    const support=type==='heal' || type==='absorb'
+    const guestHit=event.aid && type==='hit' && target==='player'
+    if (ally && type!=='rage' && target!=='boss' && !support && !guestHit) return
     const meleeBlock=type==='block' && !event.ability
     if (!ally && (type==='range' || type==='block' && event.ability)) {
       if(lake && type==='block')return
       reachEvent=event
       reachUntil=state.time+1.1
     }
-    if (type==='hit' && target==='player') {
+    if (!ally && type==='hit' && target==='player') {
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
     }
-    if (type==='guard') notice(kit.q+'成功　·　反击')
+    if (type==='guard') notice(event.aid ? (alley?'已格挡血咒':'已格挡潮息') : kit.q+'成功　·　反击')
     if (type==='snare') notice(stilts?'藤网截停，留意引离距离':'藤网截停，趁机进攻')
     if (type==='ability' && event.ability==='mist') notice('留在雾中，持续回复生命')
     if (type==='ability' && event.ability==='shield') notice('叶盾生效，抵挡伤害')
@@ -489,16 +490,17 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       notice(lake?'风暴收缩，向湖心靠拢':isMinyak(state,enemy)?'油鬼仔狂暴，小心三连击':bossLabel(state,enemy)+'狂暴，追击加快')
     }
     if (type==='energy' && !ally) notice('能量不足，'+tips.hold+'回能')
-    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||meleeBlock||aid) {
+    if (type==='hit'||type==='steal'||type==='drain'||type==='pickup'||type==='guard'||meleeBlock||support) {
       const node=document.createElement('b')
       const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : ally || state.player
       const source=event.x!=null && event.z!=null ? {x:event.x,z:event.z} : actor
       const [x,y]=arena.project(source,target==='player'?2.35:2.05)
       const energyEvent=type==='steal'||type==='drain'||type==='pickup'
       node.style.left=(x+(party && target==='boss' ? ally ? 21 : -21 : 0))+'px'
-      node.style.top=(y+(energyEvent?30:aid?-26:0))+'px'
-      node.className=aid?type:type==='guard'||energyEvent||ally?'spirit':target
-      node.textContent=type==='heal'?'+'+amount+' 生命':type==='absorb'?'吸收 '+amount:
+      node.style.top=(y+(energyEvent?30:support?-26:0))+'px'
+      node.className=guestHit?'guest-hit':support?type:type==='guard'||energyEvent||ally?'spirit':target
+      node.textContent=guestHit?(alley?'血咒':'潮息')+' · '+(ally?'队友':'你')+' −'+amount:
+        type==='heal'?'+'+amount+' 生命':type==='absorb'?'吸收 '+amount:
         type==='guard'?'格挡':meleeBlock?(lake?'靠近有倒影的真身':stilts?'离体免伤':'挡住'):energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
       numbers.append(node)
       node.onanimationend=()=>node.remove()

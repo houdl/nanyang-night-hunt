@@ -81,6 +81,7 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
 #stick i { width:40%; aspect-ratio:1; border-radius:50%; border:1px solid #fde0b4; background:#edd19480 }
 #numbers b { position:absolute; animation:rise .77s ease-out forwards; color:#ffda80; font:700 clamp(21px,2.3vw,42px) Georgia,serif }
 #numbers .player { color:#ff8066 }
+#numbers .guest-hit { color:#ffb4a1; font:700 clamp(13px,1.3vw,20px) var(--serif); white-space:nowrap; text-shadow:0 1px 4px #310813,0 0 8px #720e1d }
 #numbers .spirit,#numbers .heal,#numbers .absorb { font:700 18px var(--serif); color:var(--teal); white-space:nowrap }
 #numbers .heal { color:#a4ff90 }
 #numbers .absorb { color:#a0e6ff }

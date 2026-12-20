@@ -75,6 +75,47 @@ test('逃进雨巷的小鬼在场时不叠加飞头降，援军拒绝后不会�
   assert.equal(s.pursuit.question,undefined)
 })
 
+test('飞头降入场后 0.3 秒开始瞄准，第二发轮换到另一名活着的猎人',()=>{
+  for(const down of [false,true]) {
+    const s=createAlleyBattle(),g=summon(s)
+    s.time=g.start+.3-1/60
+    updateAid(s,assert.fail)
+    assert.equal(g.cast,undefined)
+    s.time=g.start+.3
+    updateAid(s,assert.fail)
+    const first=g.cast
+    assert.equal(first.seat,1)
+    assert.ok(Math.abs(first.hitAt-g.start-1.4)<1e-7)
+    s.time=first.hitAt
+    updateAid(s,()=>{})
+    s.time+=.6
+    updateAid(s,assert.fail)
+    s.boss.targetSeat=1
+    if(down)s.player.hp=0
+    s.time=g.start+4
+    updateAid(s,assert.fail)
+    assert.equal(g.cast.seat,down?1:0)
+    assert.equal(g.casts,2)
+  }
+})
+
+test('飞头降与油鬼仔的伤害错开，撤退后未落地的血咒不会伤人',()=>{
+  const s=createAlleyBattle(),g=summon(s)
+  s.time=g.start+.4
+  Object.assign(s.boss,{action:'windup',duration:1.1,progress:0})
+  updateAid(s,assert.fail)
+  assert.equal(g.cast,undefined)
+  s.time+=.7
+  s.boss.progress=.7/1.1
+  updateAid(s,assert.fail)
+  const c=g.cast
+  reflectAid(s,450)
+  s.time=c.hitAt
+  updateAid(s,assert.fail)
+  assert.equal(s.aid.guest,undefined)
+  assert.match(s.aid.log.at(-1).detail,/血咒中断/)
+})
+
 test('血咒锁定原地，双方看到相同圆心和各自的目标席位，闪避、格挡和护盾有效',()=>{
   for(const action of ['idle','dodge','guard','shield','walk']) {
     const s=createAlleyBattle()
@@ -84,10 +125,12 @@ test('血咒锁定原地，双方看到相同圆心和各自的目标席位，�
     const c=g.cast
     const back=fromMySeat(structuredClone(s),1)
     assert.deepEqual(back.aid.guest.cast,{...c,seat:1-c.seat})
+    assert.equal(back.aid.guest.firstSeat,1-c.seat)
     const p=c.seat?s.partner:s.player
     const hp=p.hp
     assert.ok(inAidArea(s,p))
-    assert.equal(inAidArea(s,{x:c.x+1.66,z:c.z}),false)
+    assert.equal(inAidArea(s,{x:c.x+2.04,z:c.z}),true)
+    assert.equal(inAidArea(s,{x:c.x+2.06,z:c.z}),false)
     s.time=c.hitAt-1/60
     assert.equal(allyInput(s,c.seat).dodge,true)
     if(action==='walk')p.z-=3
@@ -211,4 +254,23 @@ test('潮息命中不算飞头降本轮妖术命中',()=>{
   assert.equal(struck,true)
   assert.deepEqual(calls[0].history.slice(0,2),[1,0])
   brain.reset()
+})
+
+test('主将与猎人在同一预警内时，援军只打猎人，格挡也不能把反击转给主将',()=>{
+  for(const make of [createAlleyBattle,createStiltBattle])for(const guard of [false,true]) {
+    const s=make(),g=summon(s)
+    Object.assign(s.player,{x:0,z:0})
+    Object.assign(s.partner,{x:6,z:6})
+    Object.assign(s.boss,{x:0,z:-1.4,action:'recover',duration:3,progress:0})
+    if(s.stilts)s.stilts.phase='exposed'
+    Object.assign(g,{x:0,z:-6,casts:1,cast:{x:0,z:0,seat:0,at:s.time-1,hitAt:s.time+1/60}})
+    assert.ok(inAidArea(s,s.boss))
+    step(s,{...idle,counter:guard})
+    assert.ok(s.events.some(e=>e.aid && e.seat===0 && e.type===(guard?'guard':'hit')))
+    for(let i=0;i<32;i++)step(s)
+    assert.equal(s.boss.hp,s.boss.maxHp)
+    assert.equal(s.aid.wounds,0)
+    assert.equal(s.player.hp,guard?100:s.alley?90:88)
+    assert.equal(s.partner.hp,100)
+  }
 })

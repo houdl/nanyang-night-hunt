@@ -4,6 +4,7 @@ import type { Ability } from '../game/roles'
 import type { HauntMove } from '../game/haunt.ts'
 import type { PetMove } from '../game/petCombat'
 import { isMinyak } from '../game/pursuit.ts'
+import { AID } from '../game/aid.ts'
 
 export type PlayEffect = (id:Effect,pan?:number,level?:number,pitch?:number)=>void
 
@@ -43,7 +44,7 @@ const skills:Record<BossSkill,{pitch:number, cue:Layer, release:Layer[]}> = {
 export function combatCues(play:PlayEffect) {
   const swings = ['', '']
   const threats = ['', '']
-  let lastEventTime=-1,guestStart=-1,aidWarning=-1,aidImpact=-1
+  let lastEventTime=-1,guestStart=-1,aidWarning=-1,aidLaunch=-1,aidImpact=-1
   return (state:Battle, yaw:number) => {
     const {player,partner,boss,twin}=state
     const listener=player.hp ? player : partner ?? player
@@ -133,9 +134,13 @@ export function combatCues(play:PlayEffect) {
         aidWarning=c.at
         play('warning',pan(c),c.seat===0?.85:.54,dragon?.66:1.32)
       }
+      if(!dragon && c && !c.resolved && state.time>=c.at+AID.curse.launch && c.at!==aidLaunch) {
+        aidLaunch=c.at
+        play('wisps',pan(guest),.74,.96)
+      }
       if(c?.resolved && c.at!==aidImpact) {
         aidImpact=c.at
-        play(dragon?'splash':'steal',pan(c),.76,dragon?.7:.85)
+        play(dragon?'splash':'burst',pan(c),.76,dragon?.7:.85)
       }
     }
     const events=partner && state.events.length>1
