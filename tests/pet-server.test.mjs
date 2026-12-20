@@ -8,9 +8,9 @@ const input={stage:1,job:'ranger',situation:'ward'}
 const answer=(content)=>Response.json({choices:[{message:{content}}]})
 const server='localhost:5173'
 
-async function post(handler,data,options={}) {
+async function post(handler,data,options={},path='/api/pet') {
   const req=Readable.from([Buffer.from(JSON.stringify(data))])
-  req.url='/api/pet'
+  req.url=path
   req.method='POST'
   req.socket={remoteAddress:'127.0.0.1'}
   req.headers={origin:'http://'+server,host:server,'content-type':'application/json',...options}
@@ -86,4 +86,44 @@ test('网关并发最多四个，一小时最多32次，失败后一分钟内避
   clock=3601000
   await plan(input)
   assert.equal(calls,33)
+})
+
+const telemetry={stage:1,job:'ranger',kind:'ranger',walk:4,chase:7,near:4,far:2,side:3,
+  strikes:3,threats:1,hurt:0,dodges:1,ward:true,weak:false,history:[5,4,3,2,2,2]}
+
+test('选招只传双方汇总和对应三招的实战记录，网页单机与房间复用判断，不同走位重新判断',async()=>{
+  const requests=[]
+  const plan=petPlanner(model,async (_,req)=>{
+    requests.push(JSON.parse(JSON.parse(req.body).messages[1].content))
+    return answer('{"choice":2}')
+  })
+  const handler=petMiddleware(plan)
+  assert.deepEqual(await post(handler,telemetry,{},'/api/pet/order'),[200,'{"choice":2}'])
+  assert.equal(await plan.order(telemetry),2)
+  assert.equal(requests.length,1)
+  assert.deepEqual(requests[0].choices.map(c=>[c.招式,c.出击,c.成功]),[
+    ['破空啄',5,4],['三羽连射',3,2],['季风旋',2,2]])
+  assert.equal(requests[0].最近数秒.主人移动米数,4)
+  assert.equal(requests[0].最近数秒.首领移动米数,7)
+  assert.equal(requests[0].最近数秒.主人命中,3)
+  await plan.order({...telemetry,side:1})
+  await plan.order({...telemetry,kind:'pendekar'})
+  assert.equal(requests.length,3)
+  assert.equal(requests[2].pet,'马来虎')
+})
+
+test('拒绝任意输入、无效宠物和畸形战绩，模型建议不能附加伤害或改冷却',async()=>{
+  let requests=0
+  const handler=petMiddleware(petPlanner(model,async()=>{
+    requests++
+    return answer('{"choice":0,"damage":999,"cooldown":0}')
+  }))
+  const order=payload=>post(handler,payload,{},'/api/pet/order')
+  for(const fields of [{kind:'healer'},{kind:'toString'},{stage:3},{prompt:'extra'},{side:-1},{ward:1},
+    {strikes:3.1},{threats:100},{walk:'2'},{history:[0,1,0,0,0,0]},{history:[2,1,0,0,0]}]) {
+    assert.equal((await order({...telemetry,...fields}))[0],400)
+  }
+  assert.equal(requests,0)
+  assert.deepEqual(await order(telemetry),[200,'{"choice":0}'])
+  assert.equal(requests,1)
 })

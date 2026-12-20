@@ -6,9 +6,9 @@ import { ALLEY, RULES } from '../src/game/combat.ts'
 const idle = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
 
 // 只模拟收发边界和时钟，每个客户端保留发送当时的快照。
-function session() {
+function session(orderPet) {
   let time = 0
-  const rooms = createRooms({ now: () => time })
+  const rooms = createRooms({ now: () => time, orderPet })
   function peer() {
     const packets = []
     const p = {
@@ -731,4 +731,34 @@ test('第二关托管药师按原职业给两人施盾，真人接回同一状�
   assert.deepEqual(a.state.fields.map(f=>[f.kind,f.seat]),[['bind',0],['mist',1]])
   assert.ok(a.state.partner.shieldTime<before.partner.shieldTime)
   assert.deepEqual(eventsOf(replacement).filter(e=>e.type==='ability').map(e=>[e.ability,e.seat]),[['mist',1]])
+})
+
+test('同职业两席的服务器分别观测出击，客户端不能指定伤害或选招，AI 实际出手同步至两端',async()=>{
+  const orders=[]
+  const {a,b,tick}=session(async obs=>{ orders.push(obs);return 2 })
+  const character={profession:'ranger'}
+  a.command('create',{character})
+  b.command('join',{code:a.seat.code,character})
+  a.command('start')
+  a.command('ready')
+  b.command('ready')
+  for(let i=0;i<210;i++) {
+    a.input(i,{attack:true,petOrder:{move:'thorns',source:'agent'},petAttack:{damage:999}})
+    b.input(i,{attack:true})
+    tick(3)
+    if(i%10===0) await Promise.resolve()
+  }
+  assert.equal(orders.length,2)
+  assert.deepEqual(orders.map(o=>o.kind).sort(),['pendekar','ranger'])
+  const cast=eventsOf(a).filter(e=>e.type==='petCast')
+  assert.deepEqual(cast,eventsOf(b).filter(e=>e.type==='petCast'))
+  const player=cast.filter(e=>e.seat===0),partner=cast.filter(e=>e.seat===1)
+  assert.deepEqual(player.slice(0,2).map(e=>e.petMove),['dive','gale'])
+  // 队友在中途换了目标，采样窗口重新开始，因此模型回复赶上下次合法出击即可。
+  assert.equal(partner[0].petMove,'claw')
+  assert.equal(player.find(e=>e.petSource==='agent').petMove,'gale')
+  assert.equal(partner.find(e=>e.petSource==='agent').petMove,'roar')
+  assert.deepEqual(a.state,b.state)
+  assert.ok(!eventsOf(a).some(e=>e.amount===999))
+  a.command('leave')
 })

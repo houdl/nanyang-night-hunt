@@ -128,7 +128,7 @@ test('追踪箭本身不吃新标记增伤，队友对同一只小鬼的伤害�
   assert.equal(s.twin.mark,0)
   function partnerHit() {
     run(s,1,{},attack)
-    const hits=run(s,32).filter(h=>h.type==='hit')
+    const hits=run(s,32).filter(h=>h.type==='hit' && !h.petMove)
     assert.deepEqual(hits.map(h=>[h.seat,h.bossId,h.ability]),[[1,0,'fire']])
     return hits[0].amount
   }

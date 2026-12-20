@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { pulse } from './petMotion.js'
 
 const {sin,cos}=Math
 const ink=0x361e52, plum=0x6b4392, lilac=0xd3a3ff, silk=0xfff1d1
@@ -156,16 +157,22 @@ export function createMoonMoth() {
   right.scale.x=-1
   body.add(left,right)
 
-  function animate(time,reduced=false,speed=0,dive=0){
+  function animate(time,reduced=false,speed=0,dive=0,attack){
     const t=reduced?0:time
     const phase=9*t+.35*sin(2.1*t),beat=sin(phase)
-    const spread=.19+.41*dive+(.32+.12*speed)*beat
-    body.rotation.x=.35*dive-.03*beat
-    head.rotation.set(.19*dive-.06+.043*sin(2.4*t),.14*sin(1.7*t),.093*sin(2*t))
-    left.rotation.set(.48,spread,.053*beat)
-    right.rotation.set(.48,-spread,-.053*beat)
+    const a=attack?.progress ?? 0,move=attack?.move
+    const blade=move==='crescent'?pulse(a,.23,.12):0
+    const dust=move==='dust'?pulse(a,.5,.072)+pulse(a,.62,.072)+pulse(a,.74,.072):0
+    const charge=move==='eclipse'?pulse(a,.32,.21):0
+    const burst=move==='eclipse'?pulse(a,.56,.15):0
+    const spread=.19+.41*dive+(.32+.12*speed)*beat+.69*blade+.57*dust+.86*charge-.56*burst
+    body.rotation.set(.35*dive-.03*beat+.48*burst-.34*charge+.35*dust,0,.58*blade)
+    head.rotation.set(.19*dive-.06+.043*sin(2.4*t)+.24*(dust+blade),attack?0:.14*sin(1.7*t),.093*sin(2*t))
+    const tilt=.053*beat+.28*charge-.41*burst
+    left.rotation.set(.48,spread,tilt)
+    right.rotation.set(.48,-spread,-tilt)
     left.morphTargetInfluences[0]=right.morphTargetInfluences[0]=reduced?0:cos(phase)
-    lights.material.emissiveIntensity=.84+.21*sin(3.7*t)+.5*dive
+    lights.material.emissiveIntensity=.84+.21*sin(3.7*t)+.5*dive+2*(blade+dust+charge+burst)
   }
   animate(0,true)
   return {model,animate}

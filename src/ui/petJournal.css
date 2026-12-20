@@ -1,6 +1,11 @@
-#camp-pet { padding:8px 1px; white-space:nowrap; letter-spacing:.02em }
-#camp-pet span { color:#92e1d3; font:600 12px system-ui; border-bottom:1px solid #82cebd77 }
+.custom .divider:has(#camp-pet) { gap:4px }
+.custom #camp-pet { padding:8px 1px; white-space:nowrap; letter-spacing:.02em; gap:5px }
+#camp-pet span { color:#92e1d3; font:600 12px system-ui; border-bottom:1px solid #82cebd9f; padding-bottom:1px }
 #camp-pet:hover span { color:#fff6d6 }
+@media (max-width:980px) {
+  .custom #camp-pet { gap:4px; letter-spacing:0 }
+  #camp-pet span { font-size:11px }
+}
 #pet-journal {
   margin:auto; padding:0; width:min(780px,94vw); max-height:94svh;
   background:linear-gradient(120deg,#0e2e38,#041723 80%); border:1px solid #d2aa65a8;
@@ -21,10 +26,32 @@
 .journal-model canvas:active { cursor:grabbing }
 .journal-gift { font-size:14px; color:#b3e4db }
 #journal-switch { font-size:13px; margin-top:8px; min-height:34px; padding:3px 10px; border:1px solid #eac77850 }
-.journal-lessons { padding:36px 30px 24px }
-.journal-head { display:flex; align-items:center; justify-content:space-between }
-.journal-head h3 { margin:0; font:700 21px var(--serif); letter-spacing:.12em }
-.journal-head strong { font-size:13px; color:#9cdecf }
+.journal-lessons { min-width:0; padding:24px 30px }
+.journal-head { display:flex; gap:clamp(12px,2.2vw,28px); padding-right:18px; border-bottom:1px solid #94e6e22e }
+.journal-head button {
+  min-height:40px; font:700 18px var(--serif); letter-spacing:.06em;
+  border-bottom:2px solid transparent; color:#acc6c6
+}
+.journal-head button:hover { color:#fff3ce }
+.journal-head button[aria-selected=true] { color:var(--gold); border-color:currentColor }
+.journal-head strong { font:600 13px system-ui; color:#9cdecf }
+.journal-pages { display:grid }
+.journal-pages [role=tabpanel] { grid-area:1/1; min-width:0 }
+.journal-pages [role=tabpanel][aria-hidden=true] { visibility:hidden }
+.journal-trigger { color:#d5e3de; margin:15px 0 3px; font-size:14px; line-height:1.55 }
+#journal-moves article {
+  display:grid; grid-template-columns:36px 1fr; column-gap:13px; row-gap:3px;
+  align-items:center; padding:14px 0; border-bottom:1px solid #94e6e21c
+}
+#journal-moves svg { grid-row:1 / span 3; color:var(--gold); width:100%; stroke-width:1.8 }
+#journal-moves h3 { margin:0; display:flex; justify-content:space-between; align-items:center; font:700 17px var(--serif); letter-spacing:.08em }
+#journal-moves h3 span { font:600 13px system-ui; color:#f3cf8d; letter-spacing:0 }
+#journal-moves p { color:#d5e3de; font-size:14px }
+#journal-moves article div {
+  display:flex; flex-wrap:wrap; gap:2px 16px; color:#a2bcbd;
+  font:13px system-ui; font-variant-numeric:tabular-nums
+}
+#journal-moves b { color:#9be7ce }
 #journal-track { display:flex; gap:5px; margin:12px 0 }
 #journal-track i { height:4px; flex:1; background:#72888b47 }
 #journal-track .learned { background:#7fe6c6; box-shadow:0 0 9px #63e8cb4f }
@@ -32,7 +59,16 @@
 #journal-list p { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid #94e6e21c; font-size:14px; color:#cededd }
 #journal-list b { font-weight:400; color:#90a4ab; text-align:right }
 #journal-list .learned b { color:#9be7ce; font-weight:600 }
-#journal-note { color:#a2bcbd; margin-top:16px; font-size:13px; line-height:1.6 }
+.journal-note { color:#a2bcbd; margin-top:16px; font-size:13px; line-height:1.6 }
+@media(max-width:735px), (max-height:500px) {
+  .journal-head button { font-size:15px; min-height:34px }
+  .journal-gift,.journal-trigger,#journal-moves p { font-size:13px }
+  .journal-trigger,.journal-note { margin-top:10px }
+  #journal-moves article { grid-template-columns:29px 1fr; column-gap:9px; padding:9px 0 }
+  #journal-moves h3 { font-size:15px }
+  #journal-moves h3 span,#journal-moves article div,.journal-note { font-size:12px }
+  #journal-moves article div { column-gap:10px }
+}
 @media(max-width:680px) {
   .journal-body { grid-template-columns:1fr }
   .journal-pet { border:0; padding:12px 0 3px }
@@ -40,16 +76,16 @@
   .journal-lessons { padding:16px 14px }
   #journal-list p { font-size:13px; padding:6px 0 }
   #journal-list h4 { margin:12px 0 4px }
-  #journal-note { margin-top:10px }
 }
 @media(max-height:500px) and (min-width:620px) {
   .journal-body { grid-template-columns:39% 1fr }
   .journal-model { height:140px }
   .journal-pet,.journal-lessons { padding:11px 16px }
-  .journal-head { margin-right:30px }
-  .journal-head h3 { font-size:17px }
+  .journal-head { padding-right:26px }
+  .journal-trigger,.journal-note { margin-top:6px; font-size:12px; line-height:1.4 }
+  #journal-moves article { padding:5px 0; row-gap:0 }
+  #journal-moves p { font-size:12px }
   #journal-track { margin:6px 0 }
   #journal-list p { font-size:12px; padding:3px 0 }
   #journal-list h4 { margin:8px 0 2px }
-  #journal-note { font-size:12px; margin-top:9px }
 }

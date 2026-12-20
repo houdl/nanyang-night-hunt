@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { assembleOutfit, makeBones } from './skinning.js'
+import { leap, pulse } from './petMotion.js'
 
 const { sin, cos, PI } = Math
 const ink=0x221724, navy=0x182239, slate=0x364662, cream=0xfff5d9, amber=0xff9325
@@ -196,29 +197,45 @@ function build(tiger) {
 export function createLandSpirit(job) {
   const tiger=job==='pendekar'
   const {model,bones:j,legs}=build(tiger)
-  function animate(time,reduced=false,speed=0,dive=0) {
+  function animate(time,reduced=false,speed=0,dive=0,attack) {
     const t=reduced ? 0 : time
-    const run=reduced ? 0 : speed*(1-.78*dive)
+    const a=attack?.progress ?? 0,move=attack?.move
+    const pounce=move==='pounce' ? leap(a,.115,.5) : 0
+    const stomp=move==='stomp' ? leap(a,.208,.56) : 0
+    const crouch=move==='pounce' ? pulse(a,.09,.075)+pulse(a,.53,.11)
+      : move==='stomp' ? pulse(a,.185,.082)+pulse(a,.581,.1) : 0
+    const left=move==='claw' ? pulse(a,.5,.108) : 0
+    const right=move==='claw' ? pulse(a,.62,.108) : 0
+    const roar=move==='roar' ? pulse(a,.56,.19) : 0
+    const ram=move==='ram' ? pulse(a,.432,.27) : 0
+    const thorn=move==='thorns' ? pulse(a,.23,.068)+pulse(a,.35,.068) : 0
+    const run=reduced ? 0 : speed*(1-.78*dive)*(1-pounce-stomp)
     const beat=t*(tiger ? 14 : 17), breath=sin(3.4*t)
-    const pitch=(tiger ? .218 : .095)*dive+.069*run*sin(beat)*(tiger ? 1 : .33)
-    const lift=.012*breath+run*((tiger ? .04 : -.026)*cos(beat*2)-.014)-.046*dive
+    const pitch=(tiger ? .218 : .095)*dive+.069*run*sin(beat)*(tiger ? 1 : .33)+
+      2.5*(a-.31)*pounce+.86*(a-.38)*stomp-.18*roar+.13*ram-.11*thorn
+    const lift=.012*breath+run*((tiger ? .04 : -.026)*cos(beat*2)-.014)-
+      .046*dive-.082*crouch-.025*(roar+ram)
     j.trunk.position.y=hip+lift
-    j.trunk.rotation.x=pitch
-    j.head.rotation.set(.028*breath-.041*run*cos(beat)+(tiger ? .244 : .467)*dive,
-      .184*sin(t*1.74)*(1-speed),.063*sin(t*2.1)*(1-dive))
+    j.trunk.rotation.set(pitch,.24*(right-left),0)
+    j.head.rotation.set(.028*breath-.041*run*cos(beat)+(tiger ? .244 : .467)*dive-
+      .48*roar+.27*ram-.26*thorn+.16*crouch,
+      attack ? .15*(left-right) : .184*sin(t*1.74)*(1-speed),.063*sin(t*2.1)*(1-dive))
     j.earL.rotation.z=.094*sin(t*4.7)+.27*dive
     j.earR.rotation.z=-.087*sin(t*4.7+.9)-.27*dive
-    j.tail.rotation.set(.162*sin(t*4.5)+.36*dive,.36*sin(t*3.4),0)
+    j.tail.rotation.set(.162*sin(t*4.5)+.36*dive+.43*(crouch+ram),.36*sin(t*3.4)+.49*(left-right),0)
     if(tiger) j.curl.rotation.set(.145*sin(t*4.5-.8),.35*sin(t*3.4-.9),.135*run)
-    else j.snout.rotation.x=.079*sin(t*5.1)+.225*dive
+    else j.snout.rotation.x=.079*sin(t*5.1)+.225*dive-.69*thorn+.29*ram
 
     // 虎前后腿成对腾跃，貘对角小跑。用两节等长腿反求肩、膝角，着地时脚掌保持水平。
     for(const {name,shin,paw,front,side,z} of legs){
       const phase=beat+(front?0:PI)+(tiger ? .29*side : side*PI/2)
       const swing=run*Math.max(0,cos(phase))
       const stride=run*sin(phase)*(tiger ? .165 : .121)
-      const reach=tiger && front ? dive*.14 : 0
-      const dy=hip+lift-(z-center)*sin(pitch)-.083-swing*(tiger ? .12 : .085)
+      // 左右挥爪依次抬腕前伸。扑跃时前腿伸直、后腿收起，重踏时四蹄向腹下收拢。
+      const slash=front ? (side===1 ? left : right) : 0
+      const reach=(tiger && front ? dive*.14 : 0)+.36*slash+(front ? .31 : -.13)*pounce
+      const dy=hip+lift-(z-center)*sin(pitch)-.083-swing*(tiger ? .12 : .085)-
+        .26*slash-.135*stomp-(front ? .18 : .13)*pounce
       const dz=(z-center)*(cos(pitch)-1)-stride-reach
       const angle=Math.atan2(dz,dy)
       const bend=(front?1:-1)*Math.acos(Math.min(1,Math.hypot(dy,dz)/(2*segment)))

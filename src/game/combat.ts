@@ -1,4 +1,5 @@
 import type { Profession } from './character'
+import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
 
@@ -57,6 +58,10 @@ export type Player = Actor & {
   job: Profession, shield:number, shieldTime:number
   charged?:boolean
   petTarget?:Point & {progress:number, key:'orb'|'twinOrb'}
+  petAttack?:PetAttack
+  petReadyAt?:number, petUsed?:number, petLast?:PetMove, petOrder?:PetOrder
+  petStats?:{casts:number,hits:number,agent:number}
+  petReviews?:{walk:number,chase:number,strikes:number,threats:number,move:PetMove,used:boolean}[]
   followUp?: 'counter' | 'dash'
   action: 'idle' | 'run' | 'attack' | 'dodge' | 'guard' | 'counter' | 'dash' | 'castQ' | 'castE' | 'hurt' | 'dead'
   energy: number, maxEnergy: number, combo: number, comboUntil: number, struck: boolean
@@ -87,6 +92,8 @@ export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
     | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain'
     | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
+    | 'petCast'
+  petMove?:PetMove, petSource?:PetSource, petFirst?:boolean
   skill?: AreaSkill
   ability?: Ability
   target: 'player' | 'boss'
@@ -222,7 +229,7 @@ function cooldown(remaining: number, dt: number) {
   return remaining - dt < 1e-9 ? 0 : remaining - dt
 }
 
-function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, ability?:Ability) {
+function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, ability?:Ability, pet?:PetAttack) {
   if (b.mark>0) damage *= 1.25
   const weak = b.action === 'stunned'
   // 油层使正面硬拼效率较低。引滑、闪开或格挡后的破绽期可打出完整伤害。
@@ -234,6 +241,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   b.hp -= amount
   const event:BattleEvent = {type:'hit', target:'boss', amount}
   if(ability) event.ability=ability
+  if(pet) Object.assign(event,{petMove:pet.move,petSource:pet.source,petFirst:!pet.hit,x:b.x,z:b.z})
   emit(state,p,event,b)
   // 先倒下的一只仍会掉落赃物。最后一击直接结算，维持单人规则。
   const othersAlive = !b.hp && bosses(state).some(other => other.hp)
@@ -419,8 +427,11 @@ function startFlight(state: Battle, p: Player, b: Boss) {
 }
 
 function endBattle(state: Battle, result: 'won' | 'lost') {
-  delete state.player.petTarget
-  if(state.partner) delete state.partner.petTarget
+  for(const owner of [state.player,state.partner]) if(owner) {
+    delete owner.petTarget
+    delete owner.petAttack
+    delete owner.petOrder
+  }
   state.status = result
   state.shades.length = state.shots.length = state.fields.length = 0
 }
@@ -487,6 +498,11 @@ function collide(state: Battle, p: Player, b: Boss) {
 }
 
 const abilityEffects = {emit, hurt:hurtBoss, shatter:shatterNearby}
+const petEffects = {
+  emit,
+  strike:(s:Battle,p:Player,b:Boss,amount:number,stagger:number,attack:PetAttack)=>
+    hurtBoss(s,p,b,amount,stagger,undefined,attack),
+}
 
 // 只有主动击散的幻影计入破阵。击中玩家或冲到终点时也会消散，但不奖励。
 function shatterNearby(state: Battle, p: Player, radius: number, origin: Point=p) {
@@ -1079,6 +1095,9 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
     fetchOrb(state,player,dt)
     if(partner) fetchOrb(state,partner,dt)
   }
+  stepPet(state,player,enemies,dt,petEffects)
+  if(partner && state.status==='playing') stepPet(state,partner,enemies,dt,petEffects)
+  if(state.status!=='playing') return
   if (state.twin) {
     if (player.hp) aim(state, player)
     if (partner?.hp) aim(state, partner)

@@ -113,7 +113,7 @@ test('踏影接三连斩，技能在冷却中只能命中一次，连击回能�
   assert.equal(b.hp, hp)
   p.energy = p.maxEnergy - 1
   for (const index of [1, 2, 3]) {
-    until(s, () => seen(s, 'hit'), { attack: true })
+    until(s, () => s.events.some(e=>e.type==='hit' && !e.petMove && e.target==='boss'), { attack: true })
     assert.equal(p.combo, index)
     assert.equal(p.energy, p.maxEnergy)
     assert.equal(s.events[0].target, 'boss')

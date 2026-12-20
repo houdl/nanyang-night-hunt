@@ -60,6 +60,11 @@ export function tweenBattle(previous: Battle, next: Battle, fraction: number): B
   }
   function blendPlayer(from:Battle['player'],to:Battle['player']) {
     const p=blend(from,to)
+    const last=from.petAttack, action=to.petAttack
+    if(last && action && last.id===action.id && action.progress>=last.progress) {
+      p.petAttack={...action,x:last.x+(action.x-last.x)*k,z:last.z+(action.z-last.z)*k,
+        progress:last.progress+(action.progress-last.progress)*k}
+    }
     const a=from.petTarget, b=to.petTarget
     if(a && b && a.key===b.key && a.x===b.x && a.z===b.z && b.progress>=a.progress) {
       p.petTarget={...b,progress:a.progress+(b.progress-a.progress)*k}

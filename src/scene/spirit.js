@@ -2,6 +2,8 @@ import * as T from 'three'
 import { createLandSpirit } from './landSpirit.js'
 import { createMoonMoth } from './moonMoth.js'
 import { contactShadow } from './surfaces.js'
+import { createPetMotion, detour, pulse } from './petMotion.js'
+import { createPetEffects } from './petEffects.js'
 
 const {sin,cos,PI}=Math
 const {smoothstep,clamp}=T.MathUtils
@@ -138,18 +140,25 @@ function createHornbill() {
   const model=new T.Group()
   model.name='hornbill'
   model.add(body)
-  function animate(time,reduced,speed,dive) {
+  function animate(time,reduced,speed,dive,attack) {
     const t=reduced ? 0 : time
     const phase=15*t+.38*sin(4*t)
     const beat=reduced ? .31 : sin(phase)
-    const spread=.18+.79*beat
+    const a=attack?.progress ?? 0,move=attack?.move
+    const fold=move==='dive' ? pulse(a,.43,.19) : 0
+    const peck=move==='dive' ? pulse(a,.5,.09) : 0
+    const flap=move==='feathers' ? pulse(a,.23,.064)+pulse(a,.35,.064)+pulse(a,.47,.064) : 0
+    const sweep=move==='gale' ? pulse(a,.56,.17) : 0
+    const spread=.18+.79*beat*(1-fold)-.54*fold-.49*flap-.86*sweep
     body.position.y=reduced ? 0 : .081*sin(t*3.1)-.027*beat
-    body.rotation.x=.061+.45*dive-.067*beat+.08*speed
-    head.rotation.set(-.049+.16*dive+.036*sin(3.5*t),.21*sin(1.84*t),.051*sin(t*2.34))
-    left.rotation.set(.096,.16-.13*beat,spread,'YZX')
+    body.rotation.set(.061+.45*dive-.067*beat+.08*speed+.72*fold-.33*flap+.45*sweep,
+      0,move==='gale' ? .57*sin((a-.56)*16)*sweep : 0)
+    head.rotation.set(-.049+.16*dive+.036*sin(3.5*t)+.39*peck,
+      attack ? 0 : .21*sin(1.84*t),.051*sin(t*2.34))
+    left.rotation.set(.096,.16-.13*beat+1.02*fold-.3*flap,spread,'YZX')
     right.rotation.set(.096,-left.rotation.y,-spread,'YZX')
     left.morphTargetInfluences[0]=right.morphTargetInfluences[0]=reduced ? 0 : -cos(phase)
-    plume.material.emissiveIntensity=.84+.17*sin(t*4)+.35*dive
+    plume.material.emissiveIntensity=.84+.17*sin(t*4)+.35*dive+1.1*(flap+peck+sweep)
   }
   return {model,animate}
 }
@@ -175,19 +184,6 @@ function perch() {
   return step
 }
 
-// 从主人身侧跑去另一侧时，沿垂直于行进方向的弧线绕开双脚。
-function detour(from,to,owner,out) {
-  const dx=to.x-from.x,dz=to.z-from.z,length=Math.hypot(dx,dz)
-  out.set(0,0,0)
-  if(length<.01)return
-  const x=owner.x-from.x,z=owner.z-from.z
-  const u=(x*dx+z*dz)/(length*length)
-  if(u<=0 || u>=1)return
-  const offset=(z*dx-x*dz)/length
-  const bend=clamp((.72-Math.abs(offset))/sin(PI*u),0,1.16)
-  out.set(-dz,0,dx).multiplyScalar((offset<0 ? 1 : -1)*bend/length)
-}
-
 // 图鉴与战斗复用模型和动画，图鉴无需创建跟随状态与营地展台。
 export function createSpiritModel(job) {
   if(job==='bomoh')return createMoonMoth()
@@ -202,15 +198,19 @@ export function createSpirit(job='pendekar',partner=false) {
   const moth=job==='bomoh',land=!moth && job!=='ranger'
   const {model,animate}=createSpiritModel(job)
   actor.add(model)
+  const motion=createPetMotion(land)
+  const effects=createPetEffects(actor,job)
   const shade=land && contactShadow(1.63,.035)
   if(shade)actor.add(shade)
   const home=new T.Vector3(),launch=new T.Vector3(),axis=new T.Vector3()
   const before=new T.Vector3(),bend=new T.Vector3()
   const relative=new T.Vector3(),inverse=new T.Quaternion()
   const offset=partner ? 2.37 : 0
-  let side=partner ? 1 : -1,fetching=false,returning=1,lastProgress=0,stand
+  let side=partner ? 1 : -1,fetching=false,returning=1,lastProgress=0,stand,attackId
   function reset() {
     actor.visible=false
+    effects.reset()
+    attackId=undefined
     side=partner ? 1 : -1
     fetching=false
     returning=1
@@ -229,16 +229,22 @@ export function createSpirit(job='pendekar',partner=false) {
     if(Math.abs(ndc)>.68)side=-Math.sign(ndc)
     else if(Math.abs(ndc)<.53 && Math.abs(separation)>.58)side=Math.sign(separation)
     const narrow=camera.aspect<.85
-    const width=side*(narrow ? .83 : 1.01),back=land ? .08 : .23
+    // 待命巡游只在镜头就位后开始。靠近画面边缘时收窄横移，给主人留出挥刀的空间。
+    const roam=reduced ? 0 : smoothstep(time,1.2,2.3)
+    const margin=(.84-ndc*side)*Math.max(.1,-relative.z)/camera.projectionMatrix.elements[0]
+    const width=side*Math.min((narrow ? 1.08 : 1.38)+roam*.22*sin(clock*1.88),Math.max(.73,margin))
+    const back=(land ? -.15 : .05)+roam*.46*sin(clock*1.53)
     home.set(p.x+width*axis.x-back*axis.z,land ? 0 : 1.44,p.z+width*axis.z+back*axis.x)
     const fresh=!actor.visible
     actor.visible=true
     actor.scale.setScalar((narrow ? .43 : .54)*clamp(-relative.z/6,.61,1))
     const target=p.petTarget,follow=1-Math.exp(-dt*(land ? 10 : 14))
+    const attack=target ? undefined : p.petAttack
     const pos=actor.position
     before.copy(pos)
-    let dive=0
+    let dive=0,facing=0
     if(target){
+      attackId=undefined
       const t=clamp(target.progress,0,1)
       if(!fetching || t<lastProgress){
         launch.copy(fresh ? home : pos)
@@ -251,11 +257,20 @@ export function createSpirit(job='pendekar',partner=false) {
       pos.set(target.x,land ? 0 : .84,target.z).lerp(launch,1-f)
       if(land)pos.addScaledVector(bend,sin(PI*f))
       else if(!reduced)pos.y+=.27*sin(PI*t)
+    }else if(attack) {
+      if(attackId!==attack.id)motion.begin(fresh ? home : pos,p,attack)
+      fetching=false
+      attackId=attack.id
+      lastProgress=0
+      returning=1
+      facing=motion.place(pos,attack,p,home,reduced)
     }else{
-      if(fetching){
+      if(fetching || attackId!==undefined){
+        // 完整出击已自行返航。拾球与中途取消才需要另起一条回程弧线。
+        returning=fetching || pos.distanceToSquared(home)>.25 ? 0 : 1
+        attackId=undefined
         launch.copy(pos)
         fetching=false
-        returning=0
         if(land)detour(launch,home,p,bend)
       }
       returning=Math.min(1,returning+dt/.42)
@@ -273,19 +288,28 @@ export function createSpirit(job='pendekar',partner=false) {
     const cameraYaw=Math.atan2(-axis.z,axis.x)
     let yaw=land ? p.yaw+side*.49 : cameraYaw+(moth ? PI+side*.29 : -side*1.95)
     if(target)yaw=Math.atan2(target.x-launch.x,target.z-launch.z)
-    if(land && speed>.17)yaw=Math.atan2(dx,dz)
+    if(attack && attack.progress<.75)yaw=facing
+    else if((land || attack) && speed>.17)yaw=Math.atan2(dx,dz)
     const delta=yaw-actor.rotation.y
-    actor.rotation.y+=Math.atan2(sin(delta),cos(delta))*(fresh ? 1 : 1-Math.exp(-dt*16))
+    actor.rotation.y+=Math.atan2(sin(delta),cos(delta))*(fresh ? 1 : 1-Math.exp(-dt*(attack ? 24 : 16)))
+    if(shade) {
+      shade.position.y=.035-pos.y/actor.scale.y
+      shade.material.uniforms.strength.value=1/(1+pos.y*2.5)
+    }
     if(moth){
       model.position.y=reduced ? 0 : .11*sin(clock*3.67)
       model.rotation.z=reduced ? 0 : .096*sin(clock*2.03)
     }
-    animate(clock,reduced,speed,dive)
+    animate(clock,reduced,speed,dive,reduced ? undefined : attack)
+    effects.update(attack,time,reduced)
   }
   function preview(time,reduced,halfWidth) {
+    reset()
     actor.visible=true
     const scale=clamp((halfWidth-3.3)*.22+.61,.61,.93)
     if(land){
+      shade.position.y=.035
+      shade.material.uniforms.strength.value=1
       if(!stand){stand=perch(); actor.add(stand)}
       stand.visible=true
       const size=halfWidth<3 ? .70 : Math.min(.84,scale-.04)

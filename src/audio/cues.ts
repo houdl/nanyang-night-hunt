@@ -1,10 +1,18 @@
 import type { Battle, Boss, BossSkill, Player } from '../game/combat'
 import type { Effect } from './foley'
 import type { Ability } from '../game/roles'
+import type { PetMove } from '../game/petCombat'
 
 export type PlayEffect = (id:Effect,pan?:number,level?:number,pitch?:number)=>void
 
 type Layer = [sound:Effect, level:number, pitch:number]
+// 一次出击只在第一次命中时点缀一声，双爪、羽阵以及同时命中两个目标都不叠音。
+const petSounds:Record<PetMove,Layer>={
+  claw:['slash',.44,1.32],pounce:['heavy',.41,1.12],roar:['burst',.39,.74],
+  crescent:['ward',.48,1.35],dust:['bloom',.4,1.36],eclipse:['burst',.36,1.25],
+  dive:['dash',.44,1.43],feathers:['blowpipe',.48,1.35],gale:['slash',.41,.83],
+  ram:['heavy',.4,.85],stomp:['sand',.46,.8],thorns:['vines',.44,1.2],
+}
 const abilitySounds:Record<Ability,Layer|null> = {
   fire:['kindle',1,1], dart:['blowpipe',1,1], herb:['seed',1,1],
   bind:['summon',.44,1.43], thunder:['kindle',1.1,.58], net:['vines',1,1],
@@ -106,7 +114,9 @@ export function combatCues(play:PlayEffect) {
           if (e.skill) release(e.skill,at,gain)
           break
         case 'hit':
-          if (e.target==='player') play('hurt',pan(actor),gain)
+          if(e.petMove) {
+            if(e.petFirst) layer(petSounds[e.petMove],at,gain)
+          } else if (e.target==='player') play('hurt',pan(actor),gain)
           else if(e.ability) {
             // 持续毒伤和地面法术不叠打击声。蓄力火符炸中多只小鬼也只响一次爆炸。
             if (e.ability==='fire' && events.some(other=>other.type==='burst' && other.seat===e.seat)) break

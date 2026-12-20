@@ -5,7 +5,10 @@ import { tweenBattle } from '../game/duo'
 import type { Party } from '../game/duo'
 import { cleared, markCleared, recordWin, type Stage } from '../game/progress'
 import { createPetGuide } from '../game/pet'
+import { petDirector, requestPetOrder } from '../game/petDirector'
+import { browserLedger } from '../game/petExperience'
 import { petFor, petNames, petSpecies } from '../game/petPlans'
+import { petSkills } from '../game/petCombat'
 import { appearance, defaultCharacter, getProfession, palettes } from '../game/character'
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
@@ -105,12 +108,22 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   let state = duo?.first ?? fresh()
   const sequence = prologue(root, sound, skip,job,alley,!!state.twin)
   const petKind=petFor(job,allyOutfit?.job,party?.seat)
+  const director=petDirector(0,browserLedger(petKind,job),party?undefined:requestPetOrder,showLessons)
   const petGuide = createPetGuide({pet:petKind,onLearn:showLessons})
   petGuide.prepare(state)
   const pet = byId('pet-guide'), petText = byId('pet-text'), petAI = byId('pet-ai')
   pet.dataset.pet=petKind
   byId('pet-name').textContent=petNames[petKind]
   pet.title=petSpecies[petKind]+' · '+petNames[petKind]
+  const allyPet=allyOutfit && petFor(allyOutfit.job,job,1-(party?.seat??0))
+  const strikes=[...byId('pet-actions').querySelectorAll<HTMLElement>('.pet-strike')].map((node,seat)=>{
+    const kind=seat && allyPet ? allyPet : petKind
+    node.dataset.pet=kind
+    return {
+      node, name:petNames[kind], owner:node.querySelector('span')!, move:node.querySelector('b')!,
+      value:node.querySelector('em')!, xp:node.querySelector('i'), until:0, damage:0, casting:false,
+    }
+  })
   const burst = byId('burst-label')
   const lead = actionButton(tips.melee?'dash':'attack')
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
@@ -235,6 +248,11 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   function updateHud() {
     const {player:p}=state
+    for(const [seat,strike] of strikes.entries()) {
+      if(strike.node.hidden) continue
+      const owner=seat ? state.partner : p
+      if(state.time>=strike.until || (strike.casting && !owner?.petAttack)) strike.node.hidden=true
+    }
     const foes=bosses(state)
     const target=(!p.hp && state.partner ? state.partner : p).targetBoss ?? 0
     const b=foes[target]
@@ -308,6 +326,26 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const {type,target,amount} = event
     const ally=event.seat===1 && state.partner
     arena.event(event,state,elapsed)
+    // 同一招的多段和范围伤害合并显示，给场地预警和玩家自身的伤害数字留出空间。
+    if(event.petMove) {
+      const strike=strikes[event.seat??0]
+      const source=event.petSource==='agent'?'AI 指挥':event.petSource==='memory'?'经验选招':''
+      if(type==='petCast' || strike.node.hidden) {
+        strike.damage=0
+        if(strike.xp) strike.xp.hidden=true
+        set(strike.owner,(ally?'队友 · ':'')+strike.name+(source?' · '+source:''))
+        set(strike.move,petSkills[event.petMove].name)
+      }
+      if(type==='hit') {
+        strike.damage+=amount??0
+        if(strike.xp && event.petFirst) strike.xp.hidden=false
+      }
+      strike.casting=type==='petCast'
+      strike.until=state.time+1.45
+      strike.node.hidden=false
+      set(strike.value,strike.damage?'−'+strike.damage:type==='block'?'被挡':type==='miss'?'落空':'出击')
+      return
+    }
     if (type==='defeat') {
       const name=twinNames[event.bossId ?? 0]
       notice(name+'已击败，转攻另一只',1.6)
@@ -401,8 +439,19 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   window.addEventListener('keydown',shortcut,true)
   function showLessons() {
     const lessons=byId('pet-lessons')
-    lessons.hidden=!petGuide.learned.length
-    lessons.textContent=petNames[petKind]+' · 本局新领悟\n'+petGuide.learned.join('\n')
+    const {petStats,petReviews}=state.player
+    const lines:string[]=[]
+    if(petStats) {
+      lines.push('出击 '+petStats.casts+' 次　经验 +'+petStats.hits+'　AI 指挥 '+petStats.agent+' 次')
+      for(const r of petReviews??[]) {
+        const result=r.used?'已执行':'未执行'
+        lines.push('AI 建议「'+petSkills[r.move].name+'」 · '+result,
+          '你移动 '+r.walk+' 米，命中 '+r.strikes+' 次　首领移动 '+r.chase+' 米，出招 '+r.threats+' 次')
+      }
+    }
+    if(petGuide.learned.length) lines.push('本局新领悟',...petGuide.learned)
+    lessons.hidden=!lines.length
+    lessons.textContent=petNames[petKind]+' · '+lines.join('\n')
   }
   function dialog(isPause: boolean) {
     if(!isPause) petGuide.cancel()
@@ -464,8 +513,10 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     slowUntil=lag=elapsed=until=reachUntil=0
     reachEvent=undefined
     petGuide.reset()
+    director.reset()
     petGuide.prepare(next)
     pet.hidden=true
+    for(const strike of strikes) strike.node.hidden=true
     numbers.replaceChildren()
     controller.reset()
     controller.recenter()
@@ -506,6 +557,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
     sequence.hide()
     petGuide.dispose()
+    director.reset()
     controller.dispose()
     arena.dispose()
     camp.querySelector('header')!.append(tools)
@@ -558,6 +610,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     state=next
     received=performance.now()
     if (party.room.phase==='active' || party.room.phase==='settled') sound.frame(state,controller.yaw)
+    director.observe(state)
+    if(paused) showLessons()
     for (const event of state.events) react(event)
     if (phase!=='ending' && phase!=='settled') {
       if (state.status!=='playing') {
@@ -617,6 +671,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       }
       if(alley) stepDuoBattle(state,[input,allyInput(state,1)],pace)
       else stepBattle(state,input,pace)
+      director.observe(state)
       sound.frame(state,controller.yaw)
       for(const event of state.events) react(event)
       if (state.status!=='playing') {

@@ -2,6 +2,9 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { defaultCharacter, palettes, professions } from '../src/game/character.ts'
 import { allyInput, createAlleyBattle, createDuoBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { kindOfPet } from '../src/game/petCombat.ts'
+import { petLedger } from '../src/game/petExperience.ts'
+import { petDirector } from '../src/game/petDirector.ts'
 
 const MAX_ROOMS = 100
 const RESUME_MS = 30_000
@@ -90,6 +93,12 @@ function begin(room, time, nextStage=false) {
   room.activity = time
   const jobs=room.seats.map(seat=>seat.character.profession)
   room.state = room.stage===2 ? createAlleyBattle(...jobs) : createDuoBattle(...jobs)
+  for(const [i,p] of [room.state.player,room.state.partner].entries()) {
+    const seat=room.seats[i]
+    seat.director?.reset()
+    seat.experience??=petLedger(kindOfPet(room.state,p),p.job)
+    seat.director=petDirector(i,seat.experience,room.orderPet)
+  }
   room.events = []
   room.slowTicks = room.credit = room.ticks = 0
   for (const seat of room.seats) {
@@ -111,6 +120,7 @@ function advance(room, time) {
     // 第二关托管时每步只接收一个来源的输入，原玩家重连即接回同一角色。
     const inputs = room.seats.map((seat,i) => seat.peer ? consume(seat,time) : allyInput(state,i))
     stepDuoBattle(state, inputs, 1 / HZ)
+    for(const seat of room.seats) seat.director.observe(state)
     for (const [i, actor] of [state.player, state.partner].entries()) {
       // 与单机一致，施招中短按的普攻留到收势后的第一步。
       if (inputs[i].attack && ['dash','castQ','castE'].includes(actor.action)) {
@@ -130,11 +140,12 @@ function advance(room, time) {
   if (++room.ticks % 3 === 0) snapshot(room)
 }
 
-export function createRooms({ now = Date.now } = {}) {
+export function createRooms({ now = Date.now, orderPet } = {}) {
   const rooms = new Map()
   const members = new Map()
 
   function close(room, message) {
+    for(const seat of room.seats) seat?.director?.reset()
     rooms.delete(room.code)
     for (const seat of room.seats) if (seat?.peer) members.delete(seat.peer)
     broadcast(room, { type: 'closed', message })
@@ -178,7 +189,7 @@ export function createRooms({ now = Date.now } = {}) {
       if (rooms.size >= MAX_ROOMS) return error(peer, '房间已满，请稍后再试')
       let code
       do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
-      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage:msg.stage===2 ? 2 : 1 }
+      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage:msg.stage===2 ? 2 : 1, orderPet }
       rooms.set(code, room)
       return bind(room, 0, peer, time)
     }

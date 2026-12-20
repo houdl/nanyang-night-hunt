@@ -112,6 +112,7 @@ test('暗影盾只统计 3.5 米外的远射，满 2 秒清零，第四次命中
   assert.equal(close.boss.ward,0)
   assert.equal(close.boss.rangedHits,0)
   const s=duel('bomoh')
+  s.player.petReadyAt=30 // 只检查火符弹体，月蛾的地面鳞粉能穿盾
   run(s,40,attack,()=>s.boss.rangedHits===1)
   run(s,119)
   assert.equal(s.boss.rangedHits,1)

@@ -9,8 +9,9 @@ export default defineConfig(({ mode }) => {
   }
   const allowedHosts = host ? [host] : []
   function connect({ httpServer, middlewares }) {
-    middlewares.use(petMiddleware(petPlanner(readPetModel(petEnv)), host))
-    if (httpServer) attachCoop(httpServer, host)
+    const planner=petPlanner(readPetModel(petEnv))
+    middlewares.use(petMiddleware(planner, host))
+    if (httpServer) attachCoop(httpServer, host, planner.order)
   }
 
   return {

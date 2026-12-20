@@ -51,6 +51,7 @@ const idle = { x: 0, z: 0, attack: false, dash: false, dodge: false, counter: fa
 test('挥空只有风声，按住连斩每刀只响一次，第三刀命中触发重击', () => {
   function attack(near, frames) {
     const state = createBattle()
+    state.player.petReadyAt=10 // 隔离主人的连斩音轨
     if (near) state.boss.z = state.player.z - 1.6
     const effects = []
     const cue = combatCues(id => effects.push(id))
@@ -176,6 +177,7 @@ test('蓄力火符延后发射并以爆炸取代命中声，毒箭与毒雾持�
   for (const [job,shot] of [['bomoh','kindle'],['ranger','blowpipe'],['healer','seed']]) {
     const state=createBattle({job})
     Object.assign(state.boss,{z:0,action:'stunned',duration:7})
+    state.player.petReadyAt=10
     const sounds=[]
     const cue=combatCues((id,pan,gain,pitch)=>sounds.push({id,pitch,progress:state.player.progress}))
     let ticks=0
