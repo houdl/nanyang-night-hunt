@@ -89,4 +89,11 @@ Vite 负责本地开发与生产打包。页面采用原生 DOM 控件，角色�
 - `npm run build` 执行类型检查并生成 `dist/`。用 `npm run preview` 在本机检查产物。直接打开 `dist/standalone.html` 支持单人和本地 AI 伙伴。
 - 局域网双人试玩用 `npm run coop`，脚本构建后启动对外监听的 Vite 预览服务。两台设备使用同一条 Network 地址。只复制静态文件无法提供房间服务。
 - 临时公网演示按[公网邀请说明](03-multiplayer.md)配置 Funnel。长期托管可按 [Coolify 部署说明](../README.md#部署到-coolify)运行单实例 Node 服务，代理负责 HTTPS，容器在同一端口提供网页、战术接口和房间连接。
+- 生产服务为带哈希的 JS、CSS 预压缩 Brotli 版本，按 `Accept-Encoding` 区分缓存。可选的 [CDN 设置](#静态资源加速)只影响生产首页，离线单文件与本地开发不依赖 CDN。
 - 手机端先限制画布像素比，再降低阴影、粒子和远景开销，保留招式预警与交互区。持续换装时监测显存和帧耗时，确认资源可回收。阶段目标见[开发路线图与验收计划](04-roadmap.md)。
+
+### 静态资源加速
+
+1. 如需独立 CDN，配置一个 HTTPS 加速域名，源站指向游戏域名，回源 Host 使用游戏域名。仅分发 `/assets/*`，保留原路径、`Content-Type`、`Access-Control-Allow-Origin`、`Vary` 和缓存头。关闭脚本和样式改写，避免完整性校验失败。首页、`/api/*`、`/coop` 和 `/healthz` 仍访问游戏站点。
+2. 先用首页中真实的 JS、CSS 文件名测试加速域名。确认能返回相同内容后，在 Coolify 的生产环境变量里设置 `NIGHT_HUNT_ASSET_ORIGIN=https://cdn.example.com`，替换为你的加速域名，只在运行时启用，重新部署。
+3. 浏览器清空缓存后检查 Network。脚本与样式应来自 CDN，建房仍连接游戏域名的 `/coop`。CDN 失败、内容校验不通过或 5 秒内没有加载完时，页面会从原站加载对应文件。移除该变量并重新部署即可恢复全站直连。

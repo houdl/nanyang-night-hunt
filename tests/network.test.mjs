@@ -16,11 +16,14 @@ function service(t, funnelHost) {
   const http = createServer()
   const dispose = attachCoop(http, funnelHost)
   t.after(dispose)
-  return async (from = origin, host = 'localhost:4173', address = '127.0.0.1') => {
+  // 模拟时钟的逐帧测试关闭异步压缩，另用真实的协商连接检查压缩效果。
+  return async (from = origin, host = 'localhost:4173', address = '127.0.0.1', perMessageDeflate = false) => {
+    let bytes = 0
     const ws = new WebSocket('ws://' + host + '/coop', {
-      origin: from,
+      origin: from, perMessageDeflate,
       createConnection() {
         const [client, server] = duplexPair()
+        client.on('data', chunk => { bytes += chunk.length })
         server.remoteAddress = address
         http.emit('connection', server)
         return client
@@ -32,6 +35,7 @@ function service(t, funnelHost) {
     await flush()
     return {
       ws, messages,
+      get bytes() { return bytes },
       last: type => messages.findLast(packet => packet.type === type),
       send(type, fields) { ws.send(JSON.stringify({ type, ...fields })) },
       async drop() {
@@ -87,6 +91,54 @@ test('HTTP Upgrade 只接受同源连接，非法消息关闭当前连接', asyn
   await flush()
   assert.equal(good.last('room').phase, 'lobby')
   await good.drop()
+})
+
+test('同房的压缩与普通连接收到相同快照，心跳回复排在快照之后', { timeout: 5000 }, async t => {
+  const connect = service(t)
+  const host = await connect(origin, 'localhost:4173', '127.0.0.1', true)
+  const guest = await connect()
+  assert.equal(host.ws.extensions, 'permessage-deflate')
+  assert.equal(guest.ws.extensions, '')
+  async function sync(peer) {
+    const previous = peer.last('pong')
+    peer.send('ping')
+    while (peer.last('pong') === previous) await once(peer.ws, 'message')
+  }
+  host.send('create')
+  await sync(host)
+  guest.send('join', { code:host.last('seat').code })
+  await sync(guest)
+  await sync(host)
+  const before = host.bytes
+  host.send('start')
+  await sync(host)
+  const first = host.bytes - before
+  assert.deepEqual(host.messages.slice(-3).map(m => m.type), ['room', 'frame', 'pong'])
+  assert.deepEqual(host.last('frame'), guest.last('frame'))
+  assert.ok(first < Buffer.byteLength(JSON.stringify(host.last('frame'))))
+
+  guest.send('ready')
+  await sync(guest)
+  const after = host.bytes
+  host.send('ready')
+  await sync(host)
+  assert.equal(host.last('room').phase, 'ready')
+  assert.deepEqual(host.last('frame'), guest.last('frame'))
+  assert.ok(host.bytes - after < first, '下一份快照应能复用上一份的压缩字典')
+  await Promise.all([host.drop(),guest.drop()])
+})
+
+test('应用层心跳不占席位，与游戏消息共用每秒限额', async t => {
+  t.mock.timers.enable({ apis:['Date'], now:1000 })
+  const peer = await service(t)()
+  const closing = once(peer.ws, 'close')
+  for (let n=0; n<90; n++) peer.send('ping')
+  peer.send('create')
+  const [status] = await closing
+  assert.equal(status, 1008)
+  assert.equal(peer.messages.filter(m => m.type==='pong').length, 90)
+  assert.equal(peer.last('seat'), undefined)
+  assert.equal(peer.last('error'), undefined)
 })
 
 test('合击双圈亮起时断线，重连保留落点与剩余时间，接招只结算一次',async t=>{

@@ -277,8 +277,10 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
     const room = rooms.get(msg.code)
     if (!room || expired(room, time)) return error(peer, '房间不存在或已结束')
     if (msg.type === 'resume') {
-      const index = room.seats.findIndex(s => s?.token && !s.peer && s.token === msg.token)
-      if (index < 0) return error(peer, '重连凭证无效或席位已在线')
+      const index = room.seats.findIndex(s => s?.token && s.token === msg.token)
+      if (index < 0) return error(peer, '重连凭证无效或已过期')
+      // 浏览器刷新或切换网络时，旧连接的关闭通知可能比新连接晚到。
+      if (room.seats[index].peer) return peer.send({type:'error',message:'席位已在线',retryable:true})
       return bind(room, index, peer, time)
     }
     if (room.phase !== 'lobby') return error(peer, '房间已开战')

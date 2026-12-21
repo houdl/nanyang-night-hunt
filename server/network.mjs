@@ -20,7 +20,11 @@ export function inviteOrigin(origin, binding, interfaces = networkInterfaces) {
 // 同一 HTTP 端口提供网页与游戏连接。其他 upgrade 事件由 Vite 热更新等服务处理。
 export function attachCoop(http, funnelHost, planner, origins) {
   const rooms = createRooms({planner})
-  const sockets = new WebSocketServer({ noServer:true, maxPayload:2048, perMessageDeflate:false })
+  const sockets = new WebSocketServer({
+    noServer:true, maxPayload:2048,
+    // 连续战斗快照高度相似。服务器复用压缩字典，客户端的小消息无需保留上下文。
+    perMessageDeflate:{ clientNoContextTakeover:true, zlibDeflateOptions:{ level:1 } },
+  })
   function upgrade(request, socket, head) {
     if (request.url !== '/coop') return
     const { origin } = request.headers
@@ -32,8 +36,9 @@ export function attachCoop(http, funnelHost, planner, origins) {
       const peer = {
         send(message) {
           if (ws.readyState !== WebSocket.OPEN) return
-          if (ws.bufferedAmount > 256*1024) return ws.terminate()
-          ws.send(JSON.stringify(message))
+          // 严重积压时让客户端重连获取最新状态。正常传输按序保留每一帧的一次性事件。
+          if (ws.bufferedAmount > 64*1024) return ws.terminate()
+          ws.send(JSON.stringify(message), { compress:message.type==='frame' })
         },
       }
       ws.alive = true
@@ -47,6 +52,8 @@ export function attachCoop(http, funnelHost, planner, origins) {
         let msg
         try { msg = JSON.parse(data.toString()) }
         catch { return ws.close(1007) }
+        // 浏览器脚本看不到 WebSocket 协议层的 ping/pong。
+        if (msg?.type==='ping') return peer.send({ type:'pong' })
         rooms.receive(peer, msg)
       })
       peer.send({ type:'host', origin:inviteOrigin(origin, http.address()?.address) })

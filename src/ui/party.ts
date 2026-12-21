@@ -9,6 +9,7 @@ import { fromMySeat, readInvitation, roomInvitation } from '../game/duo'
 import { nightRoute } from '../game/nightRoute'
 import type { Party, Room, Seat } from '../game/duo'
 import type { AgentUsage } from '../game/agentUsage'
+import { roomConnection } from './roomConnection'
 import './party.css'
 
 type Ticket = {code:string, seat:Seat, token:string}
@@ -48,11 +49,11 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   const start = byId('start-room') as HTMLButtonElement
   const status = byId('party-message')
   const web = ['http:','https:'].includes(location.protocol)
-  let socket: WebSocket | undefined, ticket:Ticket|undefined, party:Party|undefined
+  let ticket:Ticket|undefined, party:Party|undefined
   const prompts=new Map<number,(choice?:number)=>void>()
   let promptId=0
   const hint:Party['hint']=(encounter,signal)=>new Promise(resolve=>{
-    if(signal.aborted || socket?.readyState!==WebSocket.OPEN || !party?.online)return resolve(undefined)
+    if(signal.aborted || !party?.online)return resolve(undefined)
     const id=++promptId
     const finish=(choice?:number)=>{
       signal.removeEventListener('abort',cancel)
@@ -62,9 +63,9 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     const cancel=()=>finish()
     prompts.set(id,finish)
     signal.addEventListener('abort',cancel,{once:true})
-    socket.send(JSON.stringify({type:'hint',id,round:party.room.round,situation:encounter.situation}))
+    if (!connection.send({type:'hint',id,round:party.room.round,situation:encounter.situation})) finish()
   })
-  let host:string|null = null, seq = 0, retryUntil = 0, timer = 0
+  let host:string|null = null, seq = 0
   let inBattle = false, stage: Stage=1, pursuit=false
   const jobs=professions.map(job=>{
     const button=document.createElement('button')
@@ -104,13 +105,10 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   }
   function stop() {
     for(const finish of prompts.values())finish()
-    clearTimeout(timer)
-    if (socket?.readyState===WebSocket.OPEN && ticket) socket.send(JSON.stringify({type:'leave'}))
-    socket?.close()
-    socket = undefined
+    if (ticket) connection.send({type:'leave'})
+    connection.stop()
     ticket = party = undefined
     inBattle = false
-    retryUntil = 0
     remember()
   }
   function exit() {
@@ -180,17 +178,11 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     if (msg.type==='closed') return finish(msg.message)
     if (msg.type==='error') {
       if (!party || !party.online) {
-        if (ticket && msg.message.includes('已在线') && Date.now()<retryUntil) {
-          socket?.close()
-          return
-        }
         finish(msg.message)
       } else status.textContent=msg.message
       return
     }
     if (msg.type==='seat') {
-      clearTimeout(timer)
-      retryUntil = 0
       code.value = ''
       status.textContent = ''
       ticket = {code:msg.code,token:msg.token,seat:msg.seat}
@@ -209,8 +201,8 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
       party ??= {
         code:ticket.code, seat:ticket.seat, online:true, room:msg, hint,
         send(type,input) {
-          if (socket?.readyState!==WebSocket.OPEN || !party?.online) return
-          socket.send(JSON.stringify({type,round:party.room.round,...(input?{seq:++seq,input}:{})}))
+          if (!party?.online) return
+          connection.send({type,round:party.room.round,...(input?{seq:++seq,input}:{})})
         },
       }
       party.online = true
@@ -231,40 +223,35 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
       finish('无法加载战斗场景，请检查 WebGL 支持。')
     }
   }
-  function connect() {
-    const url = new URL('/coop',location.href)
-    url.protocol = location.protocol==='https:'?'wss:':'ws:'
-    const channel = socket = new WebSocket(url)
-    timer = window.setTimeout(()=>channel.close(),5500)
-    channel.onopen = () => {
-      if (socket!==channel) return
-      const msg = ticket ? {type:'resume',code:ticket.code,token:ticket.token} :
+  const connection = roomConnection<Packet>({
+    open() {
+      const url = new URL('/coop',location.href)
+      url.protocol = location.protocol==='https:'?'wss:':'ws:'
+      return new WebSocket(url)
+    },
+    hasTicket: () => !!ticket,
+    handshake() {
+      return ticket ? {type:'resume',code:ticket.code,token:ticket.token} :
         {type:code.value?'join':'create',code:code.value,character,stage,...(!code.value && pursuit ? {pursuit:true} : {})}
-      channel.send(JSON.stringify(msg))
-    }
-    channel.onmessage = event => {
-      if (socket===channel) receive(JSON.parse(event.data))
-    }
-    channel.onclose = () => {
-      if (socket!==channel) return
+    },
+    packet: receive,
+    failed: finish,
+    disconnected() {
       for(const finish of prompts.values())finish()
-      clearTimeout(timer)
-      if (!ticket) return finish('房间服务没有响应，请在项目目录运行 npm run coop。')
-      retryUntil ||= Date.now()+30000
-      if (Date.now()>=retryUntil) return finish('重连超时，请重新组队。')
       if (party) {
         party.online=false
         if (inBattle) party.update?.()
         else lobby()
       }
       status.textContent='连接中断，正在恢复席位…'
-      timer=window.setTimeout(connect,1000)
-    }
-  }
+    },
+  })
+  window.addEventListener('offline',connection.offline)
+  window.addEventListener('online',connection.online)
   function requestRoom() {
     busy(true)
     status.textContent='正在连接房间…'
-    connect()
+    connection.start()
   }
   create.onclick = () => { code.value=''; requestRoom() }
   join.onsubmit = e => { e.preventDefault(); requestRoom() }
@@ -304,9 +291,8 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     menu()
   } else if (web && navigation?.type==='reload' && (ticket=readTicket())) {
     menu('正在恢复席位…')
-    retryUntil=Date.now()+30000
     busy(true)
-    connect()
+    connection.start()
   }
   return {dialog,open,exit,inviteTo}
 }
