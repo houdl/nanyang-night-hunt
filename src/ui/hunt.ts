@@ -180,7 +180,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const report=byId('tour-report')
   function refreshUsage() {
     if(!curtain.hidden) {
-      agents.review(meter)
+      agents.review(meter,state,party?.tactics)
       recap.refresh(state,meter)
       if(!report.hidden)lakeReport(report,state,party?.seat??0,meter)
     }
@@ -375,7 +375,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       showEnemies(state,foes,target)
       set(reach,phase==='active' && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
       const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
-      assist=agents.render(state,meter,tip)
+      assist=agents.render(state,meter,tip,party?.tactics)
       if (state.partner) {
         const mate=state.partner
         life(mate,allyHp,allyShield)

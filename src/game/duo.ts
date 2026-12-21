@@ -25,6 +25,7 @@ export type Party = {
   readonly rttMs?: number
   hint: (encounter:Encounter,signal:AbortSignal)=>Promise<number|undefined>
   usage?: (value:AgentUsage)=>void
+  tactics?: import('./liveTactics').LiveTactics
   send: (type: 'ready' | 'start' | 'retry' | 'next' | 'input', input?: BattleInput) => void
   update?: (frame?: Battle) => void
   ended?: (reason: string) => void

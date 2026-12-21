@@ -1,6 +1,7 @@
 import type {Battle, Player} from './combat'
 import type {Profession} from './character'
-import {kindOfPet, nextPetMove, petMoves, type PetMove} from './petCombat.ts'
+import {kindOfPet, nextPetMove, petMoves, petSkills, type PetMove, type PetSource} from './petCombat.ts'
+import {petNames} from './petPlans.ts'
 import {petLedger} from './petExperience.ts'
 import {requestChoice, type ModelCall} from './agentUsage.ts'
 import {dragonHidden} from './lake.ts'
@@ -19,6 +20,34 @@ type PetResult={time:number,cached?:true,damage?:number,blocked?:true,missed?:tr
 export type PetReview=Pick<PetObservation,'walk'|'chase'|'strikes'|'threats'> & Partial<PetResult> & {
   move:PetMove,used:boolean
 }
+export type PetDecision={
+  time:number,observation:string,choice:string,source:'model'|'cache'|'local'|'memory',
+  status:string,executed:boolean,damage?:number
+}
+type PetRecord={move:PetMove,source:PetSource,line:PetDecision,result:PetResult}
+
+// 只保留各自视角的最新选择。战斗快照不携带观察窗口，换关后也不共享旧指令。
+const latest=new WeakMap<Player,PetDecision>()
+export function livePetDecision(s:Battle,seat:0|1):PetDecision|undefined {
+  const p=seat===0?s.player:s.partner
+  return p && latest.get(p)
+}
+
+function describe(o:PetObservation) {
+  if(o.ward)return o.stage===4?'巨龙分身中':'首领开启远程盾'
+  if(o.stiltRole==='lure')return '主人负责引开飞头'
+  if(o.stiltRole==='light')return '主人负责点灯'
+  if(o.team?.same && o.team.move)return '同目标 · '+petNames[o.team.kind]+'的'+petSkills[o.team.move].name
+  if(o.hurt)return '主人受击 '+o.hurt+' 次'
+  return '主人命中 '+o.strikes+' 次，'+(o.far?'距敌约 '+o.far+' 米':'已经贴身')
+}
+
+function record(time:number,move:PetMove,source:PetSource,observation:string,cached=false):PetRecord {
+  const line:PetDecision={time:Math.round(time*100)/100,observation,choice:petSkills[move].name,
+    source:source==='agent'?(cached?'cache':'model'):source,status:'待出击',executed:false}
+  return {move,source,line,result:{time,...(cached?{cached:true}:{})}}
+}
+
 export const requestPetOrder=requestChoice<PetObservation>('/api/pet/order')
 
 function sample(p:Player,b:Battle['boss']) {
@@ -36,8 +65,8 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:ModelCall<PetObservatio
   let start=0,near=0,target=0,stats=windowStats(),nextPlan=0,requests=0,nextMemory=0
   let pending:AbortController|undefined
   // 保留战斗中 HUD 使用的简版建议，其余证据只随结算帧同步。主人先倒地也能在局末取回。
-  const results=new WeakMap<PetReview,PetResult>()
-  let cast:PetReview|undefined
+  const results=new WeakMap<PetReview,PetRecord>()
+  let cast:PetRecord|undefined
   function reset(){
     pending?.abort()
     cast=undefined
@@ -51,19 +80,50 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:ModelCall<PetObservatio
     for(const event of s.events) {
       if((event.seat??0)!==seat || !event.petMove)continue
       ledger.record(event)
-      if(!plan || event.petSource!=='agent')continue
+      if(!p || !event.petSource)continue
       // 出击时绑定该次建议。后续多段、范围伤害不能记给中途刚返回的新建议。
-      if(event.type==='petCast')cast=p?.petReviews?.at(-1)
-      const result=cast?.used && cast.move===event.petMove && results.get(cast)
-      if(!result)continue
-      if(event.type==='hit' && event.target==='boss')result.damage=(result.damage??0)+(event.amount??0)
+      if(event.type==='petCast') {
+        const move=event.petMove
+        if(event.petSource==='agent') {
+          const row=p.petReviews?.at(-1)
+          cast=row?.used && row.move===move ? results.get(row) : undefined
+        } else {
+          // 同招不能连发，过渡的自主出击不顶掉仍有效的模型建议。
+          if(p.petOrder?.source==='agent' && p.petOrder.until>=s.time)continue
+          const observation=event.petFollow?'接力 · '+petSkills[event.petFollow].name:'主人命中首领'
+          cast=record(s.time,move,event.petSource,observation)
+        }
+        if(cast) {
+          cast.line.executed=true
+          cast.line.status=event.petFollow?'已出击 · 接力':'已出击'
+          latest.set(p,cast.line)
+        }
+        continue
+      }
+      if(!cast || cast.move!==event.petMove || cast.source!==event.petSource || event.target!=='boss')continue
+      const {line,result}=cast
+      if(event.type==='hit')result.damage=(result.damage??0)+(event.amount??0)
       if(event.type==='block')result.blocked=true
       if(event.type==='miss')result.missed=true
+      if(result.damage) {
+        line.damage=result.damage
+        line.status='命中'
+      } else if(result.blocked)line.status='被格挡'
+      else if(result.missed)line.status='落空'
+    }
+    if(cast && (!p?.petAttack || !p.hp || s.status!=='playing')) {
+      if(!cast.result.damage && !cast.result.blocked && !cast.result.missed)cast.line.status='无伤害记录'
+      cast=undefined
+    }
+    const line=p && latest.get(p)
+    if(p && line?.status==='待出击') {
+      if(!p.hp || s.status!=='playing' || resting(p) || p.petOrder?.source!=='agent')line.status='已取消'
+      else if(p.petOrder.until<s.time)line.status='已过期'
     }
     // 联机浏览器只记下服务器下发的结果，不替服务器选招。
     if(!plan)return
     if(!p?.hp || s.status!=='playing') {
-      if(s.status!=='playing')for(const row of p?.petReviews??[])Object.assign(row,results.get(row))
+      if(s.status!=='playing')for(const row of p?.petReviews??[])Object.assign(row,results.get(row)?.result)
       if(p)delete p.petOrder
       reset()
       return
@@ -159,7 +219,9 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:ModelCall<PetObservatio
       p.petReviews??=[]
       const row={walk,chase,strikes,threats,move,used:false}
       p.petReviews.push(row)
-      results.set(row,{time:s.time,...(cached?{cached:true}:{})})
+      const entry=record(s.time,move,'agent',describe(observation),cached)
+      results.set(row,entry)
+      latest.set(p,entry.line)
       p.petOrder={move,source:'agent',until:s.time+13}
       onReview?.()
     }).catch(()=>{}).finally(()=>{

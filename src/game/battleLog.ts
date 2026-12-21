@@ -13,7 +13,8 @@ type PetTrack = {
   cast?:Cast & {targets?:string[]}, id?:number
 }
 type HauntTotals={move:keyof typeof hauntNames,hits:[number,number],heal:number}
-type BossTrack = {who:string,choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean,haunt?:HauntTotals}}
+type BossTrack = {who:string,choice?:number,step?:number,guard?:LogEntry,cast?:Cast & {ai:boolean,haunt?:HauntTotals},
+  local?:{line:LogEntry,observation:string}}
 
 // 破招、承伤、反噬和回血分别记录。挣脱前已经受到的伤害仍保留。
 const broken={
@@ -324,6 +325,18 @@ export function battleLog() {
     if(s.partner)watchPet(s,s.partner,1,events)
     watchBoss(s,s.boss,0,events)
     if(s.twin)watchBoss(s,s.twin,1,events)
+    // 离线时以首次看到招式的快照为准，保留同一条战报引用，后续只更新这次出手的结果。
+    for(let id=0;id<(s.twin?2:1);id++) {
+      const t=foes[id],c=t.cast
+      if(!c || c.ai || t.local?.line===c.line)continue
+      const b=id?s.twin!:s.boss
+      const actor=s.player.hp || !s.partner?s.player:s.partner
+      const gap=Math.hypot(b.x-actor.x,b.z-actor.z)
+      const observation=s.partner?.hp && s.player.hp ?
+        '两人相距 '+Math.hypot(s.player.x-s.partner.x,s.player.z-s.partner.z).toFixed(1)+' 米' :
+        (actor===s.player?'距你 ':'距队友 ')+gap.toFixed(1)+' 米'
+      t.local={line:c.line,observation}
+    }
     // 雨巷可能同时携带夜市联战记录和本关的求援记录，各自补齐，重连与重复快照不重记。
     const log=s.pursuit?.log,aid=s.aid?.log
     if(pursuitCount<(log?.length??0) || aidCount<(aid?.length??0)) {
@@ -345,5 +358,6 @@ export function battleLog() {
   }
   // plan.step 在收招后仍保留，用本次起手记录区分第 2 招执行中和后续本地轮换。
   const executingAI=(id:number)=>!!foes[id]?.cast?.ai
-  return {observe,reset,pet,boss,executingAI,get revision(){return revision}}
+  const localBoss=(id:number)=>foes[id]?.local
+  return {observe,reset,pet,boss,executingAI,localBoss,get revision(){return revision}}
 }

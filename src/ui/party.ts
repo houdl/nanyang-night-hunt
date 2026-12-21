@@ -18,7 +18,7 @@ type Packet =
   | {type:'host', origin:string|null}
   | ({type:'seat'} & Ticket)
   | ({type:'room'} & Room)
-  | {type:'frame', round:number, state:Battle}
+  | {type:'frame', round:number, state:Battle, tactics?:Party['tactics']}
   | {type:'hint', round:number, id:number, choice?:number}
   | {type:'usage', round:number, meter:AgentUsage}
   | {type:'closed'|'error', message:string}
@@ -209,12 +209,14 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
         },
       }
       party.online = true
+      if(party.room.round!==msg.round)party.tactics=undefined
       party.room = msg
       if (msg.phase==='lobby') lobby()
       else party.update?.()
       return
     }
     if (msg.type!=='frame' || !party || msg.round!==party.room.round) return
+    if(msg.tactics)party.tactics=msg.tactics
     const state = fromMySeat(msg.state,party.seat)
     if (inBattle) return party.update?.(state)
     dialog.close()

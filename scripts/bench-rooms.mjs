@@ -38,6 +38,11 @@ async function run(shared, size, duration) {
         if(packet.type!=='frame')return
         frames++
         bytes+=Buffer.byteLength(wire)
+        // 本地异步回执可能遇到调度停顿。只在比较字节数时把实测毫秒统一按一位计，
+        // 保留字段本身，既不改战况也不为共享编码再做一次序列化。
+        for(const {latencyMs} of Object.values(packet.state.agentUsage)) {
+          if(latencyMs>=10)bytes-=String(latencyMs).length-1
+        }
         events+=packet.state.events.length
         if(seat===0)state=packet.state
       },

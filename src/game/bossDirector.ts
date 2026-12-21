@@ -310,13 +310,14 @@ export function bossDirector(plan:Plan) {
       let cached=false
       const choice=await plan(data,call.signal,receipt=>{cached=receipt.source==='cache'})
       if(call.signal.aborted || s.time-now>maxAge || s.status!=='playing' || !b.hp || !regular(s,b))return
+      const slot=b===s.boss?0:1
       if(choice===KEEP_FOLLOW && data.stage===3 && data.eligible.includes(choice)) {
         if(!cached)t.latency=s.time-now
-        recordBossChoice(s,bossLabel(s,b),data,choice,cached)
+        recordBossChoice(s,bossLabel(s,b),data,choice,cached,slot)
         return
       }
       if(choice!==0 && choice!==1 && choice!==2)return
-      const line=recordBossChoice(s,bossLabel(s,b),data,choice,cached)
+      const line=recordBossChoice(s,bossLabel(s,b),data,choice,cached,slot)
       const pick={at:now,id:choice,line,data,target,hunter} satisfies Selection
       if(!cached)t.latency=s.time-now
       if('eligible' in data && !data.eligible.includes(choice))return skip(pick,'不在候选内')

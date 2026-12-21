@@ -9,6 +9,7 @@ import { kindOfPet } from '../src/game/petCombat.ts'
 import { petLedger } from '../src/game/petExperience.ts'
 import { petDirector } from '../src/game/petDirector.ts'
 import { bossDirector } from '../src/game/bossDirector.ts'
+import { liveTactics } from '../src/game/liveTactics.ts'
 import { agentUsage, carryUsage, metered } from '../src/game/agentUsage.ts'
 import { requestReview } from '../src/game/review.ts'
 import { lessonsFor } from '../src/game/petPlans.ts'
@@ -60,10 +61,13 @@ function describe(room) {
 
 function snapshot(room) {
   if (!room.state) return
+  const tactics=room.state.status==='playing' ? liveTactics(room.state,room.tactics) : undefined
   // 每个事件只随一份快照下发。即使慢动作期间没有模拟步，也不重复发送上帧的事件。
   broadcast(room, {
     type: 'frame', round: room.round, state: { ...room.state, events: room.events },
+    ...(tactics && tactics!==room.tactics ? { tactics } : {}),
   })
+  room.tactics=tactics
   room.events = []
 }
 
@@ -119,6 +123,7 @@ function begin(room, time, nextStage=false) {
     room.stage++
   }
   room.phase = room.round && !nextStage ? 'ready' : 'intro'
+  room.tactics=undefined
   room.round++
   room.activity = time
   const jobs=room.seats.map(seat=>seat.character.profession)
@@ -272,6 +277,8 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order, 
     room.activity = time
     peer.send({ type: 'seat', code: room.code, seat: index, token: seat.token })
     describe(room)
+    // 重连的浏览器可能错过了本轮上一次战术变化，首帧补齐当前两席的记录。
+    room.tactics=undefined
     snapshot(room)
   }
 

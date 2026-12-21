@@ -6,6 +6,8 @@ export type ModelCall<T>=(data:T,signal:AbortSignal,receipt?:(usage:UsageReceipt
 export type UsageBucket={
   input:number,output:number,total:number,partial:boolean,unknown:boolean,
   pending:number,cache:number,calls:number,last?:Source
+  /** 本关该类最近一次成功返回选项的模型请求总耗时，含传输和解析。 */
+  latencyMs?:number
   costMicros?:number|null
   decisions?:{waiting:number,off:number,limit:number,noReply:number,invalid:number,unmetered:number}
 }
@@ -31,6 +33,7 @@ export function carryUsage(meter:AgentUsage):AgentUsage {
     }
     part.pending=0
     delete part.last
+    delete part.latencyMs
   }
   return next
 }
@@ -72,10 +75,10 @@ export function metered<T>(current:()=>UsageBucket,request:ModelCall<T>,changed?
     part.pending++
     // 响应头可能先于正文到达。首领决策只在尚无回执时计入等待，避免重复计数。
     if(part.decisions)part.decisions.waiting++
-    let reported=false
+    let reported:Source|undefined
     const report=(receipt:UsageReceipt)=>{
       if(reported)return
-      reported=true
+      reported=receipt.source
       if(part.decisions)part.decisions.waiting--
       recordUsage(part,receipt)
       onReceipt?.(receipt)
@@ -83,7 +86,12 @@ export function metered<T>(current:()=>UsageBucket,request:ModelCall<T>,changed?
     try {
       // 联机开场和等待队友时没有连续的战斗快照，先让两席看到正在等待的请求。
       changed?.()
+      const start=performance.now()
       const choice=await request(data,signal,report)
+      // 双人请求可能交错返回，只看本次真实回执。无回执时保留原有用量推断，不推断耗时。
+      if(reported==='model' && !signal?.aborted && valid(choice)) {
+        part.latencyMs=Math.round(performance.now()-start)
+      }
       if(!reported) report({source:choice===undefined?'error':'model'})
       return choice
     } finally {
