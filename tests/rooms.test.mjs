@@ -273,11 +273,16 @@ test('灵宠和首领的服务器选招同步计入同一房间，双方战斗�
   const character={profession:'ranger'}
   ready(character,character)
   await a.command('hint',{id:1,round:1,situation:'engage'})
-  for(let i=0;i<210;i++) {
+  for(let i=0;i<240;i++) {
     a.input(i,{attack:true})
     b.input(i,{attack:true})
     tick(3)
     if(i%10===0)await Promise.resolve()
+    if(i===209) {
+      assert.equal(a.state.twin.plan.step,0)
+      assert.equal(a.state.agentUsage.boss.calls,2)
+      assert.equal(usageSummary(a.state.agentUsage).total,'70')
+    }
   }
   const {meter}=a.last('usage')
   assert.deepEqual(a.last('usage'),b.last('usage'))

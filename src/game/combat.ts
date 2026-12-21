@@ -947,8 +947,8 @@ function updateLamp(state:Battle,first:BattleInput,second:BattleInput|undefined,
       second?.interact && partner && canLightLamp(state,partner) ? partner : undefined
     if(!lighter)return
     emit(state,lighter,{type:'lamp',target:'player',...s.lamp})
-    // 已选好的起手即使比点灯晚一帧也有效，尚未返回的模型请求由决策器取消。
-    if(s.casts)delete s.tactic
+    // 每轮原有的两次妖术仍可用点灯前排好的招式，不能凭预选多打第三招。
+    if(s.casts>=2)delete s.tactic
   }
   s.light=Math.min(1,s.light+dt/STILTS.lightTime)
   if(s.light<1-1e-9)return

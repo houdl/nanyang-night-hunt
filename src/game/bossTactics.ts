@@ -12,6 +12,9 @@ export const hauntNames={
   walker:'无头行尸',wisps:'鬼火追魂',ritual:'血祭重生',
 } as const
 export const stiltMoves=['thread','gaze','wisps'] as const
+export const stiltPairs={thread:'walker',gaze:'night',wisps:'leech'} as const
+// 只在飞头降还有可用后招且只剩一种新起手时，允许模型保留原轮换。
+export const KEEP_FOLLOW=3
 export const pairRange=4.8
 export const ambushMoves=['blink','curse','claws','pounce'] as const
 export const toyolEmpowered=(b:Boss)=>b.attacks>=2 && b.hp<=b.maxHp*.6

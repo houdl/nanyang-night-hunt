@@ -132,13 +132,21 @@ export function dragonSeat(state:Battle):Seat {
   return b.attacks%2===1 ? 1 : 0
 }
 
+const dragonAllowed=(s:Battle,m:DragonMove)=>m!=='storm' || paired(s) && gap(s.player,s.partner!)<LAKE.linkDistance
+// 追击不能被改写，也不能紧接着再选同一招。实际起手时仍按当帧间距复核。
+export function dragonOptions(s:Battle) {
+  const h=s.lake!
+  return dragonChoices.flatMap((move,id)=>
+    move!==h.follow && !h.seen.slice(-2).includes(move) && dragonAllowed(s,move)?[id]:[])
+}
+
 // 保留每阶段首招。后续按最近两招去重，模型可选择起手，但不能覆盖技能限制和已经排好的追击。
 function nextDragonMove(s:Battle):DragonMove {
   const h=s.lake!
   const index=h.sequence++
   if(!index && h.phase!=='finish')return h.phase==='hunt'?'wave':h.phase==='dive'?'coil':'doom'
   if(h.phase==='dive' && index===1)return 'mirror'
-  const allowed=(m:DragonMove)=>m!=='storm' || paired(s) && gap(s.player,s.partner!)<LAKE.linkDistance
+  const allowed=(m:DragonMove)=>dragonAllowed(s,m)
   const pending=h.follow
   if(pending) {
     delete h.follow

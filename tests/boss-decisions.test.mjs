@@ -43,7 +43,7 @@ test('四关按真实连招和妖术起手确认执行，只在结算快照下�
     assert.equal(rows[0].status,s.lake || s.stilts?'已起手':'起手 2/2')
     assert.ok(rows[0].time>0 && rows[0].time<3)
     assert.ok(rows[0].observation.length>0)
-    if(s.lake || s.stilts)assert.ok(rows.some(row=>!row.executed && row.status==='仅建议' && row.damage===undefined))
+    assert.ok(rows.every(row=>row.regular && (row.executed || row.status.startsWith('未执行 · ') && row.damage===undefined)))
     // 第二次回复可以早于第一套收招。按实际连招对象区分前后两套。
     const first=hits.filter(e=>!e.plan || e.plan===firstPlan)
     // 前两关都有开场教学招式。血丝在结束帧扣血，漩涡对两席持续扣血但追击龙息不算。
@@ -129,7 +129,7 @@ test('双鬼分席保留原观察和缓存来源，客串替换倒地者不改�
     ])
     assert.match(rows[0].observation,/相距约 4 米/)
     assert.equal(rows[1-slot].status,'起手 1/2')
-    assert.equal(rows[slot].status,'仅建议')
+    assert.equal(rows[slot].status,'未执行 · 首领倒地')
     assert.equal(rows[2].boss,rows[1-slot].boss)
     assert.match(rows[2].choice,/提议窃能追击/)
     assert.equal(rows[3].boss,'油鬼仔')

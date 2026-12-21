@@ -3,23 +3,19 @@ import { allyInput, createBattle, createAlleyBattle, createStiltBattle, createLa
   stepBattle, stepDuoBattle } from '../src/game/combat.ts'
 import { bossDirector } from '../src/game/bossDirector.ts'
 import { bossDecisions } from '../src/game/bossDecisions.ts'
-import { dragonChoices, stiltMoves } from '../src/game/bossTactics.ts'
-import { LAKE } from '../src/game/lake.ts'
+import { professions } from '../src/game/character.ts'
 
 const hz=60, seconds=60
 const stages=[['小鬼',createBattle],['油鬼仔',createAlleyBattle],['飞头降',createStiltBattle],['巨龙',createLakeBattle]]
 
-// 只读发问当帧的观察值。轮换三种建议，尽量避开最近两招及不能成立的雷链。
+// 沿用三种主动起手的轮换顺序。模拟只读发问时的候选，不偷看实际施法那一帧。
 function choose(o,index) {
-  const moves=o.stage===3 ? stiltMoves : o.stage===4 ? dragonChoices : undefined
   const order=[0,1,2].map(i=>(index+i)%3)
-  if(!moves)return order[0]
-  return order.find(i=>!o.recent.includes(moves[i]) &&
-    (moves[i]!=='storm' || o.partner && o.pairGap<LAKE.linkDistance)) ?? order[0]
+  return order.find(i=>!o.eligible || o.eligible.includes(i))
 }
 
-async function run([name,create],delay) {
-  const s=create(), queue=[]
+async function run([name,create],delay,job,mate) {
+  const s=create===createBattle?create({job}):create(job,mate), queue=[]
   for(const p of [s.player,s.partner])if(p)p.hp=p.maxHp=10000
   let frame=0, requests=0, starts=0, lastPlan
   const director=bossDirector(o=>new Promise(resolve=>{
@@ -51,15 +47,27 @@ async function run([name,create],delay) {
     director.observe(s)
   }
   for(const item of queue)item.resolve(undefined)
-  const rows=bossDecisions(s).filter(row=>row.source==='model')
+  const rows=bossDecisions(s).filter(row=>row.regular && row.source==='model')
   const logged=rows.filter(row=>row.executed).length
   if(logged!==starts)throw new Error(`${name} 延迟 ${delay}s 的复盘起手 ${logged} 与战斗起手 ${starts} 不一致`)
-  return {首领:name,延迟秒:delay,战斗秒:Number(s.time.toFixed(1)),请求:requests,
-    有效建议:rows.length,实际起手:starts}
+  if(rows.some(r=>!r.executed && !r.status.startsWith('未执行 · ')))throw new Error(name+' 有未标明原因的建议')
+  return {requests,orders:rows.length,starts}
 }
 
 const report=[]
-for(const stage of stages)for(const delay of [0,3,6])report.push(await run(stage,delay))
+const jobs=process.argv.includes('--jobs')?professions.map(p=>p.id):['pendekar']
+for(const stage of stages)for(const delay of [0,3,6]) {
+  let requests=0,orders=0,starts=0,games=0
+  for(const job of jobs)for(const mate of stage[1]===createBattle?[undefined]:jobs) {
+    const r=await run(stage,delay,job,mate)
+    requests+=r.requests
+    orders+=r.orders
+    starts+=r.starts
+    games++
+  }
+  report.push({首领:stage[0],延迟秒:delay,场次:games,每场秒:seconds,请求:requests,有效建议:orders,
+    实际起手:starts,执行率:orders?(100*starts/orders).toFixed(1)+'%':'—'})
+}
 console.log('离线合成战况，单人原地普攻或双人托管，高生命猎人，首领血量按时间下降。延迟按战斗秒模拟。')
-console.log('只计首领常规选招。有效建议为复盘收到的模型建议，实际起手按战斗确认计数，每套最多一次。')
+console.log('模拟模型按编号轮换可用起手，飞头降优先改招。只计首领常规选招，实际起手以战斗事件核对，每套最多一次。')
 console.table(report)

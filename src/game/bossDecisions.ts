@@ -2,11 +2,11 @@ import type { Battle, Boss } from './combat.ts'
 import type { HitCause } from './combatStats.ts'
 import type { BossObservation } from './bossDirector.ts'
 import type { PursuitQuestion } from './pursuit.ts'
-import { bossTactics, dragonChoices, dragonNames, hauntNames, skillNames, stiltMoves, twinNames } from './bossTactics.ts'
+import { bossTactics, dragonChoices, dragonNames, hauntNames, KEEP_FOLLOW, skillNames, stiltMoves, twinNames } from './bossTactics.ts'
 
 export type BossDecision={
   time:number,boss:string,observation:string,choice:string,
-  source:'model'|'cache'|'local',status:string,executed:boolean,damage?:number
+  source:'model'|'cache'|'local',status:string,executed:boolean,damage?:number,regular?:true
 }
 
 // 服务端和单机都按战斗对象隔离。只在结算帧下发，换关后不混入上一关的决策。
@@ -49,10 +49,12 @@ function observation(o:BossObservation) {
 }
 
 export function recordBossChoice(s:Battle,boss:string,data:BossObservation,id:number,cached:boolean) {
+  if(data.stage===3 && id===KEEP_FOLLOW)return append(s,{time:s.time,boss,observation:observation(data),
+    choice:'保留原轮换',source:cached?'cache':'model',status:'未改招',executed:false})
   const choice=data.stage===4?dragonNames[dragonChoices[id]]:data.stage===3?hauntNames[stiltMoves[id]]:
     bossTactics[data.stage][id].name
   return append(s,{time:s.time,boss,observation:observation(data),choice,
-    source:cached?'cache':'model',status:'仅建议',executed:false})
+    source:cached?'cache':'model',regular:true,status:'待起手',executed:false})
 }
 
 // 模型只能建议。连招以对应计划的实际蓄力步数为准，妖术与龙招以模拟确认的起手为准。

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {createBattle,createDuoBattle,createPursuitAlley,createPursuitBattle} from '../src/game/combat.ts'
 import {fromMySeat} from '../src/game/duo.ts'
 import {startTourStage,trackTour} from '../src/game/tour.ts'
-import {damageSplit,petReviewLines,stageGrade,stageReview} from '../src/ui/recap.ts'
+import {bossExecutionLine,damageSplit,petReviewLines,stageGrade,stageReview} from '../src/ui/recap.ts'
+import {decisionReport} from '../src/ui/decisions.ts'
 
 test('本关评级只看战果、真实贡献和承伤，不把零出手当成无伤通关',()=>{
   const win=(taken,contributed=true)=>stageGrade(true,0,taken,100,contributed)
@@ -16,6 +17,34 @@ test('两份伤害占比合计 100%，没有命中时不虚构灵宠占比',()=>
   assert.deepEqual(damageSplit(0,0),{total:0,width:0,hunter:'0',pet:'0'})
   assert.deepEqual(damageSplit(1,7),{total:8,width:12.5,hunter:'1 · 13%',pet:'7 · 87%'})
   assert.equal(damageSplit(0,7).pet,'7 · 100%')
+})
+
+test('单人首领常规选招区分没有建议和没有执行，时间线保留未执行原因',()=>{
+  const s=createBattle()
+  s.status='lost'
+  assert.equal(bossExecutionLine(s,false),'本关首领常规选招（仅模型）　有效建议 0 条　实际起手 0 次　执行率 —')
+  s.bossReview=[{regular:true,time:9,boss:'小鬼',choice:'坠影追猎',observation:'目标已贴身',
+    source:'model',executed:false,status:'未执行 · 阶段变化'}]
+  assert.match(bossExecutionLine(s,false),/有效建议 1 条　实际起手 0 次　执行率 0%/)
+  assert.equal(decisionReport(s).timeline[0].result,'未执行 · 阶段变化')
+})
+
+test('双人复盘合计两只首领本关的模型起手，跨关、缓存和本地记录只进时间线',()=>{
+  const s=createDuoBattle()
+  s.status='won'
+  const order={regular:true,time:6,boss:'金瞳',choice:'坠影追猎',observation:'目标已贴身',
+    source:'model',executed:true,status:'起手 2/2'}
+  s.bossReview=[order,{...order,time:9,boss:'紫瞳',status:'起手 1/2'},
+    {...order,time:12,source:'cache'},{...order,time:14,regular:undefined,choice:'向油鬼仔求援',status:'已发出'},
+    {...order,time:15,regular:undefined,source:'local',choice:'逃往雨巷',status:'开始逃跑'},
+    {...order,time:16,executed:false,status:'未执行 · 战斗结束'}]
+  for(const seat of [0,1]) {
+    const state=fromMySeat(structuredClone(s),seat)
+    assert.equal(bossExecutionLine(state,true),'全房本关首领常规选招（仅模型）　有效建议 3 条　实际起手 2 次　执行率 67%')
+    const {timeline}=decisionReport(state,seat)
+    assert.equal(timeline.length,6)
+    assert.equal(timeline[0].result,'未执行 · 战斗结束')
+  }
 })
 
 test('两台设备各自显示本人受击和伤害，首领进度一致，退出或暂停不生成失败评级',()=>{

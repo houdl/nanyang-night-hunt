@@ -43,7 +43,7 @@ test('双席异步选招期间每份战况和用量只编码一次，保留所�
   a.sendToRoom('start')
   for(const p of [a,b])p.sendToRoom('ready')
   const before=a.packets.length
-  for(let seq=0;seq<200;seq++) {
+  for(let seq=0;seq<240;seq++) {
     const input={x:0,z:0,attack:true,dodge:false,counter:false,dash:false}
     for(const p of [a,b])p.sendToRoom('input',{seq,input})
     for(let tick=0;tick<3;tick++) {
@@ -58,7 +58,10 @@ test('双席异步选招期间每份战况和用量只编码一次，保留所�
   const stream=encoded.slice(before).map(JSON.parse)
   const frames=stream.filter(p=>p.type==='frame')
   const usages=stream.filter(p=>p.type==='usage')
-  assert.equal(frames.length,200)
+  assert.equal(frames.length,240)
+  // 紫瞳的首套计划还没起手，不为同一个空档抢发新请求。
+  assert.equal(frames[199].state.twin.plan.step,0)
+  assert.equal(frames[199].state.agentUsage.boss.calls,2)
   assert.ok(frames.some(f=>f.state.events.some(e=>e.type==='hit')))
   assert.ok(usages.some(p=>p.meter.boss.pending===2))
   assert.equal(usages.at(-1).meter.boss.pending,0)

@@ -2,6 +2,7 @@ import type { Battle, Player } from '../game/combat.ts'
 import type { Seat } from '../game/duo.ts'
 import type { AgentUsage, UsageBucket } from '../game/agentUsage.ts'
 import { agentSummary } from '../game/agentSummary.ts'
+import { bossDecisions } from '../game/bossDecisions.ts'
 import { combatStats } from '../game/combatStats.ts'
 import { remainingPercent, reviewFacts, reviewText } from '../game/review.ts'
 import { getProfession } from '../game/character.ts'
@@ -86,6 +87,14 @@ export function bossUsageLine(part:UsageBucket,crossing:boolean) {
   return labels.join('　')
 }
 
+// 只统计本关模型给出的常规战术。连招首次起手即算执行，未能出手的建议仍计入分母。
+export function bossExecutionLine(state:Battle,coop:boolean) {
+  const orders=bossDecisions(state).filter(d=>d.regular && d.source==='model')
+  const total=orders.length,used=orders.filter(d=>d.executed).length
+  const rate=total?Math.round(100*used/total)+'%':'—'
+  return (coop?'全房':'')+'本关首领常规选招（仅模型）　有效建议 '+total+' 条　实际起手 '+used+' 次　执行率 '+rate
+}
+
 // 本关贡献使用房间原始席位，灵宠指令使用已经翻转为本机视角的玩家。
 export function createRecap(root:HTMLElement,partySeat?:Seat) {
   const seat=partySeat??0
@@ -161,6 +170,7 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
     // 联战的记录行保留两个关卡各自的用时与合计，其他关卡用页首计时。
     record.hidden=!(state.pursuit && state.alley)
     put('recap-rating','本关评级 '+grade+'　'+rating)
+    put('recap-boss-orders',bossExecutionLine(state,partySeat!==undefined))
     if(threat && warning && (!won || stats.lethal)) {
       hit.hidden=false
       hit.children[0].textContent=warning

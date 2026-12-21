@@ -1,5 +1,5 @@
 import type { Battle, BattleEvent, Boss, Player } from './combat.ts'
-import { hauntNames, stiltMoves } from './bossTactics.ts'
+import { hauntNames, KEEP_FOLLOW, stiltMoves, stiltPairs as pairs } from './bossTactics.ts'
 import { KITS } from './roles.ts'
 
 type Point={x:number,z:number}
@@ -45,25 +45,37 @@ export function ritualDue(s:Battle) {
 }
 
 // 每种起手有不同的后招。优先轮到还没亮过的招，模型的建议也要经过最近两招的限制。
-const pairs={thread:'walker',gaze:'night',wisps:'leech'} as const
 const moves=stiltMoves.flatMap(move=>[move,pairs[move]])
+// 预选与实际起手共用首轮展示、最近两招的限制。刚好只剩后招时交给本地轮换。
+function available(seen:HauntMove[],move:HauntMove) {
+  return !seen.slice(-2).includes(move) && (!seen.includes(move) || moves.every(m=>seen.includes(m)))
+}
+export function hauntOptions(seen:HauntMove[]) {
+  const options=stiltMoves.flatMap((move,id)=>available(seen,move)?[id]:[])
+  const last=seen.at(-1)
+  if(options.length===1 && last && last in pairs && available(seen,pairs[last as keyof typeof pairs])) {
+    options.push(KEEP_FOLLOW)
+  }
+  return options
+}
 function selectHaunt(s:Battle):HauntMove {
   const h=s.stilts!,last=h.seen.at(-1)
+  // 血祭优先，不消耗已经排好的下一次常规选招。点灯换轮时仍清空旧建议。
+  if(ritualDue(s))return 'ritual'
   const choice=h.tactic
   delete h.tactic
-  if(ritualDue(s))return 'ritual'
   const fresh=(m:HauntMove)=>!h.seen.slice(-2).includes(m)
   const first=moves.find(m=>!h.seen.includes(m))
   if(choice!==undefined) {
     const requested=stiltMoves[choice]
-    if(fresh(requested) && (!first || !h.seen.includes(requested))) {
+    if(available(h.seen,requested)) {
       h.executing=choice
       return requested
     }
   }
   if(last && last in pairs) {
     const follow=pairs[last as keyof typeof pairs]
-    if(fresh(follow) && (!first || !h.seen.includes(follow)))return follow
+    if(available(h.seen,follow))return follow
   }
   return first ?? h.seen.find(m=>m!=='ritual' && fresh(m))!
 }

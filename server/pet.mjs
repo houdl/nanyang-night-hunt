@@ -6,7 +6,7 @@ import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
 import { allyTactics, stiltAllyTactics, lakeAllyTactics } from '../src/game/allyDirector.ts'
-import { bossTactics, hauntNames, stiltMoves, dragonNames, dragonPhaseNames, dragonChoices, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
+import { bossTactics, hauntNames, KEEP_FOLLOW, stiltMoves, stiltPairs, dragonNames, dragonPhaseNames, dragonChoices, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
 import { ALLEY, ARENA_RADIUS, STILTS } from '../src/game/combat.ts'
 import { LAKE } from '../src/game/lake.ts'
 import { PURSUIT, jointName } from '../src/game/pursuit.ts'
@@ -116,7 +116,20 @@ function validTeam(team) {
 }
 function validBoss(input) {
   if(!input || !validObservation(input) || !bossMetrics.every(k=>counter(input[k])))return false
-  const keys=Object.keys(input).sort().join(',')
+  const keys=Object.keys(input).filter(k=>k!=='eligible').sort().join(',')
+  if(Object.hasOwn(input,'eligible')) {
+    if(keys!==dragonKeys && keys!==hauntBossKeys)return false
+    const ids=input.eligible
+    if(!Array.isArray(ids) || ids.length<2 || ids.length>3)return false
+    for(const [i,id] of ids.entries()) {
+      if(i>0 && id<=ids[i-1])return false
+      if(id===KEEP_FOLLOW) {
+        if(input.stage!==3 || ids.length!==2 || i!==1 || !Array.isArray(input.recent))return false
+        const last=input.recent.at(-1)
+        if(!stiltMoves.includes(last) || input.recent.includes(stiltPairs[last]) || input.recent.includes(stiltMoves[ids[0]]))return false
+      } else if(![0,1,2].includes(id))return false
+    }
+  }
   // 旧版单机页仍能发送原有摘要。扩展统计只能按关卡整组发送。
   if(input.stage===4)return (keys===lakeBossKeys || keys===dragonKeys &&
     (input.partner===null ? input.partnerGap===99 && input.pairGap===99 && input.partnerDodges===0 :
@@ -302,8 +315,18 @@ function orderPrompt(o) {
 const bossMoves={
   slam:'跳起重砸',pounce:'直线扑击',curse:'环形诅咒',claws:'近身扇形爪击',
   slide:'直线滑行',spin:'近身旋转攻击',jets:'三道油浪',rush:'折返滑行',
-  thread:'束缚目标，迫使搭档靠近并普攻解救',gaze:'凝视目标，迫使其背身跑动或借灯架遮挡',
-  wisps:'三团鬼火追踪猎人，可被引回飞头或躯体',
+  thread:'束缚落单目标，迫使搭档离开灯架靠近解救',gaze:'打断站桩输出，迫使目标背身或借灯架遮挡',
+  wisps:'三团鬼火追踪移动中的猎人，可被引回飞头或躯体',
+  breath:'旋转扫射，压制远程和站桩输出',storm:'牵制靠近的双人，拉开'+LAKE.linkDistance+'米挣断，单人禁用',
+  vortex:'持续吸附，限制频繁走位',
+}
+function openingChoices(o,moves,names) {
+  // 只筛选可起手的招式，编号和命中历史都按原招式表索引。
+  return (o.eligible??[0,1,2]).map(id=>id===KEEP_FOLLOW ? {
+    id,招式:'保留原轮换',效果:'不指定新起手，允许原后招「'+hauntNames[stiltPairs[o.recent.at(-1)]]+'」按战况接续',
+  } : ({
+    id,招式:names[moves[id]],效果:bossMoves[moves[id]],执行:o.history[2*id],命中:o.history[2*id+1],
+  }))
 }
 function bossPrompt(o) {
   const t=o.team
@@ -313,14 +336,13 @@ function bossPrompt(o) {
     近期招式:o.recent?.map(m=>dragonNames[m]),
     搭档:o.partner ? {职业:professions.find(p=>p.id===o.partner).name,距龙首米数:o.partnerGap,闪避:o.partnerDodges} : undefined,
     目标:{距龙首米数:o.gap,移动米数:o.travel,职业技能使用:o.casts,闪避:o.dodges,命中:o.hits,受击:o.hurt,巨龙出招:o.attacks},
-    choices:dragonChoices.map((move,id)=>({id,招式:dragonNames[move],执行:o.history[2*id],命中:o.history[2*id+1]})),
+    choices:openingChoices(o,dragonChoices,dragonNames),
   }
   if(o.stage===3)return {
     追击轮次:o.cycle,预选下轮:o.planning,狂暴:o.rage,飞头距躯体米数:o.bodyGap,搭档距灯米数:o.lampGap===99?null:o.lampGap,
     两人间距米:o.pairGap===99?null:o.pairGap,近期招式:o.recent?.map(m=>hauntNames[m]),
     月印目标:{距离米数:o.gap,移动米数:o.travel,闪避:o.dodges,命中:o.hits,受击:o.hurt,首领起手:o.attacks},
-    choices:stiltMoves.map((move,id)=>({id,招式:hauntNames[move],效果:bossMoves[move],
-      执行:o.history[2*id],命中:o.history[2*id+1]})),
+    choices:openingChoices(o,stiltMoves,hauntNames),
   }
   const oil=o.rage!==undefined
   return {
@@ -367,11 +389,12 @@ function tokenUsage(usage,model) {
   return tokens
 }
 
-function readChoice(answer) {
+function readChoice(answer,mayKeep=false) {
   if(answer?.finish_reason==='length' || typeof answer?.message?.content!=='string') return
   const content=answer.message.content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/,'$1')
   let choice
   try {choice=JSON.parse(content)?.choice} catch {return}
+  if(mayKeep && (choice===KEEP_FOLLOW || choice===String(KEEP_FOLLOW)))return KEEP_FOLLOW
   if(typeof choice==='string' && /^[012]$/.test(choice)) return Number(choice)
   if(Number.isInteger(choice) && choice>=0 && choice<3) return choice
 }
@@ -423,17 +446,19 @@ async function choose(model,encounter,send) {
     }
   } else {
     context=bossPrompt(encounter)
-    task='你是南洋夜狩的首领战术助手。结合目标玩家的职业、移动、距离和各套连招的命中记录，选择下一套最有机会命中的连招。'
-    if(stage===4)task='你是珍尼湖巨龙。观察间距、治疗、灵宠命中、空间收缩、目标走位和连招记录。焚湖龙息旋转扫射，压制远程和站桩。双生雷链要两人拉开七米才可挣断，优先对付靠近的双人，单人生还时禁用。深渊漩涡持续吸附，限制走位。结合两人的职业和闪避习惯，避开最近两招，只选连招起手编号，游戏负责预警和命中判定。'
-    else if(stage===3)task='你是高脚屋的飞头降。两人离得远时血丝缠绕能迫使搭档离开灯架救人，目标站桩输出时用摄魂凝视，频繁走位时用鬼火追魂逼其改道。参考月印目标的职业、近期出招、命中和点灯威胁，避开最近两招。只选起手编号，后续反击和血祭由游戏判定。'
-    else if(encounter.rage!==undefined)task+='油鬼仔对主动靠近或近身目标优先旋刃起手，远处横移频繁时用三道油浪封路，直线退避或踩油减速时可滑行追击。场上有沙或近期被沙地截停时，偏向不含滑行的旋浪封巷。参考执行次数和整套命中率，未执行过的组合没有命中率。狂暴三连由游戏执行，只选后续普通组合。'
-    if(encounter.phase!==undefined)task+='对频繁后撤的玩家优先封路，连续落空时换用更可能命中的组合。'
+    task='你是南洋夜狩的首领战术助手。结合目标职业、距离和移动判断打法，频繁闪避时优先限制走位。局势相近时优先历史命中率高的招式，未执行过视为未知。只选 choices 中的原始 id。'
+    if(stage===4)task+='巨龙结合两人间距、治疗、灵宠命中和安全区收缩选择起手，优先压制持续施法的远程猎人。追击由游戏判定。'
+    else if(stage===3)task+='飞头降结合月印目标的走位、搭档距灯距离和两人间距，选择能阻碍点灯或集火的起手。后续反击和血祭由游戏判定。'
+    else if(stage===2)task+='油鬼仔对主动靠近或近身目标优先旋刃起手，远处横移频繁时用三道油浪封路，直线退避或踩油减速时可滑行追击。场上有沙或近期被沙地截停时，偏向不含滑行的旋浪封巷。狂暴三连由游戏执行，只选后续普通组合。'
+    else task+='剑客贴身时用裂爪压阵，远程站桩时用坠影追猎，频繁后撤时用环刃封路。连续落空时换招。'
+    if(stage>=3 && !encounter.eligible)task+='避开最近两招。'
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
   }
   const actor=encounter.decision==='answer' ? {boss:stage===1?'油鬼仔':aidName(stage)} :
     encounter.review || encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
   const binary=(encounter.decision && !encounter.joint) || encounter.review?.choices.length===2
-  const format=binary ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
+  const format=encounter.eligible ? '请直接返回 JSON，只能为 '+encounter.eligible.map(choice=>JSON.stringify({choice})).join(' 或 ')+'。' :
+    binary ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
     '请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'
   const response=await send(model.endpoint,{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(encounter.decision ? PURSUIT.decisionTime*1000 : 12500),
@@ -447,7 +472,7 @@ async function choose(model,encounter,send) {
     }),
   })
   const result=await response.json()
-  const choice=response.ok ? readChoice(result?.choices?.[0]) : undefined
+  const choice=response.ok ? readChoice(result?.choices?.[0],encounter.eligible?.includes(KEEP_FOLLOW)) : undefined
   return {choice:binary && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage,model.model)}
 }
 
@@ -528,6 +553,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
       ...(input.stage===4 ? [...lakeBossFields.map(k=>input[k]),input.partner,input.partnerGap,input.partnerDodges,...(input.recent??[])] :
         input.stage===3 ? [...stiltBossFields.map(k=>input[k]),input.pairGap,...(input.recent??[])] :
         input.rage===undefined ? [] : [...oilMetrics,...oilFlags].map(k=>input[k])),
+      ...(input.eligible ? ['eligible',...input.eligible] : []),
       ...(team ? [team.self,team.playerGap,team.allyAction,team.allyMove,team.allyNext] : [])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
@@ -539,7 +565,7 @@ export function petMiddleware(plan,funnelHost,origins) {
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
     ['/api/review',[validReview,plan.review,512]],
     ['/api/pet/order',[validOrder,plan.order,320]],
-    ['/api/boss/order',[validBoss,plan.boss,320]],
+    ['/api/boss/order',[validBoss,plan.boss,336]],
     ['/api/boss/pursuit',[validPursuit,plan.pursuit,448]],
     ['/api/ally/order',[validAlly,plan.ally,384]],
   ])
@@ -564,6 +590,8 @@ export function petMiddleware(plan,funnelHost,origins) {
       const input=JSON.parse(raw)
       // 仅援军在场时的队友摘要需要扩容，旧版与珍尼湖仍限 256 字节。
       if(valid===validAlly && !input?.aid && (length>256 || size>256))return end(413)
+      // 带完整候选的巨龙摘要最长 323 字节，旧包维持原上限。
+      if(valid===validBoss && !input?.eligible && (length>320 || size>320))return end(413)
       if(!input || !valid(input))return end(400)
       const choice=await decide(input,undefined,usage=>res.setHeader('X-Agent-Usage',JSON.stringify(usage)))
       if(choice===undefined) return end(204)
