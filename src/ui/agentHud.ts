@@ -8,7 +8,7 @@ import { pursuitStrategy } from './pursuitHud'
 import { aidNotice, jointNotice } from './aidHud'
 import { bossPhase, bossStrategy, lakeStrategy, stiltStrategy } from './enemies'
 import { allyTokens } from './allyHud'
-import { petRoster, petVitals } from './petLifeHud'
+import { petRoster, petVitals, teamPetCue } from './petLifeHud'
 import { petNames, petSpecies } from '../game/petPlans'
 import { petSkills } from '../game/petCombat'
 import { battleClock } from './battleClock.ts'
@@ -86,7 +86,7 @@ function petBar(before:HTMLElement,owner:string,kind:Profession) {
   }
 }
 
-export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
+export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat,touch=false) {
   const coop=seat!==undefined
   const {mine:kind,ally}=petRoster(initial,seat)
   const log=battleLog()
@@ -127,7 +127,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
     set(pet.status,life.headline || (tip?.online?'AI 新领悟':tip?.remembered?'已掌握':
       meter.hint.pending?'AI 分析中':status(meter.pet,!!pick)))
     const suggestion=pick && (pick.used?'AI 已执行 · ':'AI 建议 · ')+petSkills[pick.move].name
-    set(pet.note,life.note || tip?.text || suggestion || '命中首领后出击')
+    set(pet.note,life.note || teamPetCue(state) || tip?.text || suggestion || '命中首领后出击')
     set(pet.total,'出击 '+(p.petStats?.casts??0)+'　经验 +'+(p.petStats?.hits??0))
     const target=(!p.hp && state.partner ? state.partner : p).targetBoss
     const selected=twin?.hp && (!b.hp || target===1) ? twin : b
@@ -147,15 +147,17 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
       set(plan,tactic.name)
       set(source,tactic.source)
     }
-    const notice=aidNotice(state)
+    const notice=aidNotice(state,touch)
     aid.hidden=!notice
     if(notice) {
       set(aidName,notice.name)
       set(aidStatus,notice.status)
       set(aidTip,notice.tip)
       aid.classList.toggle('danger',!!notice.danger)
+      aid.classList.toggle('ready',!!notice.ready)
     }
     set(boss.total,scope+' '+usageSummary(meter).total+' tokens')
+    return notice?.hint
   }
 
   function populate() {
@@ -180,7 +182,8 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
   history.ontoggle=populate
   function review(meter:AgentUsage) {
     const usage=usageSummary(meter)
-    const stats=[scope+' '+usage.total+' tokens']
+    const label=initial.pursuit && initial.alley ? (coop?'全房':'')+'联战累计' : scope
+    const stats=[label+' '+usage.total+' tokens']
     if((initial.alley || initial.stilts || initial.lake) && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
     stats.push('输入 '+usage.input,'输出 '+usage.output)
     if(usage.cache)stats.push('缓存 '+usage.cache+' 次')
@@ -188,8 +191,9 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
     if(usage.partial)stats.push('部分用量未返回')
     set(report,stats.join('　'))
     const count=log.pet.length+log.boss.length
-    history.hidden=!count
-    set(summary,'本局战报　'+count+' 条')
+    const settled=!root.querySelector<HTMLElement>('#recap-detail')!.hidden
+    history.hidden=!count && !settled
+    set(summary,settled?'详细战报'+(count?'　'+count+' 条':''):'本局战报　'+count+' 条')
     populate()
   }
   function reset() {

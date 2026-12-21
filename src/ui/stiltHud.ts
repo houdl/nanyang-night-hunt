@@ -1,10 +1,11 @@
-import { aidButtonY } from './aidHud.ts'
+import { aidButtonY, nextStiltOrder } from './aidHud.ts'
 import { canLightLamp, lampUnlocked, STILTS, KITS, type Battle } from '../game/combat.ts'
 import type { UsageBucket } from '../game/agentUsage'
 import { allyTokens } from './allyHud.ts'
 import { stiltAllyTactics } from '../game/allyDirector.ts'
 import { HAUNT, seesGaze } from '../game/haunt.ts'
 import { stiltTask } from '../game/stilts.ts'
+import { assistTask } from '../game/teamplay.ts'
 
 const arrows=['→','↘','↓','↙','←','↖','↑','↗']
 const sources={local:'本地',cache:'缓存',model:'模型'}
@@ -58,7 +59,7 @@ function response(s:Battle,seat:0|1,touch:boolean):Order|undefined {
 }
 
 // 快照在进入 HUD 前已换成本机视角。月印随席位交换，灯架始终是同一个世界坐标。
-export function stiltOrders(s:Battle,touch:boolean,attack:string) {
+export function stiltOrders(s:Battle,touch:boolean,attack:string,assist?:string) {
   const {player:p,partner,boss:b}=s
   const {phase,body,lamp,light}=s.stilts!
   const open=lampUnlocked(s)
@@ -68,11 +69,12 @@ export function stiltOrders(s:Battle,touch:boolean,attack:string) {
   const canLight=canLightLamp(s,p)
   const charging=light>0 && phase==='hunt'
   const own=response(s,0,touch), other=response(s,1,touch)
+  const next=phase==='exposed'?nextStiltOrder(assistTask(s,0)):undefined
   const role=(mine:boolean)=>{
     const actor=mine?p:partner
     if(!actor?.hp)return '已倒地'
     if(actor.stoneUntil && actor.stoneUntil>s.time)return '石化中'
-    if(phase==='exposed')return '集火'
+    if(phase==='exposed')return (mine?next:nextStiltOrder(assistTask(s,1)))?.role ?? '集火'
     const order=mine?own:other
     if(order)return order.role
     if(phase==='return' || charging)return '回身迎击'
@@ -82,8 +84,9 @@ export function stiltOrders(s:Battle,touch:boolean,attack:string) {
   const hint=!p.hp ? '你已倒地 · 正在观战' :
     p.stoneUntil && p.stoneUntil>s.time ? '石化中 · '+(p.stoneUntil-s.time).toFixed(1)+' 秒后可行动' :
     phase==='return' ? '飞头回返，靠近躯体准备反击' :
-    phase==='exposed' ? '破绽 · '+attack :
+    phase==='exposed' ? assist ?? next?.hint ?? '破绽 · '+attack :
     own ? own.hint :
+    assist ? assist :
     charging ? '灯已亮，留意反击，靠近躯体' :
     lure ? (open?'保持距离，等搭档点灯':'你有月印 · 远离躯体，再引出 '+distance+' 米') :
     canLight ? (touch?'点按引魂灯，留意反击':'按 F 点亮引魂灯，留意反击') :
@@ -101,9 +104,9 @@ export function stiltHud(root:HTMLElement,arena:View,coop:boolean,touch:boolean)
   function set(el:HTMLElement,value:string) {
     if(el.textContent!==value)el.textContent=value
   }
-  return (s:Battle,usage:UsageBucket,ui:string,attack:string)=>{
+  return (s:Battle,usage:UsageBucket,ui:string,attack:string,assist?:string)=>{
     const {lamp,phase,light,cycle}=s.stilts!
-    const order=stiltOrders(s,touch,attack)
+    const order=stiltOrders(s,touch,attack,assist)
     const {player:p,partner}=s
     const active=s.status==='playing' && ui!=='ending'
     const action=active && order.action || ''

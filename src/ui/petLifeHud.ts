@@ -2,6 +2,21 @@ import type { Battle, Player } from '../game/combat.ts'
 import type { Seat } from '../game/duo.ts'
 import { PET_LIFE } from '../game/petLife.ts'
 import { petFor } from '../game/petPlans.ts'
+import { focusWindow } from '../game/teamSupport.ts'
+import { assistTask } from '../game/teamplay.ts'
+
+// 提示只读真实出击条件，不会把宠物提前拉出休养，也不替主人发动攻击。
+export function teamPetCue(s:Battle) {
+  const p=s.player,mate=s.partner
+  if(!mate?.hp || !p.hp || s.status!=='playing')return
+  if(s.stilts?.phase==='exposed' && assistTask(s,0))return '即将换印，准备换位'
+  if(!focusWindow(s,0))return
+  const ready=(owner:Player)=>!owner.petTarget && (!owner.petLife || owner.petLife.action==='follow') &&
+    !owner.petAttack && (owner.petReadyAt??0)<=s.time && Math.hypot(owner.x-s.boss.x,owner.z-s.boss.z)<=7.5
+  if(p.petAttack?.follow || mate.petAttack?.follow)return '双宠接力中'
+  if(ready(p) && mate.petAttack)return '命中首领，让灵宠接招'
+  if(ready(p) && ready(mate))return '双宠就绪，一起集火'
+}
 
 // 快照已按本地视角交换主人，灵宠的分配仍取决于原始房间席位。
 export function petRoster({player,partner}:Battle,seat:Seat=0) {

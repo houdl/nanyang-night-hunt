@@ -1,16 +1,19 @@
 import { carryAidWounds } from './aid.ts'
+import { emptyDefense, trackDefense, type Defense } from './combatStats.ts'
 import type { Battle } from './combat'
 import type { AgentUsage } from './agentUsage'
 
 // 只保留同一趟挑战的战斗秒数和汇总值。席位沿用房间原始顺序，不随观察者交换。
 type Contribution = {damage:number,pet:number,xp:number,assists:number}
+type Current = Contribution & {defense:Defense}
 export type Tour = {
   times:number[]
   players:[Contribution,Contribution]
   tokens:number, calls:number, incomplete:boolean
-  current:[Contribution,Contribution]
+  current:[Current,Current]
 }
 const empty=():Contribution=>({damage:0,pet:0,xp:0,assists:0})
+const current=():Current=>({...empty(),defense:emptyDefense()})
 function plus(a:Contribution,b:Contribution):Contribution {
   return {damage:a.damage+b.damage,pet:a.pet+b.pet,xp:a.xp+b.xp,assists:a.assists+b.assists}
 }
@@ -22,7 +25,7 @@ export function startTourStage(state:Battle,previous?:Battle,advance=false) {
   const tour:Tour={
     times:prev?.times.slice()??[],players:prev ? [...prev.players] : [empty(),empty()],
     tokens:prev?.tokens??0,calls:prev?.calls??0,incomplete:prev?.incomplete??false,
-    current:[empty(),empty()],
+    current:[current(),current()],
   }
   if(previous && advance) {
     tour.times.push(previous.time)
@@ -47,6 +50,10 @@ export function trackTour(state:Battle) {
   if(!state.tour)return
   for(const e of state.events) {
     const row=state.tour.current[e.seat??0]
+    if(e.target==='player') {
+      const victim=e.seat===1 ? state.partner : state.player
+      trackDefense(row.defense,e,victim?.hp===0)
+    }
     if(e.type==='hit' && e.target==='boss' && e.shadeId===undefined) {
       if(e.petMove) {
         row.pet+=e.amount??0

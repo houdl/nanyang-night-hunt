@@ -1,25 +1,28 @@
 import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
-import { ALLEY, inOil, placeOil } from './alley.ts'
+import { hitCause, type HitCause } from './combatStats.ts'
+import { ALLEY, canPullSand, inOil, nearestRope, nearRope, placeOil } from './alley.ts'
+import { focusOpening, supportInput } from './teamSupport.ts'
+import { assistTask } from './teamplay.ts'
 import { AID, aidOpening, dismissAid, inAidArea, reflectAid, updateAid, type AidState } from './aid.ts'
 import type { Profession } from './character'
 import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
 import { beginHaunt, ritualDue, stepHaunt, hauntFocus, boundByThread, hitHaunt, type HauntMove } from './haunt.ts'
 import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { hitPet, stepPetLife, PET_LIFE, type PetLife } from './petLife.ts'
-import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
+import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, RUN_SPEED, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
 import { isMinyak, jointName, pursuitLog, updatePursuit, withdraw, PURSUIT, type PursuitState } from './pursuit.ts'
 import { STILTS, stiltOpening, canLightLamp, lampUnlocked, nextMarked, stiltAlly, type StiltState } from './stilts.ts'
 import { LAKE, lakeOpening, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden, dragonSeat, dragonAttacks, aimDragon, clearDragonAttack, lakeAlly, trackDragonCast, dragonGoal, mirrorTarget, mirrorStrike, type DragonMove, type LakeState } from './lake.ts'
 export { LAKE, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden } from './lake.ts'
 export { STILTS, canLightLamp, lampUnlocked } from './stilts.ts'
 export { isMinyak } from './pursuit.ts'
-export { ALLEY, inOil } from './alley.ts'
+export { ALLEY, canPullSand, inOil, nearRope } from './alley.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
 
 // 单人和双人战斗共用判定。每帧只依赖输入和可序列化状态，由调用方固定以 1/60 秒推进。
 export { ARENA_RADIUS }
 export const RULES = {
-  speed: 5.8, attackRange: KITS.pendekar.range, attackEnergy: 6, castRange: 7.5,
+  speed: RUN_SPEED, attackRange: KITS.pendekar.range, attackEnergy: 6, castRange: 7.5,
   dodgeCd: 1.25, dodgeTime: .36, dodgeDistance: 3.3,
   counterCd: KITS.pendekar.qCd, counterCost: KITS.pendekar.qCost, guardTime: .65,
   dashCd: KITS.pendekar.eCd, dashCost: KITS.pendekar.eCost, dashRange: 6, dashTime: .3,
@@ -120,6 +123,7 @@ export type BattleEvent = {
     | 'hauntCast' | 'hauntBreak' | 'hauntFail' | 'hauntHit' | 'hauntHeal'
   hauntMove?:HauntMove
   dragonMove?: DragonMove
+  cause?: HitCause
   flood?: boolean
   aid?:true
   petMove?:PetMove, petSource?:PetSource, petFirst?:boolean, petFollow?:PetMove
@@ -220,7 +224,7 @@ export function createStiltBattle(job:Profession='pendekar', partner:Profession=
   const state=pair(false,STILTS.bossHp,job,partner)
   const stilts=stiltOpening()
   Object.assign(state.boss,stilts.body,{kind:'penanggal', targetSeat:stilts.marked})
-  pose(state.boss,'chase',.96)
+  pose(state.boss,'chase',STILTS.chaseTime)
   return {...state,stilts,aid:aidOpening(3)}
 }
 
@@ -281,15 +285,6 @@ export function createPursuitAlley(first:Battle):Battle {
   ghost.targetSeat=s.partner!.hp ? 1 : 0
   pursuitLog(s,'追入雨巷','补给','存活者回复 50% 最大生命 · 小鬼剩余 '+ghost.hp)
   return s
-}
-
-export function nearRope(p: Point) {
-  return Math.hypot(Math.abs(p.x) - ALLEY.ropeX, p.z - ALLEY.ropeZ) <= ALLEY.reach
-}
-
-export function canPullSand(state: Battle, p: Player) {
-  return state.status === 'playing' && state.alley?.cooldown === 0 && p.hp > 0 && nearRope(p)
-    && (p.action === 'idle' || p.action === 'run' || p.action === 'attack' || p.progress === 1)
 }
 
 function emit(state: Battle, p: Player, event: BattleEvent, source?: Boss) {
@@ -674,7 +669,7 @@ function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, ori
   const amount = Math.min(p.hp, damage)
   if(joint && amount>0)p.jointHit={at:state.time,aid:!!origin?.aid}
   p.hp -= amount
-  emit(state, p, { type: 'hit', target: 'player', amount,...origin }, source)
+  emit(state, p, { type: 'hit', target: 'player', amount, cause:hitCause(state,source,origin), ...origin }, source)
   if (p.hp === 0) {
     pose(p, 'dead')
     if (state.player.hp || state.partner?.hp) return
@@ -1009,7 +1004,7 @@ function updatePenanggal(state:Battle,dt:number,first:BattleInput,second?:Battle
       s.hpFloor=Math.max(1,b.hp-STILTS.huntLimit)
       b.targetSeat=s.marked=nextMarked(state)
       b.stagger=0
-      pose(b,'chase',.96)
+      pose(b,'chase',STILTS.chaseTime)
     }
     return
   }
@@ -2070,13 +2065,26 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
   if (!p?.hp || state.status !== 'playing') return keys
   const aidCast=state.aid?.guest?.cast
+  const task=assistTask(state,seat)
+  // 机关在伤害前结算。能打断本次追击时先救两个人，不能打断时照常自保。
+  if(task?.ready) {
+    if(state.stilts)return stiltAlly(state,seat,p,keys,tactic,task)
+    if(tactic?.choice===0)tactic.active=true
+    keys.interact=true
+    return keys
+  }
   if(aidCast && !aidCast.resolved && aidCast.hitAt-state.time<.24 &&
       !p.dodgeCd && inAidArea(state,p) && !boundByThread(state,p)) {
     keys.dodge=true
     return keys
   }
+  const rescue=supportInput(state,seat,tactic)
+  if(rescue)return rescue
+  // 短暂跟进搭档，不把临场配合算成一次模型采纳，也不改写原有指令。
+  if(tactic?.choice!==1 && focusOpening(state,seat))
+    tactic={choice:1,source:'local',active:false,until:state.time}
   if(state.lake)return lakeAlly(state,seat,p,keys,tactic)
-  if(state.stilts)return stiltAlly(state,seat,p,keys,tactic)
+  if(state.stilts)return stiltAlly(state,seat,p,keys,tactic,task)
   if (!alley) return keys
   const walk = (x: number, z: number) => {
     const scale = Math.max(1, Math.hypot(x-p.x,z-p.z))
@@ -2085,9 +2093,9 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
     return keys
   }
   const mate = seat === 0 ? state.partner : state.player
-  const ropeX = (p.x < 0 ? -1 : 1) * ALLEY.ropeX
+  const {x:ropeX}=nearestRope(p)
   // 远程伙伴先守绳，等搭档打出第一招后一起进攻，避免只拉一次绳就由 AI 包办战斗。
-  if (p.job!=='pendekar' && !state.twin?.hp && b.hp===b.maxHp && mate?.hp && !mate.combo && !mate.dashCd && !mate.counterCd) {
+  if (!state.aid?.guest && p.job!=='pendekar' && !state.twin?.hp && b.hp===b.maxHp && mate?.hp && !mate.combo && !mate.dashCd && !mate.counterCd) {
     if (b.action==='windup' && !isAreaSkill(b.skill) && b.progress>=.4 && canPullSand(state,p) &&
         crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)<=1) keys.interact=true
     return walk(ropeX,ALLEY.ropeZ)
@@ -2124,6 +2132,17 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
       else if(eReady && p.job==='pendekar' && gap<7)keys.dash=true
       if(gap>kit.range-.7)walk(ghost.x,ghost.z)
       return commit(keys.counter ? 2 : 1)
+    }
+  }
+  // 第二道血咒亮起时先让一人回绳边。主将即将撞来、脚下有旋刃或油浪时先按原有规则躲招。
+  if(task?.kind==='rope' && !task.danger && !nearRope(p) && b.action!=='stunned') {
+    const area=isAreaSkill(b.skill)
+    const threatened=b.action==='pounce' || (b.action==='windup' && (area
+      ? inSkillArea(b,p)
+      : crossing(b,b.targetX,b.targetZ,p,ALLEY.slideWidth/2)<=1 && b.progress>=ALLEY.lockAt))
+    if(!threatened) {
+      commit(0)
+      return walk(ropeX,ALLEY.ropeZ)
     }
   }
   const closeIn = () => {

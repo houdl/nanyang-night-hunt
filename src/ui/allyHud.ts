@@ -1,6 +1,8 @@
 import { allyTactics } from '../game/allyDirector.ts'
 import type { UsageBucket } from '../game/agentUsage.ts'
 import { ALLEY, inSkillArea, isAreaSkill, sandProtects, type Battle } from '../game/combat.ts'
+import { assistTask } from '../game/teamplay.ts'
+import { focusOpening } from '../game/teamSupport.ts'
 
 const sources={model:'模型',cache:'缓存',local:'本地'}
 const directions=['引敌穿过巷心','一起攻击首领','靠近队友']
@@ -20,9 +22,16 @@ export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
   if(usage.pending)source+=(source?' · ':'')+'等待模型'
   let cue=order?directions[order.choice]:state.time?'留意首领预警':'开战后选战术'
   const locked=b.action==='windup' && (b.skill==='return' || b.progress>=ALLEY.lockAt)
+  const duty=assistTask(state,0)
   if(!b.hp && state.twin?.hp)cue='一起追击小鬼'
+  else if(duty?.ready)cue='拉绳打断追击'
+  else if(duty?.danger)cue='先离开血咒圈'
   else if(sandProtects(state,p))cue='准备一起集火'
   else if(b.action==='windup' && inSkillArea(b,p))cue='先离开预警区'
   else if(!isAreaSkill(b.skill) && (b.action==='pounce' || locked))cue='让开滑行路线'
+  else if(duty?.kind==='rope')cue='你守绳，留意追击'
+  else if(duty?.kind==='cover')cue='AI 守绳，留意血咒'
+  else if(mate.job==='healer' && mate.action==='castQ')cue='靠近队友的回春雾'
+  else if(focusOpening(state,0))cue='跟上队友，一起集火'
   return {task,source,cue,tokens:allyTokens(usage),active:!!order?.active}
 }

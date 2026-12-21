@@ -12,6 +12,7 @@ export const KITS: Record<Profession,Kit> = {
   ranger:   {attack:'吹箭', q:'藤网', e:'追踪箭', range:7, qCd:6, eCd:7, qCost:20, eCost:25},
   healer:   {attack:'草药弹', q:'回春雾', e:'叶盾', range:5, qCd:10, eCd:12, qCost:25, eCost:30},
 }
+export const RUN_SPEED=5.8
 export const CHARGE = {release:.66, radius:2.65, duration:.72} as const
 const shadeRange=6.5
 const companions: Record<Profession,Profession> = {

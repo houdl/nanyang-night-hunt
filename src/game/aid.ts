@@ -10,7 +10,7 @@ type Stage=2|3
 type Point={x:number,z:number}
 type Seat=0|1
 type Cast=Point & {seat:Seat,at:number,hitAt:number,resolved?:true,follow?:true}
-type AidEntry=PursuitEntry & {damage?:[number,number]}
+type AidEntry=PursuitEntry & {damage?:[number,number],interrupter?:Seat}
 type Guest=Point & {
   yaw:number,start:number,until:number,cast?:Cast,casts:number,firstSeat?:Seat,
   joint?:JointOrder,laidOil?:true
@@ -46,7 +46,9 @@ export function carryAidWounds(s:Battle,previous:Battle,advance:boolean) {
 
 function record(s:Battle,name:string,result:string,detail:string,damage?:[number,number]) {
   const a=s.aid!
-  a.log.push({stage:a.stage,time:s.time,name,result,detail,...(damage && {damage})})
+  const entry:AidEntry={stage:a.stage,time:s.time,name,result,detail,...(damage && {damage})}
+  a.log.push(entry)
+  return entry
 }
 
 export function dismissAid(s:Battle) {
@@ -194,7 +196,9 @@ export function updateAid(s:Battle,strike:Strike) {
     // 追击额外给一次团队反制窗口，直到伤害结算。消耗本次机会，不再重新起手。
     if(c.follow && !c.resolved && (s.alley?.sand || s.stilts?.light)) {
       delete g.cast
-      record(s,move,'追击中断',a.stage===2?'拉绳铺沙':'点亮引魂灯')
+      const entry=record(s,move,'追击中断',a.stage===2?'拉绳铺沙':'点亮引魂灯')
+      const action=s.events.find(e=>e.type===(a.stage===2?'sand':'lamp'))
+      if(action)entry.interrupter=action.seat??0
       return
     }
     if(s.time+1e-9<c.hitAt)return

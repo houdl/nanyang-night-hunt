@@ -49,7 +49,9 @@
 }
 .alley #aid-notice { --aid:#f5baff; background:linear-gradient(90deg,#542b62d9,#431f4c60) }
 #boss-feed #aid-notice.danger { --aid:#ffe5a5; background:linear-gradient(90deg,#9f3219e6,#791d10a6) }
-#aid-notice div { grid-column:1/-1; color:#fff3dc; font-weight:500 }
+#boss-feed #aid-notice.ready:not(.danger) { --aid:#ffdf92; background:linear-gradient(90deg,#774813eb,#592e0ab8) }
+#boss-feed:has(#aid-notice.ready:not([hidden])) ~ #pull-rope:enabled { outline:2px solid #ffdf92; outline-offset:3px }
+#aid-notice div { grid-column:1/-1; color:#fff3dc; font-weight:500; text-wrap:balance }
 .agent-feed ol { list-style:none; padding:0; margin:0 }
 .agent-feed li,.journal>div {
   display:grid; grid-template-columns:3.4em 1fr auto; align-items:center;
@@ -103,7 +105,9 @@
 }
 @media (max-width:610px) {
   .agent-feed,#ally:not([hidden]) ~ .agent-feed { top:calc(var(--top) + 185px); width:37vw }
-  #joint-plan:not([hidden]) ~ #aid-notice:not([hidden]) ~ ol li:nth-child(n+2) { display:none }
+  /* 竖屏的灯架按钮与右侧战报在同一高度。协同时优先留出机关、预警和用量。 */
+  #joint-plan:not([hidden]) ~ #aid-notice:not([hidden]) ~ ol,
+  #boss-feed:has(#aid-notice.ready:not([hidden])) .agent-note { display:none }
 }
 @media (max-width:490px),(min-width:611px) and (max-width:680px) {
   .agent-title i { display:none }

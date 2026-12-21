@@ -1,5 +1,8 @@
 import { allyInput, canLakeInteract, type AllyTactic, type Battle, type BattleInput, type Player } from './combat.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
+import { inAidArea } from './aid.ts'
+import { assistTask, type AssistTask } from './teamplay.ts'
+import type { JointPlan } from './pursuit.ts'
 import type { Profession } from './character'
 import type { ModelCall } from './agentUsage'
 import type { HauntMove } from './haunt.ts'
@@ -7,19 +10,37 @@ import type { HauntMove } from './haunt.ts'
 export const allyTactics=['守绳','集火','支援'] as const
 export const lakeAllyTactics=['游走','集火','支援'] as const
 export const stiltAllyTactics=['引魂','集火','支援'] as const
+type AidRole=AssistTask['kind']|null
+type AllyAid={
+  plan:JointPlan|null,target:'self'|'mate'|null,follow:boolean,
+  role:AidRole,mateRole:AidRole,ready:boolean,danger:boolean,mateDanger:boolean
+}
 export type AllyObservation={
   job:Profession, mate:Profession, hp:number, allyHp:number, gap:number, mateGap:number,
   hits:number, hurt:number, weak:boolean, rage:boolean, targeted:boolean
 } & (
-  {stage:2, ropeCd:number, slips:number, sand:boolean, move:'idle'|'slide'|'rush'|'return'|'spin'|'jets'} |
+  {stage:2, aid?:AllyAid, ropeCd:number, slips:number, sand:boolean, move:'idle'|'slide'|'rush'|'return'|'spin'|'jets'} |
   {stage:4, cycle:number, broken:number, phase:'hunt'|'dive'|'rage'|'finish'} |
-  {stage:3, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed', move:HauntMove|'idle', aimed:boolean, lit:boolean}
+  {stage:3, aid?:AllyAid, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed', move:HauntMove|'idle', aimed:boolean, lit:boolean}
 )
 
 const cap=(n:number)=>Math.min(99,Math.round(n))
 const hp=(p:Player)=>Math.ceil(100*p.hp/p.maxHp)
 const lowHp=(p:Player)=>p.hp/p.maxHp<=AGENT_CONFIG.urgentHpRatio
 const counters=()=>({hits:0,hurt:0,slips:0})
+
+// 用相对席位描述分工。预警锁定起手位置，实际处于危险区的可能是另一人。
+function aidObservation(s:Battle,seat:0|1,p:Player,mate:Player):{aid?:AllyAid} {
+  const guest=s.aid?.guest
+  if(!guest || s.time>=guest.until)return {}
+  const cast=guest.cast && !guest.cast.resolved && guest.cast.hitAt>s.time ? guest.cast : undefined
+  const task=assistTask(s,seat), other=assistTask(s,seat===0?1:0)
+  return {aid:{
+    plan:guest.joint?.plan??null,target:!cast ? null : cast.seat===seat ? 'self':'mate',
+    follow:!!cast?.follow,role:task?.kind??null,mateRole:other?.kind??null,ready:!!task?.ready,
+    danger:task?.danger??(!!cast && inAidArea(s,p)),mateDanger:other?.danger??(!!cast && inAidArea(s,mate)),
+  }}
+}
 
 // 真人接管立即撤销请求。同一局再次托管时，重新观察两秒并保留上次询问的时间。
 export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
@@ -44,7 +65,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
 
   async function ask(s:Battle,p:Player,mate:Player,data:AllyObservation) {
     if(!plan)return
-    const now=s.time
+    const now=s.time, guest=s.aid?.guest
     lastRequest=now
     const call=pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
@@ -58,6 +79,9 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       const choice=await plan(data,call.signal,r=>{cached=r.source==='cache'})
       if(call.signal.aborted || s!==battle || actor!==p || s.status!=='playing' ||
         !s.boss.hp || !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
+      if(guest!==s.aid?.guest || guest && s.time>=guest.until)return
+      if(data.stage!==4 && data.aid?.follow &&
+        (!guest?.cast?.follow || guest.cast.resolved || guest.cast.hitAt<=s.time))return
       if(data.stage===3 && (s.stilts?.cycle!==data.cycle || s.stilts.phase!==data.phase))return
       if(data.stage===4 && (s.lake?.cycle!==data.cycle || s.lake.phase!==data.phase))return
       p.allyTactic={choice,source:cached?'cache':'model',active:false,until:s.time+9}
@@ -108,10 +132,10 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       }
       if(lake)void ask(s,p,mate,{...common,stage:4,cycle:cap(lake.cycle),phase:lake.phase,
         broken:lake.broken.length})
-      else if(stilts)void ask(s,p,mate,{...common,stage:3,cycle:cap(stilts.cycle),phase:stilts.phase,
+      else if(stilts)void ask(s,p,mate,{...common,...aidObservation(s,seat,p,mate),stage:3,cycle:cap(stilts.cycle),phase:stilts.phase,
         move:stilts.cast?.move??'idle',aimed:stilts.cast?.target===seat,lit:!!stilts.light,
         lampGap:cap(Math.hypot(stilts.lamp.x-p.x,stilts.lamp.z-p.z)),targeted:stilts.marked===seat})
-      else if(alley)void ask(s,p,mate,{...common,stage:2,ropeCd:Math.ceil(alley.cooldown),
+      else if(alley)void ask(s,p,mate,{...common,...aidObservation(s,seat,p,mate),stage:2,ropeCd:Math.ceil(alley.cooldown),
         slips:cap(stats.slips),sand:alley.sand>0,move})
       stats=counters()
     }

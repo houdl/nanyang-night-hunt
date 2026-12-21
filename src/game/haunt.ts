@@ -159,7 +159,8 @@ function chaseFires(s:Battle,c:HauntCast,dt:number,fx:Effects){
       return false
     }
     if(gap(f,p)>HAUNT.fireRadius)return true
-    if(p.action!=='dodge'){
+    if(p.action==='dodge')fx.emit(s,p,{type:'evade',target:'player'},b)
+    else {
       c.hurt=true
       fx.hurt(s,p,hauntAttacks.wisps.damage,b)
     }
@@ -199,7 +200,8 @@ export function stepHaunt(s:Battle,dt:number,fx:Effects) {
     return true
   }
   const hit=(victim:Player)=>{
-    if(!victim.hp || s.status!=='playing' || victim.action==='dodge')return
+    if(!victim.hp || s.status!=='playing')return
+    if(victim.action==='dodge')return fx.emit(s,victim,{type:'evade',target:'player'},b)
     c.hurt=true
     fx.hurt(s,victim,spec.damage,b)
   }

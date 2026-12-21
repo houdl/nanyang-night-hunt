@@ -58,6 +58,8 @@ const stiltAllyMetrics=['gap','mateGap','hits','hurt','cycle','lampGap']
 const stiltAllyFlags=['weak','rage','targeted']
 const stiltAllyFields=['stage','job','mate','hp','allyHp',...stiltAllyMetrics,...stiltAllyFlags,'phase']
 const hauntAllyFields=[...stiltAllyFields,'move','aimed','lit']
+const allyAidFields=['plan','target','follow','role','mateRole','ready','danger','mateDanger']
+const allyRoles={rope:'拉绳铺沙',lamp:'点亮引魂灯',lure:'引开飞头',evade:'避开预警',cover:'掩护搭档'}
 const lakeAllyMetrics=['gap','mateGap','hits','hurt','cycle','broken']
 const lakeAllyFields=['stage','job','mate','hp','allyHp',...lakeAllyMetrics,...stiltAllyFlags,'phase']
 const lakePhases=['hunt','dive','rage','finish']
@@ -142,11 +144,24 @@ function allyKeys(input) {
   return allyFields
 }
 
+function validAllyAid({stage,aid}) {
+  if(!aid || stage===4 || Object.keys(aid).length!==allyAidFields.length ||
+    !allyAidFields.every(k=>Object.hasOwn(aid,k)))return false
+  const roles=stage===2 ? [null,'rope','evade','cover'] : [null,'lamp','lure','evade','cover']
+  const {plan,target,follow,role,mateRole,ready,danger,mateDanger}=aid
+  return (plan===null || typeof plan==='string' && Object.hasOwn(jointPlans,plan)) &&
+    [null,'self','mate'].includes(target) && roles.includes(role) && roles.includes(mateRole) &&
+    [follow,ready,danger,mateDanger].every(v=>typeof v==='boolean') &&
+    (target!==null || !(follow || danger || mateDanger)) && (plan!==null || !follow && !role && !mateRole) &&
+    (!ready || follow && (role==='rope' || role==='lamp'))
+}
+
 function validAlly(input) {
   if(!input || ![2,3,4].includes(input.stage))return false
   const lake=input.stage===4, stilts=input.stage===3
-  const fields=allyKeys(input)
-  if(Object.keys(input).length!==fields.length || !fields.every(k=>Object.hasOwn(input,k)))return false
+  const fields=allyKeys(input), aid=Object.hasOwn(input,'aid')
+  if(Object.keys(input).length!==fields.length+(aid?1:0) || !fields.every(k=>Object.hasOwn(input,k)) ||
+    (aid && !validAllyAid(input)))return false
   if(fields===hauntAllyFields && (typeof input.lit!=='boolean' || typeof input.aimed!=='boolean' ||
     (input.move==='idle' ? input.aimed : input.phase!=='hunt' || !hauntMove(input.move))))return false
   return [input.job,input.mate].every(job=>professions.some(p=>p.id===job)) &&
@@ -235,7 +250,15 @@ function allyPrompt(o) {
     被锁定:o.targeted,距龙首米数:o.gap,队友距离米数:o.mateGap,巨龙狂暴:o.rage,真人命中:o.hits,真人受击:o.hurt,
     choices:lakeAllyTactics.map((战术,id)=>({id,战术})),
   }
+  const a=o.aid
+  const cooperation=a ? {援军应对:{
+    援军:aidName(o.stage),敌方配合:a.plan && jointName(o.stage,a.plan),
+    预警目标:a.target==='self'?'自己':a.target==='mate'?'真人':null,追击中:a.follow,
+    自己在预警内:a.danger,真人在预警内:a.mateDanger,
+    自己分工:allyRoles[a.role]??null,真人分工:allyRoles[a.mateRole]??null,自己可立即打断追击:a.ready,
+  }} : {}
   if(o.stage===3)return {
+    ...cooperation,
     真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
     轮次:o.cycle,阶段:{hunt:'离体追击',return:'回返',exposed:'合体失衡'}[o.phase],
     自己有月印:o.targeted,自己距灯米数:o.lampGap,自己距首领米数:o.gap,队友距离米数:o.mateGap,
@@ -244,6 +267,7 @@ function allyPrompt(o) {
     choices:stiltAllyTactics.map((战术,id)=>({id,战术})),
   }
   return {
+    ...cooperation,
     队伍:{真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
       自己距首领米数:o.gap,自己距真人米数:o.mateGap},
     最近数秒:{真人命中:o.hits,真人受击:o.hurt,引滑截停:o.slips},
@@ -322,7 +346,7 @@ function bossPrompt(o) {
 }
 
 // 只接受实际报告的计数。没有明细时不反推，有完整明细时可直接相加。
-function tokenUsage(usage) {
+function tokenUsage(usage,model) {
   const valid=n=>Number.isSafeInteger(n) && n>=0
   const input=[usage?.prompt_tokens,usage?.input_tokens].find(valid)
   const output=[usage?.completion_tokens,usage?.output_tokens].find(valid)
@@ -331,6 +355,12 @@ function tokenUsage(usage) {
   if(valid(input)) tokens.input=input
   if(valid(output)) tokens.output=output
   if(valid(total)) tokens.total=total
+  // 公开价每百万输入 1 元、输出 4 元。以百万分之一元累计，未计网关差价与缓存优惠。
+  // https://minimax.cn/blog/minimax-m31f
+  if(model?.toLowerCase()==='minimax-m3.1-flash' && (valid(input) || valid(output))) {
+    const cost=(input??0)+4*(output??0)
+    if(valid(cost))tokens.costMicros=cost
+  }
   return tokens
 }
 
@@ -381,6 +411,10 @@ async function choose(model,encounter,send) {
     task=stage===4 ? '你是珍尼湖的 AI 队友。找浪墙缺口并挣断雷链，优先击鳞、识破真身和协力打断灭世，巨龙收招时集火龙首，搭档危急时支援。只选战术编号。' :
       stage===3 ? '你是高脚屋的 AI 队友。有月印则引开飞头，否则尽快点灯。搭档被缠或低血时支援，血祭及合体时集火。游戏实时处理割丝、连闪、背身避视、夜行避险、躲行尸和引鬼火。只选战术编号。' :
       '你是南洋夜狩第二关的 AI 队友。role 是你的职业。根据两人的血量、距离、职业与战况选择下一段战术。真人血量低或频繁受击时优先支援，首领露出破绽时配合集火。首领滑行且场上有沙或即将能铺沙时可守绳，旋刃和油浪无法用沙截停。只选战术编号，走位、闪避、铺沙和技能时机由游戏实时决定。'
+    if(encounter.aid) {
+      task+=stage===2 ? '自己负责拉绳时选守绳，铺沙可打断血咒追击。' : '选引魂配合点灯，点灯可打断潮息追击。真人被血丝缠住时优先支援割丝。'
+      task+='常规预警靠走位躲避。真人负责机关时让出路线，搭档受伤时支援掩护。安全且主将露出破绽时，与真人同步集火主将，伤害会反噬援军。实时避险和救援优先于战术建议。'
+    }
   } else {
     context=bossPrompt(encounter)
     task='你是南洋夜狩的首领战术助手。结合目标玩家的职业、移动、距离和各套连招的命中记录，选择下一套最有机会命中的连招。'
@@ -408,7 +442,7 @@ async function choose(model,encounter,send) {
   })
   const result=await response.json()
   const choice=response.ok ? readChoice(result?.choices?.[0]) : undefined
-  return {choice:binary && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage)}
+  return {choice:binary && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage,model.model)}
 }
 
 // 只有第一次请求计入用量。后续缓存命中，包括正在等待同一响应的请求，都不重复计数。
@@ -454,7 +488,8 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     return run(id,input,60000,signal,onUsage)
   }
   plan.ally=(input,signal,onUsage)=>{
-    const id=validAlly(input) && ['ally',...allyKeys(input).map(k=>input[k])].join('/')
+    const id=validAlly(input) && ['ally',...allyKeys(input).map(k=>input[k]),
+      ...(input.aid ? allyAidFields.map(k=>input.aid[k]) : [])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.pursuit=(input,signal,onUsage)=>{
@@ -484,7 +519,7 @@ export function petMiddleware(plan,funnelHost,origins) {
     ['/api/pet/order',[validOrder,plan.order,320]],
     ['/api/boss/order',[validBoss,plan.boss,320]],
     ['/api/boss/pursuit',[validPursuit,plan.pursuit,448]],
-    ['/api/ally/order',[validAlly,plan.ally]],
+    ['/api/ally/order',[validAlly,plan.ally,384]],
   ])
   return async function(req,res,next) {
     const route=routes.get(req.url)
@@ -494,7 +529,8 @@ export function petMiddleware(plan,funnelHost,origins) {
     if(!allowedOrigin(req,funnelHost,origins)) return end(403)
     if(req.method!=='POST') return end(405)
     if(req.headers['content-type']?.split(';')[0]!=='application/json') return end(415)
-    if(Number(req.headers['content-length'])>maxBytes) return end(413)
+    const length=Number(req.headers['content-length'])
+    if(length>maxBytes) return end(413)
     res.setHeader('Cache-Control','no-store')
     try {
       let raw='',size=0
@@ -504,6 +540,8 @@ export function petMiddleware(plan,funnelHost,origins) {
         raw+=chunk
       }
       const input=JSON.parse(raw)
+      // 仅援军在场时的队友摘要需要扩容，旧版与珍尼湖仍限 256 字节。
+      if(valid===validAlly && !input?.aid && (length>256 || size>256))return end(413)
       if(!input || !valid(input))return end(400)
       const choice=await decide(input,undefined,usage=>res.setHeader('X-Agent-Usage',JSON.stringify(usage)))
       if(choice===undefined) return end(204)

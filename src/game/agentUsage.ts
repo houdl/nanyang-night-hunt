@@ -1,9 +1,10 @@
 type Source='model'|'cache'|'off'|'limit'|'error'
-export type UsageReceipt={source:Source,input?:number,output?:number,total?:number}
+export type UsageReceipt={source:Source,input?:number,output?:number,total?:number,costMicros?:number}
 export type ModelCall<T>=(data:T,signal:AbortSignal,receipt?:(usage:UsageReceipt)=>void)=>Promise<number|undefined>
 export type UsageBucket={
   input:number,output:number,total:number,partial:boolean,unknown:boolean,
   pending:number,cache:number,calls:number,last?:Source
+  costMicros?:number|null
 }
 export type AgentUsage=Record<'pet'|'boss'|'hint'|'ally',UsageBucket>
 const bucket=():UsageBucket=>({input:0,output:0,total:0,partial:false,unknown:false,pending:0,cache:0,calls:0})
@@ -28,6 +29,11 @@ export function recordUsage(part:UsageBucket,receipt:UsageReceipt) {
   const {input,output,total}=receipt
   if(valid(input))part.input+=input
   if(valid(output))part.output+=output
+  // 缺少价格的明细不能按零元累计。纯总量回执只标记明细缺失，保留其他可估算的费用。
+  if(valid(input)||valid(output)) {
+    const cost=receipt.costMicros
+    part.costMicros=part.costMicros!==null && valid(cost) ? (part.costMicros??0)+cost : null
+  }
   if(!valid(input)||!valid(output))part.partial=true
   if(valid(total))part.total+=total
   else if(valid(input) && valid(output))part.total+=input+output

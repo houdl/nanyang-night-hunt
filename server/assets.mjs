@@ -6,7 +6,7 @@ function boot(entry, style) {
     return new Promise(resolve => {
       const link = document.createElement('link')
       if (rel === 'modulepreload' && !link.relList.supports(rel)) return resolve(asset.path)
-      if (rel === 'stylesheet') link.setAttribute('blocking', 'render')
+      // 下方会等待样式加载再启动游戏，下载期间允许先绘制内联加载画面。
       link.rel = rel
       link.crossOrigin = 'anonymous'
       link.integrity = asset.integrity

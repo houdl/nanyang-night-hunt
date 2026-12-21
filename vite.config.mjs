@@ -22,6 +22,18 @@ export default defineConfig(({ mode }) => {
       name: 'night-hunt-rooms',
       configureServer: connect,
       configurePreviewServer: connect,
+    }, {
+      name: 'paint-loading-screen-first',
+      apply: 'build',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html) {
+          // Vite 会把合并后的样式表提升到 head。保持内联首屏在它之前，弱网下也能先看见月夜。
+          const link = html.match(/<link rel="stylesheet"[^>]*>/)?.[0]
+          if (!link || !html.includes('<main inert>')) return html
+          return html.replace(link, '').replace('<main inert>', link + '\n    <main inert>')
+        },
+      },
     }],
   }
 })

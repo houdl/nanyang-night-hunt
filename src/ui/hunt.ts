@@ -1,7 +1,8 @@
 import type { GameAudio } from '../audio/gameAudio'
-import { ALLEY, KITS, bosses, canPullSand, companionFor, createAlleyBattle, createStiltBattle, createLakeBattle, createBattle, inOil, inSkillArea, isAreaSkill, nearRope, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
+import { ALLEY, canPullSand, inOil, nearestRope, nearRope } from '../game/alley'
+import { KITS, bosses, companionFor, createAlleyBattle, createStiltBattle, createLakeBattle, createBattle, inSkillArea, isAreaSkill, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
 import type { Battle, BattleEvent, Player } from '../game/combat'
-import { tweenBattle } from '../game/duo'
+import { duoTiming } from './duoTiming'
 import type { Party } from '../game/duo'
 import { cleared, previousStage, markCleared, recordWin, type Stage } from '../game/progress'
 import { agentUsage, carryUsage, metered, requestChoice } from '../game/agentUsage'
@@ -19,7 +20,7 @@ import { createPetGuide, requestHint } from '../game/pet'
 import { petDirector, requestPetOrder } from '../game/petDirector'
 import { browserLedger, petLedger } from '../game/petExperience'
 import { petNames } from '../game/petPlans'
-import { kindOfPet, petSkills } from '../game/petCombat'
+import { kindOfPet } from '../game/petCombat'
 import { appearance, defaultCharacter, getProfession, palettes } from '../game/character'
 import { createArena } from '../scene/arena.js'
 import { INTRO } from '../scene/opening.js'
@@ -31,6 +32,10 @@ import { enemyBars, enemyTitle, guardHint } from './enemies'
 import { controls } from './controls'
 import { actionList, guide, rangeHint, symbols } from './skills'
 import { battleClock as clock } from './battleClock.ts'
+import { createRecap, petReviewLines } from './recap'
+import { showLoading } from './loading'
+import { nightRoute } from '../game/nightRoute'
+import './recap.css'
 import layout from './hunt.html?raw'
 
 type Outfit = ReturnType<typeof appearance>
@@ -40,7 +45,14 @@ function blocksRetreat(enemy:Battle['boss']) {
   return enemy.skill==='blink' && (enemy.toyol?.response==='retreat' || enemy.toyol?.ambush?.step===1)
 }
 
-export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1, pursuit:boolean|Battle=false, prior?:Battle) {
+// 联机从收到首包到绑定房间回调必须同步完成。mountHunt 返回时已提交首帧。
+export function enterHunt(...args:Parameters<typeof mountHunt>) {
+  const stage=args[4]??1
+  const finish=showLoading('正在进入'+nightRoute[stage-1].name)
+  try { mountHunt(...args) } finally { finish() }
+}
+
+function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1, pursuit:boolean|Battle=false, prior?:Battle) {
   const party = duo?.party
   const alley=stage===2, stilts=stage===3, lake=stage===4
   const hasPartner=stage!==1
@@ -157,13 +169,15 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   const sequence = prologue(root, sound, skip,job,alley,!!state.twin,stilts,lake)
   let meter=(state.agentUsage??=agentUsage())
-  const agents=createAgentHud(root,state,party?.seat)
+  const agents=createAgentHud(root,state,party?.seat,touch)
+  const recap=createRecap(root,party?.seat)
   if(!party && (state.pursuit?.log.length || state.entryWounds))agents.observe(state)
   const petKind=agents.kind
   const report=byId('tour-report')
   function refreshUsage() {
     if(!curtain.hidden) {
       agents.review(meter)
+      recap.refresh(state,meter)
       if(!report.hidden)lakeReport(report,state,party?.seat??0,meter)
     }
   }
@@ -187,7 +201,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const burst = byId('burst-label')
   const lead = actionButton(tips.melee?'dash':'attack')
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
-  let round = party?.room.round, previous=state, received=0, closed=''
+  const timing=duoTiming()
+  let round=party?.room.round, closed='', disconnected=false
   const sync=byId('sync-status')
   const retry=byId('retry') as HTMLButtonElement
   const allowsAI=()=>alley && !(linked && party?.room.phase==='intro')
@@ -263,7 +278,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const mechanism=lake?lakeHud:stilts?stiltHud:undefined
   const updateRoles=mechanism?.(root,arena,!!party,touch)
   const oilPenalty='油污 · 步速 −'+Math.round((1-ALLEY.oilSpeed)*100)+'%\n'
-  function alleyHud(ready:boolean) {
+  function alleyHud(ready:boolean,assist?:string) {
     const {player:p,boss:b,alley:a}=state
     if(!a) return
     const advice=allyOrder(state,meter.ally,!party || (allowsAI() && party.online && !party.room.connected[1-party.seat]))
@@ -281,8 +296,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const side=p.dodgeCd?'横移':tips.dodge
     const close=nearRope(p)
     const canPull=canPullSand(state,p)
-    const target={x:(p.x<0?-1:1)*ALLEY.ropeX,z:ALLEY.ropeZ}
-    const [x,y]=arena.project(target,1.4)
+    const [x,y]=arena.project(nearestRope(p),1.4)
     const px=Math.min(field.clientWidth-66,Math.max(66,x))
     const py=Math.min(field.clientHeight*.7,Math.max(field.clientHeight*.25,y))
     pull.hidden=!b.hp || p.hp<=0 || phase==='ending' || !Number.isFinite(px+py) ||
@@ -320,6 +334,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     else if(isAreaSkill(b.skill) && b.action==='pounce') text='趁收招，'+tips.hold
     else if(b.action==='pounce') text=b.frenzy?'避开滑行，接下来是旋刃':'横移避开滑行路线'
     else if(wind && locked && aimed) text='滑道锁定，'+defend(p)
+    else if(assist) text=assist
     else if(a.pools?.length && canPull) text=tips.sand+'，清除油污'
     else if(wind && canPull) text=touch?'拉绳铺沙，截断滑行':'按 F 拉绳，让它滑进沙地'
     else if(a.sand) text=aimed?'引它穿过中央沙地':'队友引敌，等它滑倒再进攻'
@@ -340,7 +355,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     showEnemies(state,foes,target)
     set(reach,phase==='active' && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
     const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
-    agents.render(state,meter,tip)
+    const assist=agents.render(state,meter,tip)
     if (state.partner) {
       const mate=state.partner
       life(mate,allyHp,allyShield)
@@ -357,8 +372,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       button.dataset.cd=left>0 ? left.toFixed(1) : ''
       button.classList.toggle('empty',p.energy<cost)
     }
-    if(updateRoles) return updateRoles(state,meter.ally,phase,attackHint(p,b))
-    if(alley) return alleyHud(phase==='ready')
+    if(updateRoles) return updateRoles(state,meter.ally,phase,attackHint(p,b),assist)
+    if(alley) return alleyHud(phase==='ready',assist)
     const loading = b.action==='windup'
     const flee = b.action==='flee'
     const weak = b.action==='stunned'
@@ -539,25 +554,14 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   window.addEventListener('keydown',shortcut,true)
   function showLessons() {
-    agents.review(meter)
+    refreshUsage()
     const lessons=byId('pet-lessons')
-    const {petStats,petReviews}=state.player
-    const lines:string[]=[]
-    if(petStats) {
-      lines.push('出击 '+petStats.casts+' 次　经验 +'+petStats.hits+'　AI 指挥 '+petStats.agent+' 次')
-      for(const r of petReviews??[]) {
-        const result=r.used?'已执行':'未执行'
-        lines.push('AI 建议「'+petSkills[r.move].name+'」 · '+result,
-          '你移动 '+r.walk+' 米，命中 '+r.strikes+' 次　首领移动 '+r.chase+' 米，出招 '+r.threats+' 次')
-      }
-    }
-    if(petGuide.learned.length) lines.push('本局新领悟',...petGuide.learned)
+    const lines=petReviewLines(state.player,petGuide.learned,paused)
     lessons.hidden=!lines.length
     lessons.textContent=petNames[petKind]+' · '+lines.join('\n')
   }
   function dialog(isPause: boolean) {
     if(!isPause) petGuide.cancel()
-    showLessons()
     burst.hidden=true
     const win=state.status==='won'
     curtain.hidden=false
@@ -569,7 +573,6 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('retry').hidden=isPause
     nextStage.hidden=isPause || !win || lake
     report.hidden=isPause || !lake || !win
-    if(!report.hidden)lakeReport(report,state,party?.seat??0,meter)
     retry.classList.toggle('primary',nextStage.hidden)
     if(!isPause && win && !practice && (!linked || alley)) markCleared(stage)
     byId('result').textContent=isPause?(party?'协战菜单':'暂歇片刻'):
@@ -609,7 +612,10 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
     const woundNote=aidResult(state)
     if(!isPause && !closed && woundNote)byId('result-note').append(woundNote)
-    byId(isPause?'resume':!nextStage.hidden?'next-stage':'retry').focus()
+    recap.show(state,isPause,petGuide.learned,best)
+    showLessons()
+    curtain.scrollTop=0
+    byId(closed?'return':isPause?'resume':!nextStage.hidden?'next-stage':'retry').focus({preventScroll:true})
   }
   function continuePlay(){
     curtain.hidden=true
@@ -636,8 +642,10 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     root.classList.remove('finale')
     sound.scene(place,'ready')
     if(!party)startTourStage(next,state)
-    state=previous=next
-    received=performance.now()
+    state=next
+    timing.reset()
+    if(party)timing.receive(next,performance.now())
+    best=null
     slowUntil=lag=elapsed=until=reachUntil=0
     reachEvent=undefined
     petGuide.reset()
@@ -728,7 +736,12 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       room.phase==='intro' && phase==='ready' ? '等待队友看完开场…' : ''
     sync.hidden=!waiting || !!closed
     set(sync,waiting)
-    if (!online()) controller.reset()
+    // 断线和恢复时都清掉积攒的按键，重连首包直接回到服务器的位置。
+    if (!online() || disconnected) {
+      controller.reset()
+      timing.reset()
+      disconnected=!online()
+    }
     if (!curtain.hidden) {
       if (closed) {
         byId('result-note').textContent=closed
@@ -767,11 +780,10 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       updateParty()
       return
     }
-    previous=state
+    timing.receive(next,performance.now())
     state=next
     trackProgress()
     meter=next.agentUsage??meter
-    received=performance.now()
     if (party.room.phase==='active' || party.room.phase==='settled') sound.frame(state,controller.yaw)
     director.observe(state)
     agents.observe(state)
@@ -817,12 +829,8 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     controller.turn(dt)
     if (party) {
       // 服务端统一推进世界。客户端只提交意图，帧率不影响移动或攻击频率。
-      lag+=dt
-      if (lag>=1/30 && online() && state.player.hp &&
-          (party.room.phase==='ready'||party.room.phase==='active')) {
-        lag=0
-        party.send('input',controller.read())
-      }
+      const canSend=online() && state.player.hp>0 && (party.room.phase==='ready'||party.room.phase==='active')
+      if(timing.input(dt,canSend))party.send('input',controller.read())
     } else lag+=step
     while(!party && lag>=pace && phase!=='ending'){
       const {action, progress}=state.player
@@ -856,7 +864,7 @@ export function enterHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       const mate=partner && {x:partner.x-target.x,z:partner.z-target.z}
       if(state.lake?.move!=='mirror')controller.frameMelee(actor.x-target.x,actor.z-target.z,dt,mate)
     }
-    const visual=party ? tweenBattle(previous,state,(now-received)/50) : state
+    const visual=party ? timing.visual(state,now) : state
     arena.draw(visual,controller.yaw,elapsed,dt,phase)
     updateHud()
     if (phase==='ending' && elapsed>=endTime) {

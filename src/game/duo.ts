@@ -57,6 +57,7 @@ export function fromMySeat(state: Battle, seat: Seat) {
     if(guest?.firstSeat!==undefined)guest.firstSeat=swap(guest.firstSeat)
     for(const entry of state.aid?.log??[]) {
       if(entry.damage)entry.damage=[entry.damage[1],entry.damage[0]]
+      if(entry.interrupter!==undefined)entry.interrupter=swap(entry.interrupter)
     }
     if (state.stilts) {
       state.stilts.marked=swap(state.stilts.marked)!

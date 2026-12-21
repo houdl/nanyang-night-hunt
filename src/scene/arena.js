@@ -34,6 +34,8 @@ const flat = (color, opacity=1) => new T.MeshBasicMaterial({
 })
 function floor(group, geometry, color, y, opacity) {
   const mesh = new T.Mesh(geometry,flat(color,opacity))
+  // 平面没有需要排序的前后两层，让双面预警只绘制一次。立体光柱仍保留双遍。
+  mesh.material.forceSinglePass=true
   mesh.rotation.x = -PI/2
   mesh.position.y = y
   group.add(mesh)
@@ -143,6 +145,7 @@ function playerEffects(scene, partner=false) {
     gem.name='partnerMarker'
     const edge = new T.Mesh(new T.RingGeometry(.145,.21,4),flat(0x332012))
     const face = new T.Mesh(new T.CircleGeometry(.15,4),flat(gold))
+    edge.material.forceSinglePass=face.material.forceSinglePass=true
     edge.material.depthTest=face.material.depthTest=false
     edge.renderOrder=20
     face.renderOrder=21
@@ -254,6 +257,7 @@ function targetMarker(scene,reduced) {
   const tag=new T.Mesh(new T.CircleGeometry(.153,3,PI/6),flat(gold))
   const edge=new T.Mesh(new T.RingGeometry(.149,.191,3,1,PI/6),flat(0x21102d))
   tag.name='bossTarget'
+  tag.material.forceSinglePass=edge.material.forceSinglePass=true
   tag.renderOrder=edge.renderOrder=21
   tag.material.depthTest=edge.material.depthTest=false
   tag.add(edge)

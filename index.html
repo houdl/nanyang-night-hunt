@@ -6,10 +6,138 @@
     <meta name="theme-color" content="#061821">
     <title>南洋夜狩 · 角色创建</title>
     <link rel="icon" href="/emblem.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/src/style.css">
+    <style>
+      /* 首屏独立于游戏脚本、字体和图片。 */
+      #game-loading {
+        position:fixed; inset:0; z-index:10000; overflow:hidden; text-align:center;
+        background:radial-gradient(ellipse 68% 58% at 50% 28%,#306365 0%,#0b303e 50%,#03121e 100%);
+        color:#ffebba; font-family:"Songti SC","Noto Serif SC",SimSun,serif;
+        transition:opacity .18s,display .18s allow-discrete;
+      }
+      #game-loading[hidden] { opacity:0; pointer-events:none; display:none!important }
+      #game-loading svg {
+        position:absolute; top:0; left:50%; width:210vh; width:210dvh; height:100%;
+        transform:translateX(-50%); stroke:none; fill:none;
+        mask-image:linear-gradient(to right,transparent,#000 18%,#000 82%,transparent);
+      }
+      #game-loading .night-title { position:absolute; inset:48% 0 auto; margin:auto }
+      #game-loading strong {
+        display:block; font-size:clamp(36px,9vmin,82px); line-height:1.2; letter-spacing:.18em;
+        text-indent:.18em; text-shadow:0 4px 16px #001320;
+      }
+      #game-loading small {
+        display:block; font:clamp(11px,1.75vmin,16px) Georgia,serif;
+        letter-spacing:.3em; text-indent:.3em; color:#e9c585; margin-top:1.2vh;
+      }
+      #game-loading .night-light {
+        display:block; width:min(60vw,270px); height:1px; margin:5vh auto 3vh;
+        background:linear-gradient(90deg,transparent,#d5b276,transparent);
+      }
+      #game-loading .night-light:after {
+        display:block; content:""; margin:auto; width:8px; height:8px; background:#ffdc95;
+        transform:translateY(-4px) rotate(45deg); box-shadow:0 0 12px #efae47;
+        outline:1px solid #d2ae6d; outline-offset:3px;
+      }
+      #loading-message { font:clamp(14px,2.1vmin,19px)/1.6 "PingFang SC","Microsoft YaHei",sans-serif; letter-spacing:.12em }
+      #loading-retry {
+        font:600 16px/1.2 "PingFang SC","Microsoft YaHei",sans-serif; margin:2vh auto 0; padding:12px 32px; border:1px solid #ffe4a5;
+        color:#37230f; background:#e8c27e; letter-spacing:.15em; cursor:pointer;
+      }
+      @media (prefers-reduced-motion:no-preference) {
+        #game-loading:not([hidden]) .night-light:after { animation:night-pulse 1.6s ease-in-out infinite alternate }
+        #game-loading:not([hidden]) .night-flies { animation:night-drift 4s ease-in-out infinite alternate }
+      }
+      @keyframes night-pulse { from { opacity:.42 } to { opacity:1 } }
+      @keyframes night-drift { from { transform:translateY(4px); opacity:.38 } to { transform:translateY(-8px); opacity:1 } }
+      @media (prefers-reduced-motion:reduce) { #game-loading { transition:none } }
+      @media (max-height:410px) {
+        #game-loading .night-title { top:45% }
+        #game-loading .night-light { margin:4vh auto 2.5vh }
+        #loading-retry { padding:8px 24px }
+      }
+    </style>
   </head>
   <body>
-    <main>
+    <div id="game-loading">
+      <svg viewBox="-840 0 1680 800" aria-hidden="true">
+        <defs>
+          <linearGradient id="night-moon" x2="0" y2="1">
+            <stop stop-color="#fff3c9"/><stop offset="1" stop-color="#edb765"/>
+          </linearGradient>
+          <linearGradient id="night-lake" x2="0" y2="1">
+            <stop stop-color="#1b484e"/><stop offset=".26" stop-color="#062333"/><stop offset="1" stop-color="#020e18"/>
+          </linearGradient>
+          <radialGradient id="night-glow"><stop stop-color="#ffe4a9" stop-opacity=".42"/><stop offset="1" stop-color="#e1ba6a" stop-opacity="0"/></radialGradient>
+          <g id="night-hut">
+            <path fill="#051924" d="M-45-29-8-57 13-48 27-45 46-29 36-29 36-8 41-8 41-4 33-4 33 7 30 7 30-4 3-4 3 9 0 9 0-4-26-4-26 7-29 7-29-4-37-4-37-8-34-8-34-29Z"/>
+            <path fill="#12404b" d="M-8-57 13-48 27-45 46-29 21-29Z"/>
+            <path fill="#ffce72" d="M-22-24h5v9h-5zM-12-24h5v9h-5zM12-24h4v9h-4zM21-24h4v9h-4z"/>
+          </g>
+          <path id="night-palm" fill="#041921" d="M5 0Q8-45-13-96L-27-72-28-84-43-62-37-89-21-100-35-98-32-103-65-96-45-112-22-109-32-122-32-116-52-138-27-132-11-112 7-132 29-138 8-118 6-124-2-109 27-115 52-93 26-101 27-95 0-102 16-89 20-62 6-83 4-76-7-94Q19-36 15 0Z"/>
+        </defs>
+        <circle cy="193" r="220" fill="url(#night-glow)"/>
+        <circle cy="193" r="98" stroke="#ffda89" stroke-width=".8" opacity=".5"/>
+        <circle cy="193" r="90" fill="url(#night-moon)"/>
+        <path fill="#fff5ca" opacity=".42" d="M-83 158-35 122-4 103 39 113 1 124-20 160-53 170Z"/>
+        <g transform="translate(-27 150)" fill="#704220" fill-rule="evenodd">
+          <path d="M27 0 37 14 27 29 17 14Zm0 7-5 7 5 7 5-7ZM3 10q15 6 22 25v17Q6 45 0 23l10 9-5-11 13 12ZM7 34l13 13-3-8Z"/>
+          <path transform="translate(54)scale(-1 1)" d="M3 10q15 6 22 25v17Q6 45 0 23l10 9-5-11 13 12ZM7 34l13 13-3-8Z"/>
+          <path d="m8 45 19 10 19-10-19 20Z"/>
+        </g>
+        <path fill="#327074" d="M-840 300-475 173-329 229-244 210-196 235-126 201-81 236-52 227 7 263 84 238 133 212 164 225 199 189 282 234 345 167 485 222 840 180V322H-840Z"/>
+        <path fill="#174854" d="M-840 168-412 190-354 223-316 215-228 260-171 223-132 257-106 249-26 281 42 272 75 253 102 264 178 219 226 251 354 182 465 222 840 123V316H-840Z"/>
+        <path fill="#0a2a36" d="M-840 127-560 231-409 198-258 250-220 234-148 276-64 289-8 303 90 281 159 259 190 264 298 202 344 219 423 163 569 200 840 165V316H-840Z"/>
+        <path fill="url(#night-lake)" d="M-840 306H840V800H-840Z"/>
+        <path fill="#061924" d="M-840 280-347 264-200 283-137 303-82 308-295 329-840 339ZM840 231 453 265 288 283 152 304 101 307 304 322 840 346Z"/>
+        <use href="#night-palm" transform="translate(-246 299)scale(1.2)"/>
+        <use href="#night-palm" transform="translate(-192 298)scale(-.8 .8)"/>
+        <use href="#night-hut" transform="translate(-205 303)"/>
+        <use href="#night-hut" transform="translate(-114 305)scale(.68)"/>
+        <use href="#night-palm" transform="translate(150 304)scale(.79)"/>
+        <use href="#night-hut" transform="translate(109 305)scale(.57)"/>
+        <use href="#night-hut" transform="translate(215 306)scale(.95)"/>
+        <use href="#night-palm" transform="translate(279 307)scale(-1.3 1.3)"/>
+        <path stroke="#eac079" opacity=".69" stroke-width="2" d="M-46 309H29m-52 4H54m-108 5H10m8 0H38m-61 6H21m-57 8H6m4 0H24m-43 9H5m4 0H33m-42 10H15m-21 8H9m-133-43h21m-29 6h12m213-8h20m-10 6h16"/>
+        <path stroke="#79adad" opacity=".4" d="M-255 333h92m30 7h48m-294 10h170m23 8h61m198-32h90m-72 14h131m60-1h129m-269 19h103"/>
+        <g class="night-flies" fill="#ffdc86">
+          <circle cx="-276" cy="105" r="2"/><circle cx="-165" cy="51" r="1.3"/><circle cx="-118" cy="182" r="2"/>
+          <circle cx="82" cy="96" r="1.4"/><circle cx="171" cy="153" r="2"/><circle cx="234" cy="82" r="1.5"/>
+          <circle cx="-81" cy="275" r="1.5"/><circle cx="72" cy="297" r="2"/><circle cx="-158" cy="312" r="2"/>
+        </g>
+      </svg>
+      <div class="night-title">
+        <strong>南洋夜狩</strong>
+        <small>NANYANG NIGHT HUNT</small>
+        <i class="night-light" aria-hidden="true"></i>
+        <div id="loading-message" role="status">正在加载游戏</div>
+        <button id="loading-retry" type="button" hidden>重新加载</button>
+        <noscript>请启用 JavaScript 后刷新页面。</noscript>
+      </div>
+    </div>
+    <script>
+      // 主模块可能未能下载，重试按钮必须能在它执行前工作。
+      (() => {
+        const cover = document.getElementById('game-loading')
+        const retry = document.getElementById('loading-retry')
+        const timer = setTimeout(() => warn('加载时间较长，可以继续等待'), 15000)
+        function warn(message) {
+          clearTimeout(timer)
+          document.getElementById('loading-message').textContent = message
+          retry.hidden = false
+        }
+        function failed(event) {
+          if (event.target === window || event.target.tagName === 'SCRIPT') warn('未能启动游戏，请重试')
+        }
+        retry.onclick = () => location.reload()
+        window.addEventListener('error', failed, {capture:true})
+        cover.addEventListener('game-ready', () => {
+          clearTimeout(timer)
+          window.removeEventListener('error', failed, {capture:true})
+        }, {once:true})
+      })()
+    </script>
+    <link rel="stylesheet" href="/src/style.css">
+    <main inert>
       <div id="stage">
         <canvas id="lake" aria-hidden="true"></canvas>
         <canvas id="portrait" aria-label="角色全身预览，可拖动或按左右键旋转" tabindex="0"></canvas>

@@ -1,10 +1,11 @@
 import type { AllyTactic, Battle, BattleInput, Player } from './combat.ts'
 import { HAUNT, type HauntCast, type HauntMove } from './haunt.ts'
 import { KITS } from './roles.ts'
+import type { AssistTask } from './teamplay.ts'
 
 export const STILTS = {
   bossHp: 1500, reach: 2, lure: 4.5, lightTime: 1, returnTime: .9, exposeTime: 4.5,
-  huntDamage: .25, huntLimit: 100,
+  huntDamage: .25, huntLimit: 100, chaseTime:.96,
 } as const
 
 type Point = { x:number, z:number }
@@ -57,7 +58,7 @@ export function canLightLamp(state: Battle, p: Player): boolean {
 }
 
 // 托管只产生普通输入，和真人共用点灯、闪避、技能消耗与命中判定。
-export function stiltAlly(state:Battle,seat:0|1,p:Player,keys:BattleInput,tactic?:AllyTactic) {
+export function stiltAlly(state:Battle,seat:0|1,p:Player,keys:BattleInput,tactic?:AllyTactic,task?:AssistTask) {
   const {boss:b}=state
   const s=state.stilts!
   const mate=seat===0 ? state.partner : state.player
@@ -74,9 +75,12 @@ export function stiltAlly(state:Battle,seat:0|1,p:Player,keys:BattleInput,tactic
     if(tactic?.choice===choice)tactic.active=true
     return keys
   }
+  const c=s.cast
+  const cutting=c?.move==='thread' && b.action==='pounce' && (c.target!==seat || !mate?.hp)
   if(canLightLamp(state,p)) {
     keys.interact=true
-    return commit(0)
+    // 灯架就在手边时可边点灯边救人，不能为了点灯白白停掉一刀。
+    if(!cutting)return commit(0)
   }
 
   const opening=s.phase==='hunt' && !s.light
@@ -84,7 +88,23 @@ export function stiltAlly(state:Battle,seat:0|1,p:Player,keys:BattleInput,tactic
   const plan=tactic?.choice
   const support=plan===2 && !!mate?.hp
   const ready=p.action==='run' || p.action==='idle' || p.action==='attack' || p.progress===1
-  const c=s.cast
+  // 提前告诉真人分工，伙伴则打完当前一轮，留最后 0.65 秒（约 3.8 米）换位。
+  const reposition=opening || s.phase==='exposed' && b.duration*(1-b.progress)<=.65
+  if(reposition && task && !c && !task.danger && (task.kind==='lure' || task.kind==='lamp')) {
+    if(task.kind==='lamp') {
+      if(gap(s.lamp)>STILTS.reach-.35)walk(s.lamp)
+    } else {
+      const d=gap(s.body)
+      if(d<6.5) {
+        const dx=d>.2?(p.x-s.body.x)/d:-1
+        const dz=d>.2?(p.z-s.body.z)/d:0
+        walk({x:s.body.x+dx*7,z:s.body.z+dz*7})
+        if(opening && d<2.7 && ready && !p.dodgeCd)keys.dodge=true
+      }
+    }
+    if(s.phase==='exposed' && gap(b)<=kit.range)keys.attack=true
+    return commit(0)
+  }
   if(c) {
     const active=b.action==='pounce'
     const mine=c.target===seat

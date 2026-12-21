@@ -11,8 +11,13 @@ import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
 import type { Appearance, Profession } from './game/character'
 import { preview } from './scene/preview.js'
+import { nightRoute } from './game/nightRoute'
+import { afterLoadingFrame, showLoading } from './ui/loading'
 
 const el = (id: string) => document.getElementById(id)!
+const camp = document.querySelector('main')!
+const campReady=showLoading('正在准备角色与灵宠')
+if(!performance.getEntriesByName('first-contentful-paint').length)await afterLoadingFrame()
 const canvas = el('portrait') as HTMLCanvasElement
 const viewer = preview(canvas, el('lake'))
 if (!viewer) {
@@ -126,10 +131,15 @@ const audio = gameAudio(sound)
 const depart = el('depart') as HTMLButtonElement
 depart.disabled = !viewer
 depart.onclick = () => launch(1)
+let launching=false
 // 营地和地图从第一关出发都包含跨关事件，只有明确选择单关计时才关闭。
-function launch(stage:Stage,pursuit=stage===1,back=depart) {
+async function launch(stage:Stage,pursuit=stage===1,back=depart) {
+  if(launching || camp.hidden)return
+  launching=true
+  const finish=showLoading('正在进入'+nightRoute[stage-1].name)
   const outfit=appearance(character)
   try {
+    await afterLoadingFrame()
     enterHunt(outfit, audio, map => {
       refresh()
       if(map) route.show()
@@ -138,6 +148,9 @@ function launch(stage:Stage,pursuit=stage===1,back=depart) {
   } catch (error) {
     console.error(error)
     el('notice').textContent = '无法进入场景，请检查 WebGL 支持后刷新'
+  } finally {
+    launching=false
+    finish()
   }
 }
 
@@ -168,9 +181,9 @@ pursuitMenu.onkeydown=e=>{
 }
 
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
-const camp = document.querySelector('main')!
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented || e.isComposing) return
+  if (launching) return
   if (e.code === 'KeyM' && !sound.hidden && !e.repeat) {
     e.preventDefault()
     sound.click()
@@ -209,3 +222,5 @@ window.addEventListener('keydown', e => {
     depart.click()
   }
 })
+// refresh 已同步渲染第一帧或显示 WebGL 不可用提示，邀请和离线入口也已绑定。
+campReady()

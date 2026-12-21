@@ -71,22 +71,70 @@
 <div id="sync-status" role="status" hidden></div>
 <div id="curtain" hidden>
   <section role="dialog" aria-labelledby="result" aria-modal="true">
-    <p id="result-place">第一关　·　村口夜市</p>
-    <h2 id="result"></h2>
+    <div class="result-heading">
+      <div id="result-rank" role="img" hidden>
+        <svg viewBox="0 0 128 104" aria-hidden="true">
+          <path d="M64 2 114 52 64 102 14 52Z" opacity=".45"/>
+          <path d="M64 9 107 52 64 95 21 52Z M44 17 26 35 M84 17l18 18 M44 87 26 69 M84 87l18-18"/>
+          <path fill="currentColor" stroke="none" d="m64 0 5 6-5 6-5-6zm0 92 5 6-5 6-5-6zM0 52l9-4 9 4-9 4zm110 0 9-4 9 4-9 4zM6 31l14 10-8 1zm116 0-14 10 8 1zM6 73l14-10-8-1zm116 0-14-10 8-1z"/>
+        </svg>
+        <b id="result-grade"></b>
+      </div>
+      <div>
+        <p id="result-place">第一关　·　村口夜市</p>
+        <h2 id="result"></h2>
+      </div>
+      <div id="result-clock" hidden>
+        <span>本关用时</span><strong id="stage-time"></strong>
+        <span id="boss-left"></span>
+      </div>
+    </div>
     <div class="divider"><i></i></div>
+    <div id="review-hit" hidden><strong></strong><span></span></div>
     <p id="result-note"></p>
+    <div id="recap" hidden>
+      <div class="recap-combat">
+        <div class="recap-title"><h3>我与灵宠</h3><strong id="damage-total"></strong></div>
+        <div class="damage-bar" aria-hidden="true"><i></i></div>
+        <div class="damage-split">
+          <div><span id="hunter-name"></span><b id="hunter-damage"></b></div>
+          <div><span id="pet-name"></span><b id="pet-damage"></b></div>
+        </div>
+        <div class="recap-defense">
+          <span>成功闪避 <b id="recap-dodges"></b></span>
+          <span id="recap-special"></span>
+          <span>承伤 <b id="recap-taken"></b></span>
+        </div>
+        <div id="teammate-damage" hidden><span></span><span></span></div>
+      </div>
+      <div class="recap-ai">
+        <div class="recap-title"><h3>AI 战术</h3><span id="ai-scope"></span></div>
+        <div id="recap-calls"></div>
+        <div class="pet-line"><span id="pet-progress"></span><b id="pet-orders"></b></div>
+        <div class="recap-cost"><span id="recap-tokens"></span><span>预估 <b id="recap-price"></b></span></div>
+        <div id="recap-price-note"></div>
+      </div>
+    </div>
     <p id="tour-report" hidden></p>
+    <p id="record"></p>
     <p id="pet-lessons" hidden></p>
     <p id="usage-report"></p>
     <details id="agent-history" hidden>
       <summary></summary>
+      <div id="recap-detail" hidden>
+        <div id="recap-rating"></div>
+        <div id="recap-insight"></div>
+        <div id="recap-assists"></div>
+        <div id="recap-rate"></div>
+      </div>
       <div class="journal" tabindex="0" role="region" aria-label="本局战报"></div>
     </details>
     <div id="pause-skills" hidden></div>
-    <p id="record"></p>
-    <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>
-    <button hidden class="primary" id="next-stage">前往第二关</button>
-    <button class="primary" id="retry">重新挑战 <kbd>↵</kbd></button>
-    <button id="return">返回营地 <kbd>B</kbd></button>
+    <div class="result-actions">
+      <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>
+      <button hidden class="primary" id="next-stage">前往第二关</button>
+      <button class="primary" id="retry">重新挑战 <kbd>↵</kbd></button>
+      <button id="return">返回营地 <kbd>B</kbd></button>
+    </div>
   </section>
 </div>
