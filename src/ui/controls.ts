@@ -8,7 +8,7 @@ const moveKeys = ['KeyA', 'KeyD', 'KeyW', 'KeyS']
 const turnKeys = ['ArrowLeft', 'ArrowRight']
 
 // 按键和触摸共用一次性技能队列，避免低帧率下漏掉快速点击。
-export function controls(root: HTMLElement, pause: () => void, interactable=false) {
+export function controls(root: HTMLElement, pause: () => void, interactable=false, onPress?:(skill:Skill)=>void) {
   const bindings: Record<string, Skill> = interactable ? { ...skills, KeyF:'interact' } : skills
   const abort = new AbortController()
   const opts = { signal: abort.signal }
@@ -22,6 +22,10 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
   let joy: number | undefined
   let orbit: { id: number, x: number } | undefined
   const enabled = () => !root.hidden && !root.querySelector<HTMLElement>('#hud')!.inert
+  function press(skill:Skill) {
+    pending.add(skill)
+    onPress?.(skill)
+  }
   function reset() {
     keys.clear()
     pending.clear()
@@ -41,7 +45,7 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
     e.preventDefault()
     if (e.repeat) return
     keys.add(e.code)
-    if (bindings[e.code]) pending.add(bindings[e.code])
+    if (bindings[e.code]) press(bindings[e.code])
   }, opts)
   window.addEventListener('keyup', e => keys.delete(e.code), opts)
   field.addEventListener('contextmenu', e => e.preventDefault(), opts)
@@ -57,7 +61,7 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
     field.setPointerCapture(e.pointerId)
     if (e.pointerType === 'mouse' && e.button === 0) {
       attacks.add(e.pointerId)
-      pending.add('attack')
+      press('attack')
     } else orbit = { id: e.pointerId, x: e.clientX }
   }, opts)
   field.addEventListener('pointermove', e => {
@@ -73,11 +77,11 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
       e.preventDefault()
       if (e.button !== 0 || !enabled()) return
       button.setPointerCapture(e.pointerId)
-      pending.add(skill)
       if (skill === 'attack') attacks.add(e.pointerId)
+      press(skill)
     }, opts)
     button.addEventListener('click', e => {
-      if (e.detail === 0 && enabled()) pending.add(skill)
+      if (e.detail === 0 && enabled()) press(skill)
     }, opts)
   }
 

@@ -1,0 +1,63 @@
+/* 运行数据沿用战报的金线与青色字。只占用操作提示区，画布仍可拖动。 */
+#battle-tools #performance-toggle[aria-expanded=true] {
+  color:var(--teal); border-color:currentColor; background:#103e41;
+}
+#performance-toggle { position:relative }
+#performance-toggle::after {
+  content:'F3'; position:absolute; bottom:-4px; margin-left:28px; padding:1px 3px;
+  color:#ffdf9c; font:600 10px system-ui; background:#071e29; border-radius:3px;
+}
+#performance {
+  position:absolute; bottom:var(--bottom); left:var(--left);
+  width:clamp(296px,22vw,360px); padding:8px 13px 10px;
+  border-top:1px solid #ebca8b; background:linear-gradient(110deg,#031420f7,#061a22dc);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
+  font:12px/1.35 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+}
+#performance:not([hidden]) ~ .desktop-guide { display:none }
+.perf-heading { display:flex; align-items:center; gap:10px; margin-bottom:7px; color:#c4d7d7 }
+.perf-heading strong { font:700 14px var(--serif); color:var(--gold); letter-spacing:.08em }
+.perf-heading b { margin-left:auto; color:var(--teal); font-weight:600 }
+.perf-heading b:before { content:''; display:inline-block; margin:0 6px 2px 0; width:6px; height:6px; background:currentColor; transform:rotate(45deg) }
+.perf-heading [data-tone=local] { color:#c4d7d7 }
+.perf-heading [data-tone=fair] { color:var(--gold) }
+.perf-heading [data-tone=poor],#performance .slow { color:#ff997c }
+#performance dl { margin:0; display:flex; justify-content:space-between; color:#bbd2d4 }
+#performance dd { margin:0; font-size:11px }
+#performance dd b { font-size:17px; color:#fff1cf; font-weight:600 }
+@media (pointer:coarse),(max-width:940px) {
+  #performance-toggle::after { display:none }
+  #performance { font-size:11px; padding:5px 9px; width:262px }
+  #performance dd b { font-size:14px }
+  .perf-heading { gap:6px; margin-bottom:4px }
+  .perf-heading strong { font-size:12px }
+}
+@media (pointer:coarse) and (min-width:941px) {
+  #performance { left:calc(var(--left) + clamp(90px,15vmin,144px) + 38px) }
+}
+@media (pointer:coarse) and (max-width:940px),(max-width:740px) {
+  #performance {
+    left:0; top:env(safe-area-inset-top); bottom:auto; width:100%; clip-path:none;
+    padding:4px var(--right) 4px var(--left); display:flex; align-items:center; justify-content:space-between;
+    border-top:0; border-bottom:1px solid #ebca8b6b;
+  }
+  .perf-heading { margin:0; gap:9px }
+  #performance dl { gap:2vw }
+  #performance dl div { display:flex; gap:5px; align-items:baseline }
+  #performance dd b { font-size:12px }
+  #hunt:has(#performance:not([hidden])) { --top:calc(env(safe-area-inset-top) + 31px) }
+}
+@media (max-width:680px) {
+  #performance dt, .perf-heading strong { display:none }
+  #performance dl { gap:2.2vw }
+  #performance dd { font-size:10px }
+  .perf-heading { gap:5px }
+  .perf-heading b:before { display:none }
+}
+@media (max-width:390px) {
+  .vitals { max-width:calc(100% - var(--left) - var(--right) - 145px) }
+  #battle-tools,#battle-tools .tools { gap:4px }
+  #battle-tools button { width:31px; height:31px }
+  #performance { padding-inline:6px; font-size:10px }
+  #performance dl { gap:5px }
+}

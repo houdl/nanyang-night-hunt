@@ -455,6 +455,7 @@ async function choose(model,encounter,send) {
 export function petPlanner(model,send=fetch,clock=Date.now) {
   const cache=new Map()
   let inflight=0, windowStart=clock(), count=0
+  let lastSweep=windowStart
   async function run(id,context,ttl,signal,onUsage) {
     function finish(source,choice,tokens) {
       if(typeof onUsage==='function') {
@@ -468,9 +469,14 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     if(!id || signal?.aborted) return finish('error')
     if(!model) return finish('off')
     const now=clock()
-    for(const [key,item] of cache) if(item.until<=now) cache.delete(key)
+    // 每分钟最多扫描一次，清理不再访问的战况。当前战况仍按自己的到期时间判断。
+    if(now-lastSweep>=60000) {
+      lastSweep=now
+      for(const [key,item] of cache) if(item.until<=now) cache.delete(key)
+    }
     const existing=cache.get(id)
-    if(existing) return finish('cache',(await existing.result).choice)
+    if(existing && existing.until>now) return finish('cache',(await existing.result).choice)
+    if(existing) cache.delete(id)
     if(now-windowStart>=3600000) { windowStart=now; count=0 }
     if(count>=AGENT_CONFIG.hourlyLimit || inflight>=AGENT_CONFIG.maxConcurrent) return finish('limit')
     count++

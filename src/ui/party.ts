@@ -202,6 +202,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     if (msg.type==='room') {
       party ??= {
         code:ticket.code, seat:ticket.seat, online:true, room:msg, hint,
+        get rttMs() { return party === this && this.online ? connection.rttMs : undefined },
         send(type,input) {
           if (!party?.online) return
           connection.send({type,round:party.room.round,...(input?{seq:++seq,input}:{})})

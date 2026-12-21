@@ -89,6 +89,27 @@ test('网关失败后一分钟内避免重试，到期可再次请求',async()=>
 const telemetry={stage:1,job:'ranger',kind:'ranger',walk:4,chase:7,near:4,far:2,side:3,
   strikes:3,threats:1,hurt:0,dodges:1,ward:true,weak:false,history:[5,4,3,2,2,2]}
 
+test('两次缓存清理之间，战术按各自到期时间刷新，重复请求只计一次用量',async()=>{
+  let now=0,calls=0
+  const plan=petPlanner(model,async()=>reply({total_tokens:7},JSON.stringify({choice:calls++})),()=>now)
+  const api=petMiddleware(plan)
+  const order=()=>metered(api,'/api/pet/order',telemetry)
+  assert.equal(await plan(input),0)
+  now=250
+  assert.deepEqual(await order(),[200,'{"choice":1}',{source:'model',total:7}])
+  now=60000
+  assert.equal(await plan(input),0)
+  now=60249
+  assert.deepEqual(await order(),[200,'{"choice":1}',{source:'cache'}])
+  now=60250
+  assert.deepEqual(await Promise.all([order(),order()]),[
+    [200,'{"choice":2}',{source:'model',total:7}],
+    [200,'{"choice":2}',{source:'cache'}],
+  ])
+  assert.equal(await plan(input),0)
+  assert.equal(calls,3)
+})
+
 test('每小时额度由所有 Agent 共享，缓存不占额度，满额仍可读缓存，满一小时恢复',async()=>{
   let clock=0,calls=0
   const plan=petPlanner(model,async()=>{calls++;return answer('{"choice":1}')},()=>clock)

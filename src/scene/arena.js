@@ -639,7 +639,7 @@ export function createArena(canvas, appearance, partnerOutfit = undefined, alley
   const renderer = new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(52,1,.08,140)
-  const {viewport,project,resize,adapt}=arenaViewport(canvas,camera,renderer)
+  const {viewport,project,resize,adapt,renderScale}=arenaViewport(canvas,camera,renderer)
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced,alley,seat,stilts,lake)
   renderer.localClippingEnabled=true
@@ -657,5 +657,5 @@ export function createArena(canvas, appearance, partnerOutfit = undefined, alley
     renderer.dispose()
     renderer.forceContextLoss()
   }
-  return {draw,project,viewport,event:view.event,dispose,reset:view.reset}
+  return {draw,project,viewport,renderScale,event:view.event,dispose,reset:view.reset}
 }

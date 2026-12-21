@@ -32,6 +32,69 @@ function client(t, token) {
   return {connection, sockets, packets, failures, tick: ms => t.mock.timers.tick(ms)}
 }
 
+test('RTT 只取当前连接已发心跳的往返时间，多余 pong 与战斗快照不改变采样节奏', t => {
+  const {connection,sockets,packets,tick} = client(t)
+  let now = 0
+  t.mock.method(performance,'now',()=>now)
+  const [socket] = sockets
+  socket.seat('first')
+  tick(1000)
+  socket.message('pong')
+  assert.equal(connection.rttMs,undefined)
+  tick(1000)
+  assert.deepEqual(socket.sent,[{type:'ping'}])
+  now = 42.6
+  socket.message('frame')
+  assert.equal(connection.rttMs,undefined)
+  socket.message('pong')
+  assert.equal(connection.rttMs,43)
+  tick(1500)
+  now += 1500
+  socket.message('pong')
+  assert.equal(connection.rttMs,43)
+  tick(500)
+  assert.deepEqual(socket.sent,[{type:'ping'},{type:'ping'}])
+  now += 125
+  socket.message('pong')
+  assert.equal(connection.rttMs,125)
+  assert.deepEqual(packets,['seat','room','frame'])
+  connection.stop()
+  assert.equal(connection.rttMs,undefined)
+})
+
+test('RTT 在重连和后台停顿后失效，旧连接不能冒充新连接的心跳回执', t => {
+  const {connection,sockets,tick} = client(t)
+  let now = 0
+  t.mock.method(performance,'now',()=>now)
+  const [old] = sockets
+  old.seat('first')
+  tick(2000)
+  now += 80
+  old.message('pong')
+  assert.equal(connection.rttMs,80)
+  connection.offline()
+  assert.equal(connection.rttMs,undefined)
+  connection.online()
+  const next = sockets[1]
+  next.seat('second')
+  tick(2000)
+  now += 20
+  old.message('pong')
+  assert.equal(connection.rttMs,undefined)
+  now += 10
+  next.message('pong')
+  assert.equal(connection.rttMs,30)
+  tick(2000)
+  // 模拟页面冻结，恢复时网络消息先于计时器执行。
+  now += 12000
+  assert.equal(connection.rttMs,undefined)
+  next.message('pong')
+  assert.equal(connection.rttMs,undefined)
+  assert.equal(next.readyState,2)
+  tick(500)
+  assert.equal(sockets.length,3)
+})
+
 test('旧快照仍在抵达但心跳无响应时重连，过期连接不能抢回控制或覆盖新凭证', t => {
   const {connection,sockets,packets,tick} = client(t)
   const [old] = sockets

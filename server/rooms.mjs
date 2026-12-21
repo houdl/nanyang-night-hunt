@@ -19,7 +19,7 @@ const IDLE_MS = 10 * 60_000
 const INPUT_MS = 500
 const HZ = 60
 const battles = new Map([[1,createDuoBattle],[2,createAlleyBattle],[3,createStiltBattle],[4,createLakeBattle]])
-const neutral = () => ({ x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false })
+const neutral = () => ({ x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false, interact:false })
 const keys = ['attack', 'dodge', 'counter', 'dash']
 const token = () => randomBytes(24).toString('base64url')
 const connected = room => room.seats.every(seat => seat?.peer)
@@ -39,7 +39,13 @@ function newSeat(raw) {
 }
 
 function broadcast(room, packet) {
-  for (const seat of room.seats) seat?.peer?.send(packet)
+  // 两席使用同一份原始战况。只在本次同步广播共享编码，下一步的状态和用量仍会变化。
+  let encoded
+  for (const seat of room.seats) {
+    if (!seat?.peer) continue
+    encoded ??= room.encode?.(packet)
+    seat.peer.send(packet, encoded)
+  }
 }
 
 function describe(room) {
@@ -86,13 +92,12 @@ function queueInput(seat, { seq, input }, time, stage) {
   return !!(x || z || interact || keys.some(key => input[key]))
 }
 
-function consume(seat, time) {
+function readInput(seat, time) {
   const input = seat.input
   if (time - seat.inputAt >= INPUT_MS) {
     input.x = input.z = 0
     input.attack = seat.heldAttack = false
   }
-  seat.input = { ...neutral(), x: input.x, z: input.z, attack: seat.heldAttack }
   return input
 }
 
@@ -161,20 +166,25 @@ function advance(room, time) {
   if (room.slowTicks) room.slowTicks--
   if (room.credit >= 1) {
     room.credit--
-    const state = room.state
+    const { state, seats, inputs } = room
     // 第二关托管时每步只接收一个来源的输入，原玩家重连即接回同一角色。
-    const inputs = room.seats.map(seat => seat.peer ? consume(seat,time) : seat.allyDirector.input(state))
+    for (let i=0;i<2;i++) {
+      const seat=seats[i]
+      inputs[i]=seat.peer ? readInput(seat,time) : seat.allyDirector.input(state)
+    }
     stepDuoBattle(state, inputs, 1 / HZ)
+    // 固定步内同步消费，复用两席的输入对象。施招时的短按普攻保留到收势后的第一步。
+    for (let i=0;i<2;i++) {
+      const seat=seats[i]
+      if (!seat.peer) continue
+      const input=inputs[i], action=(i===0 ? state.player : state.partner).action
+      input.attack=seat.heldAttack || (input.attack && (action==='dash' || action==='castQ' || action==='castE'))
+      input.dodge=input.counter=input.dash=input.interact=false
+    }
     trackTour(state)
     if(room.pursuitDirector)room.pursuitDirector.observe(state)
     room.bossDirector?.observe(state)
     for(const seat of room.seats) seat.director.observe(state)
-    for (const [i, actor] of [state.player, state.partner].entries()) {
-      // 与单机一致，施招中短按的普攻留到收势后的第一步。
-      if (inputs[i].attack && ['dash','castQ','castE'].includes(actor.action)) {
-        room.seats[i].input.attack = true
-      }
-    }
     room.events.push(...state.events)
     if (state.events.some(e => e.type === 'break')) room.slowTicks = Math.round(.52 * HZ)
     if (state.status !== 'playing') {
@@ -213,7 +223,7 @@ async function hint(room,seat,{round,id,situation}) {
     peer.send({type:'hint',id,round,choice})
 }
 
-export function createRooms({ now = Date.now, planner, orderPet=planner?.order } = {}) {
+export function createRooms({ now = Date.now, planner, orderPet=planner?.order, encode } = {}) {
   const rooms = new Map()
   const members = new Map()
 
@@ -272,7 +282,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order }
       if (!battles.has(stage)) return error(peer, '关卡尚未开放')
       let code
       do { code = String(randomInt(100000, 1000000)) } while (rooms.has(code))
-      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage, orderPet, planner }
+      const room = { code, seats: [newSeat(msg.character), null], phase: 'lobby', round: 0, stage, orderPet, planner, encode, inputs:[] }
       room.pursuit=room.stage===1 && msg.pursuit===true
       rooms.set(code, room)
       return bind(room, 0, peer, time)

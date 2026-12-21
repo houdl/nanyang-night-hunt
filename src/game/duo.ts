@@ -22,6 +22,7 @@ export type Party = {
   seat: Seat
   room: Room
   online: boolean
+  readonly rttMs?: number
   hint: (encounter:Encounter,signal:AbortSignal)=>Promise<number|undefined>
   usage?: (value:AgentUsage)=>void
   send: (type: 'ready' | 'start' | 'retry' | 'next' | 'input', input?: BattleInput) => void

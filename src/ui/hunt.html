@@ -43,6 +43,9 @@
     </section>
   </div>
   <div id="battle-tools">
+    <button id="performance-toggle" aria-label="运行性能" title="运行性能 · F3 / I" aria-keyshortcuts="F3 I" aria-controls="performance" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h4l3-8 5 14 3-9 2 3h3" stroke-width="2"/></svg>
+    </button>
     <button id="pause" aria-label="暂停" title="暂停 / P / Esc"><svg viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="3"/></svg></button>
   </div>
   <div class="location">
@@ -50,6 +53,19 @@
     <p id="reach" role="status"></p>
   </div>
   <div id="hint" role="status"></div>
+  <aside id="performance" aria-label="运行性能" hidden>
+    <div class="perf-heading">
+      <strong data-stat="stage"></strong>
+      <span data-stat="seats"></span>
+      <b data-stat="status"></b>
+    </div>
+    <dl>
+      <div><dt>帧率</dt><dd><b data-stat="fps"></b> FPS</dd></div>
+      <div><dt>往返延迟</dt><dd><b data-stat="rtt"></b> ms</dd></div>
+      <div><dt>状态同步</dt><dd><b data-stat="hz"></b> Hz</dd></div>
+      <div><dt>渲染比例</dt><dd><b data-stat="scale"></b> %</dd></div>
+    </dl>
+  </aside>
   <div class="desktop-guide"><kbd>W A S D</kbd> 移动 <b>·</b> <kbd>← →</kbd> 视角 <b>·</b> <kbd>P</kbd> <span id="pause-label">暂停</span></div>
   <div id="stick" aria-label="移动摇杆"><i></i></div>
   <button hidden id="pull-rope" data-action="interact" aria-keyshortcuts="F" aria-label="拉绳铺沙"><kbd>F</kbd><span>拉绳铺沙</span></button>

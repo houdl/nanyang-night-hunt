@@ -3,6 +3,8 @@ import { ALLEY, canPullSand, inOil, nearestRope, nearRope } from '../game/alley'
 import { KITS, bosses, companionFor, createAlleyBattle, createStiltBattle, createLakeBattle, createBattle, inSkillArea, isAreaSkill, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
 import type { Battle, BattleEvent, Player } from '../game/combat'
 import { duoTiming } from './duoTiming'
+import { duoInput } from './duoInput'
+import { performanceHud } from './performanceHud'
 import type { Party } from '../game/duo'
 import { cleared, previousStage, markCleared, recordWin, type Stage } from '../game/progress'
 import { agentUsage, carryUsage, metered, requestChoice } from '../game/agentUsage'
@@ -36,6 +38,7 @@ import { battleClock as clock } from './battleClock.ts'
 import { createRecap, petReviewLines } from './recap'
 import { enterHunt, warmNext } from './expedition'
 import './hunt.css'
+import './performance.css'
 import './recap.css'
 import layout from './hunt.html?raw'
 
@@ -127,8 +130,14 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   document.title = '南洋夜狩 · '+byId('stage-name').textContent
   document.body.classList.add('playing')
   field.focus({preventScroll:true})
-  const controller = controls(root, togglePause,hasPartner)
   const actionButton=(action:string)=>root.querySelector<HTMLButtonElement>('[data-action='+action+']')!
+  const monitor=performanceHud(root,party,arena.renderScale,hasPartner)
+  const controller = controls(root,togglePause,hasPartner,skill=>{
+    // 输入当场反馈，角色动作、命中和扣血仍然以战斗状态为准。
+    flushInput()
+    const key=actionButton(skill)
+    if(!key.hidden && !reduced)key.animate([{opacity:.55},{opacity:1}],{duration:130})
+  })
   const skills=actionList(job,kit)
   const pauseSkills=byId('pause-skills')
   for (const {action,key,name,tip,icon,cost,cd} of skills) {
@@ -143,7 +152,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     pauseSkills.append(row)
   }
   field.setAttribute('aria-label',[byId('stage-name').textContent, getProfession(job).name,
-    'WASD 移动','左右方向键转镜头','空格闪避', ...skills.map(s=>s.key+' '+s.name),
+    'WASD 移动','左右方向键转镜头','空格闪避','F3 或 I 显示运行性能', ...skills.map(s=>s.key+' '+s.name),
     ...(alley?['F 拉绳铺沙']:stilts?[touch?'点亮引魂灯，长按普攻斩断血丝':'F 点灯，按住 J 斩断血丝']:lake?['最终狂暴时可继续攻击或'+(touch?'点按双灵合击':'按 F 发动双灵合击')]:[])].join('，'))
   const buttons = [
     {button:actionButton('dodge'),duration:RULES.dodgeCd,cost:0,cd:'dodgeCd'},
@@ -197,6 +206,13 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const lead = actionButton(tips.melee?'dash':'attack')
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
   const timing=duoTiming()
+  const inputs=party && duoInput(timing,controller,input=>party.send('input',input))
+  function flushInput() {
+    if(!party || !inputs)return
+    const enabled=!paused && !closed && online() && state.player.hp>0 &&
+      (party.room.phase==='ready'||party.room.phase==='active')
+    inputs.flush(performance.now(),enabled)
+  }
   let round=party?.room.round, closed='', disconnected=false
   const sync=byId('sync-status')
   const retry=byId('retry') as HTMLButtonElement
@@ -343,31 +359,41 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     hint.classList.toggle('oil',oil)
     set(hint,phase==='ending'?'':(oil?oilPenalty:'')+text)
   }
+  // 同一份服务器快照常会绘制多帧。视角和交互标记仍逐帧跟随，文字和战报随新战况刷新。
+  let lastHud:Battle|undefined,lastPhase='',lastTime=-1,lastRefresh=-1
+  let assist:string|undefined
   function updateHud() {
     const {player:p}=state
     const foes=bosses(state)
     const target=(!p.hp && state.partner ? state.partner : p).targetBoss ?? 0
     const b=foes[target]
-    showEnemies(state,foes,target)
-    set(reach,phase==='active' && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
-    const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
-    const assist=agents.render(state,meter,tip)
-    if (state.partner) {
-      const mate=state.partner
-      life(mate,allyHp,allyShield)
-      byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
-    }
-    set(timer,clock(pursuitTime(state)))
-    life(p,healthText,shield)
-    set(energyText,String(p.energy))
-    health.style.transform='scaleX('+p.hp/p.maxHp+')'
-    energy.style.transform='scaleX('+p.energy/p.maxEnergy+')'
-    for (const {button,duration,cd,cost} of buttons) {
-      const left = p[cd]
-      button.style.setProperty('--cool',(360*left/duration)+'deg')
-      button.dataset.cd=left>0 ? left.toFixed(1) : ''
-      button.classList.toggle('empty',p.energy<cost)
-    }
+    if(state!==lastHud || state.time!==lastTime || phase!==lastPhase || elapsed-lastRefresh>=.1) {
+      lastHud=state
+      lastTime=state.time
+      lastPhase=phase
+      lastRefresh=elapsed
+      showEnemies(state,foes,target)
+      set(reach,phase==='active' && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
+      const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
+      assist=agents.render(state,meter,tip)
+      if (state.partner) {
+        const mate=state.partner
+        life(mate,allyHp,allyShield)
+        byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
+      }
+      set(timer,clock(pursuitTime(state)))
+      life(p,healthText,shield)
+      set(energyText,String(p.energy))
+      health.style.transform='scaleX('+p.hp/p.maxHp+')'
+      energy.style.transform='scaleX('+p.energy/p.maxEnergy+')'
+      for (const {button,duration,cd,cost} of buttons) {
+        const left = p[cd]
+        button.style.setProperty('--cool',(360*left/duration)+'deg')
+        const cdText=left>0 ? left.toFixed(1) : ''
+        if(button.dataset.cd!==cdText)button.dataset.cd=cdText
+        button.classList.toggle('empty',p.energy<cost)
+      }
+    } else if(!hasPartner)return
     if(updateRoles) return updateRoles(state,meter.ally,phase,attackHint(p,b),assist)
     if(alley) return alleyHud(phase==='ready',assist)
     const loading = b.action==='windup'
@@ -534,7 +560,13 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
   }
   function shortcut(e: KeyboardEvent) {
-    if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||e.isComposing) return
+    if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing) return
+    if(e.code==='F3'||e.code==='KeyI') {
+      e.preventDefault()
+      if(!e.repeat && !paused && phase!=='settled')monitor.toggle()
+      return
+    }
+    if(e.repeat)return
     if (phase==='intro') {
       if (['Enter','NumpadEnter','Space','Escape'].includes(e.code)) {
         e.preventDefault()
@@ -615,6 +647,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId(closed?'return':isPause?'resume':!nextStage.hidden?'next-stage':'retry').focus({preventScroll:true})
   }
   function continuePlay(){
+    monitor.reset()
+    inputs?.reset()
     curtain.hidden=true
     hud.inert=false
     field.inert=false
@@ -669,7 +703,11 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       if (party && online()) party.send('input',controller.read())
     }
   }
-  function visibility() { if (document.hidden) blur() }
+  function visibility() {
+    monitor.reset()
+    inputs?.reset()
+    if (document.hidden)blur()
+  }
   window.addEventListener('blur',blur)
   document.addEventListener('visibilitychange',visibility)
   byId('pause').onclick=togglePause
@@ -739,6 +777,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if (!online() || disconnected) {
       controller.reset()
       timing.reset()
+      inputs?.reset()
+      monitor.reset()
       disconnected=!online()
     }
     if (!curtain.hidden) {
@@ -785,6 +825,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       updateParty()
       return
     }
+    monitor.packet()
     timing.receive(next,performance.now())
     state=next
     trackProgress()
@@ -834,8 +875,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     controller.turn(dt)
     if (party) {
       // 服务端统一推进世界。客户端只提交意图，帧率不影响移动或攻击频率。
-      const canSend=online() && state.player.hp>0 && (party.room.phase==='ready'||party.room.phase==='active')
-      if(timing.input(dt,canSend,controller.pending))party.send('input',controller.read())
+      flushInput()
     } else lag+=step
     while(!party && lag>=pace && phase!=='ending'){
       const {action, progress}=state.player
@@ -871,6 +911,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
     const visual=party ? timing.visual(state,now) : state
     arena.draw(visual,controller.yaw,elapsed,dt,phase)
+    monitor.frame(now,!!party && party.room.phase==='active' && online())
     updateHud()
     if (phase==='ending' && elapsed>=endTime) {
       if(state.status==='escaped') {

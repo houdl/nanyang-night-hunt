@@ -18,12 +18,15 @@ export function roomConnection<T extends { type: string }>(handler: Handler<T>) 
   let timer: ReturnType<typeof setTimeout>
   let deadline = 0, attempts = 0
   let joined = false
+  let sentAt: number | undefined
+  let sample: { at: number, ms: number } | undefined
 
   function detach() {
     clearTimeout(timer)
     const old = current
     current = undefined
     joined = false
+    sentAt = sample = undefined
     old?.close()
   }
   function stop() {
@@ -54,11 +57,13 @@ export function roomConnection<T extends { type: string }>(handler: Handler<T>) 
     current.send(JSON.stringify(message))
     return true
   }
-  // 浏览器无法主动发送原生 WebSocket ping。即使旧快照仍在抵达，也要等到对应的回执。
+  // 服务器的 pong 没有编号。每条连接只允许一个待确认的 ping，超时后换连接。
   function probe() {
     timer = setTimeout(() => {
-      if (send({ type: 'ping' })) timer = setTimeout(retry, replyTimeout)
-      else if (current) retry()
+      if (send({ type: 'ping' })) {
+        sentAt = performance.now()
+        timer = setTimeout(retry, replyTimeout)
+      } else if (current) retry()
     }, probeInterval)
   }
   function connect() {
@@ -74,10 +79,14 @@ export function roomConnection<T extends { type: string }>(handler: Handler<T>) 
       if (current !== socket) return
       const msg = JSON.parse(event.data)
       if (msg.type === 'pong') {
-        if (joined) {
-          clearTimeout(timer)
-          probe()
-        }
+        if (!joined || sentAt === undefined) return
+        const at = performance.now()
+        const elapsed = at - sentAt
+        if (elapsed >= replyTimeout) return retry()
+        sentAt = undefined
+        sample = { at, ms: Math.round(elapsed) }
+        clearTimeout(timer)
+        probe()
         return
       }
       if (msg.type === 'error' && msg.retryable && handler.hasTicket()) return retry()
@@ -95,6 +104,12 @@ export function roomConnection<T extends { type: string }>(handler: Handler<T>) 
   return {
     send,
     stop,
+    get rttMs() {
+      // 后台标签页可能长时间不执行定时器，不把旧延迟当成当前值。
+      if (current?.readyState === 1 && sample && performance.now() - sample.at < probeInterval + replyTimeout) {
+        return sample.ms
+      }
+    },
     start() {
       stop()
       if (handler.hasTicket()) deadline = Date.now() + reconnectWindow

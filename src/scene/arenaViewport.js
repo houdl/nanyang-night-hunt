@@ -53,5 +53,5 @@ export function arenaViewport(canvas,camera,renderer) {
     point.set(x,height,z).project(camera)
     return [(point.x+1)*.5*viewport.width,(1-point.y)*.5*viewport.height]
   }
-  return {viewport,resize,project,adapt}
+  return {viewport,resize,project,adapt,renderScale:()=>scales[level]}
 }

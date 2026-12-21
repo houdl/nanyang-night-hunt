@@ -9,7 +9,79 @@ import { createMarket } from '../src/scene/market.js'
 import { createStiltVillage } from '../src/scene/stiltVillage.js'
 import { disposeModel } from '../src/scene/surfaces.js'
 import { controls } from '../src/ui/controls.ts'
+import { duoInput } from '../src/ui/duoInput.ts'
 import { duoTiming } from '../src/ui/duoTiming.ts'
+
+test('键盘与触屏在按下时共享发包额度，连按等待下一额度，后台恢复不补发',t=>{
+  globalThis.window=new EventTarget()
+  const stick=Object.assign(new EventTarget(),{querySelector:()=>({style:{}})})
+  const nodes={canvas:new EventTarget(),'#stick':stick,'#hud':{inert:false}}
+  const key=Object.assign(new EventTarget(),{dataset:{action:'dash'},setPointerCapture(){}})
+  const root=Object.assign(new EventTarget(),{querySelector:id=>nodes[id],querySelectorAll:()=>[key]})
+  let now=0
+  const packets=[]
+  const pad=controls(root,()=>{},true,()=>sender.flush(now,true))
+  t.after(()=>{pad.dispose();delete globalThis.window})
+  const sender=duoInput(duoTiming(),pad,input=>packets.push(input))
+  sender.flush(0,true)
+  now=6
+  window.dispatchEvent(Object.assign(new Event('keydown'),{code:'Space'}))
+  assert.equal(packets[0].dodge,true)
+  now=8
+  key.dispatchEvent(Object.assign(new Event('pointerdown'),{pointerId:1,button:0}))
+  sender.flush(16,true)
+  assert.equal(packets.length,1)
+  assert.equal(pad.pending,true)
+  sender.flush(34,true)
+  assert.equal(packets[1].dash,true)
+  assert.equal(packets[1].dodge,false)
+  assert.equal(pad.pending,false)
+  sender.reset()
+  sender.flush(20000,true)
+  assert.equal(packets.length,2)
+  now=20001
+  window.dispatchEvent(Object.assign(new Event('keydown'),{code:'KeyF'}))
+  assert.equal(packets[2].interact,true)
+  sender.flush(22000,true)
+  sender.flush(22001,true)
+  assert.equal(packets.length,4)
+  assert.equal(packets[3].interact,false)
+})
+
+test('按下时尝试发送比等下一帧更快，120 秒发包量和短按次数不变',t=>{
+  function measure(hz,instant) {
+    let now=0,queued,next=137,delay=0,packets=0,count=0
+    const pad={
+      get pending(){return queued!==undefined},
+      read(){const key=queued;queued=undefined;return key},
+    }
+    const sender=duoInput(duoTiming(),pad,pressed=>{
+      packets++
+      if(pressed===undefined)return
+      delay+=now-pressed
+      count++
+    })
+    sender.flush(0,true)
+    for(let i=1;i<=hz*120;i++) {
+      const frame=1000*i/hz
+      if(next<=frame) {
+        now=queued=next
+        if(instant)sender.flush(now,true)
+        next+=401
+      }
+      now=frame
+      sender.flush(now,true)
+    }
+    assert.equal(packets,3600)
+    assert.equal(count,299)
+    return delay/count
+  }
+  for(const hz of [60,120,144]) {
+    const before=measure(hz,false),after=measure(hz,true)
+    t.diagnostic(hz+' Hz 模拟按键到发包均值 '+before.toFixed(2)+' → '+after.toFixed(2)+' ms')
+    assert.ok(after<before*.1)
+  }
+})
 
 test('60 Hz 下技能首个可用帧提前提交，按住或连按不会重复消费、丢失或补发',t=>{
   globalThis.window=new EventTarget()
@@ -127,13 +199,16 @@ test('持续低帧逐档降到原始边长的 75%，稳定高帧五秒才回升�
   const {run,ratios,view,camera,reads}=adaptiveView(t)
   const matrix=camera.projectionMatrix.clone(),point={x:1,z:-4}
   const hud=view.project(point,.5)
+  assert.equal(view.renderScale(),1)
   run(30,45)
   assert.deepEqual(ratios,[1.6])
   run(30,3)
   assert.deepEqual(ratios,[1.6,1.6*.875])
+  assert.equal(view.renderScale(),.875)
   run(30,48)
   run(10,99)
   assert.deepEqual(ratios,[1.6,1.6*.875,1.6*.75])
+  assert.equal(view.renderScale(),.75)
   assert.equal(reads(),2)
   assert.deepEqual(camera.projectionMatrix,matrix)
   assert.deepEqual(view.viewport,{width:960,height:540})

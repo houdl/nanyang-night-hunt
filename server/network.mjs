@@ -19,7 +19,7 @@ export function inviteOrigin(origin, binding, interfaces = networkInterfaces) {
 
 // 同一 HTTP 端口提供网页与游戏连接。其他 upgrade 事件由 Vite 热更新等服务处理。
 export function attachCoop(http, funnelHost, planner, origins) {
-  const rooms = createRooms({planner})
+  const rooms = createRooms({planner, encode:JSON.stringify})
   const sockets = new WebSocketServer({
     noServer:true, maxPayload:2048,
     // 连续战斗快照高度相似。服务器复用压缩字典，客户端的小消息无需保留上下文。
@@ -34,11 +34,12 @@ export function attachCoop(http, funnelHost, planner, origins) {
     }
     sockets.handleUpgrade(request, socket, head, ws => {
       const peer = {
-        send(message) {
+        send(message, encoded) {
           if (ws.readyState !== WebSocket.OPEN) return
           // 严重积压时让客户端重连获取最新状态。正常传输按序保留每一帧的一次性事件。
           if (ws.bufferedAmount > 64*1024) return ws.terminate()
-          ws.send(JSON.stringify(message), { compress:message.type==='frame' })
+          // 房间广播只生成一次文本。每条连接仍由 ws 分别按协商结果压缩并有序发送。
+          ws.send(encoded ?? JSON.stringify(message), { compress:message.type==='frame' })
         },
       }
       ws.alive = true
