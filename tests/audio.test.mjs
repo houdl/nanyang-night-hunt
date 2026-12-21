@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { instrument, roots } from '../src/audio/instruments.ts'
 import { cadence, score, stepSeconds } from '../src/audio/score.ts'
 import { combatCues } from '../src/audio/cues.ts'
-import { createAlleyBattle, createBattle, createDuoBattle, stepBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { createAlleyBattle, createBattle, createDuoBattle, createLakeBattle, stepBattle, stepDuoBattle } from '../src/game/combat.ts'
+import { fromMySeat } from '../src/game/duo.ts'
 
 test('乐器原音可重复生成，首尾无跳变且留有混音余量', () => {
   for (const id of Object.keys(roots)) {
@@ -70,17 +71,76 @@ test('挥空只有风声，按住连斩每刀只响一次，第三刀命中触�
 
 test('三种远程普攻只在弹体离手时播放专属音效，命中时再播打击声', () => {
   for (const [job, sound] of [['bomoh','kindle'], ['ranger','blowpipe'], ['healer','seed']]) {
-    const state = createBattle({ job })
-    Object.assign(state.boss, { z:0, action:'stunned', duration:2 })
-    const effects = []
-    const cue = combatCues(id => effects.push(id))
-    for (let i=0; i<36; i++) {
-      stepBattle(state, { ...idle, attack:i===0 }, 1/60)
-      cue(state, 0)
-      if (state.shots.length) assert.deepEqual(effects, [sound])
+    for (const [action,response] of [['recover','hit'],['stunned','critical']]) {
+      const state = createBattle({ job })
+      Object.assign(state.boss, { z:0, action, duration:2 })
+      const effects = []
+      const cue = combatCues(id => effects.push(id))
+      for (let i=0; i<36; i++) {
+        stepBattle(state, { ...idle, attack:i===0 }, 1/60)
+        cue(state, 0)
+        if (state.shots.length) assert.deepEqual(effects, [sound])
+      }
+      assert.deepEqual(effects, [sound,response])
     }
-    assert.deepEqual(effects, [sound,'hit'])
   }
+})
+
+test('重击和失衡跟随命中事件，双人换席仍以本机为主，重发不重播', () => {
+  const state=createDuoBattle('pendekar','ranger')
+  state.time=2
+  state.player.combo=3
+  state.events=[
+    {type:'hit',target:'boss',impact:'heavy',ability:'seeker',seat:1,bossId:1},
+    {type:'stun',target:'boss',seat:1,bossId:1},
+    {type:'hit',target:'boss',impact:'light',seat:0,bossId:0},
+  ]
+  for(const seat of [0,1]) {
+    const fx=[]
+    const cue=combatCues((id,pan,gain,pitch)=>fx.push({id,pan,gain,pitch}))
+    const view=fromMySeat(structuredClone(state),seat)
+    cue(view,0)
+    cue(structuredClone(view),0)
+    assert.deepEqual(fx.map(e=>e.id),seat?['heavy','fracture','hit']:['hit','heavy','fracture'])
+    const hit=fx.find(e=>e.id==='hit'),heavy=fx.find(e=>e.id==='heavy')
+    assert.ok(hit.pan<0 && heavy.pan>0 && heavy.pitch>hit.pitch)
+    assert.ok(seat ? heavy.gain>hit.gain : hit.gain>heavy.gain)
+  }
+})
+
+test('双鬼同时被落雷或火符暴击，保留一次爆炸和一次暴击，音色随职业改变', () => {
+  const pitches=new Set()
+  for (const job of ['pendekar','ranger','healer','bomoh']) {
+    const s=createDuoBattle(job,'pendekar')
+    const fx=[]
+    const cue=combatCues((id,pan,gain,pitch)=>fx.push({id,gain,pitch}))
+    const strike={type:'hit',target:'boss',impact:'critical',seat:0}
+    s.events=[strike]
+    cue(s,0)
+    assert.equal(fx[0].id,'critical')
+    pitches.add(fx[0].pitch)
+    if(job!=='bomoh')continue
+    const direct=fx[0].gain
+    for(const [ability,type,sound] of [['thunder','bolt','lightning'],['fire','burst','burst']]) {
+      fx.length=0
+      s.time++
+      s.events=[{type,target:'boss',seat:0},{...strike,ability},{...strike,ability,bossId:1}]
+      cue(s,0)
+      assert.deepEqual(fx.map(e=>e.id),[sound,'critical'])
+      assert.ok(fx[1].gain<direct)
+    }
+  }
+  assert.equal(pitches.size,4)
+})
+
+test('双灵合击只播专属雷爆，分摊伤害和快照重发不再追加命中音',()=>{
+  const s=createLakeBattle(),fx=[]
+  s.time=60
+  s.events=[{type:'hit',target:'boss',seat:0},{type:'hit',target:'boss',seat:1},{type:'finish',target:'boss'}]
+  const cue=combatCues(id=>fx.push(id))
+  cue(s,0)
+  cue(structuredClone(s),0)
+  assert.deepEqual(fx,['lightning','burst'])
 })
 
 test('咒师落雷与游侠陷阱只在生效时触发一次反馈，药师的治疗与吸收音效可区分', () => {
@@ -179,7 +239,7 @@ test('预判扑击提高警音，开始蓄力后不随每帧位置变化重复�
 test('蓄力火符延后发射并以爆炸取代命中声，毒箭与毒雾持续伤害不会重复播放打击声', () => {
   for (const [job,shot] of [['bomoh','kindle'],['ranger','blowpipe'],['healer','seed']]) {
     const state=createBattle({job})
-    Object.assign(state.boss,{z:0,action:'stunned',duration:7})
+    Object.assign(state.boss,{z:0,action:'recover',duration:7})
     state.player.petReadyAt=10
     const sounds=[]
     const cue=combatCues((id,pan,gain,pitch)=>sounds.push({id,pitch,progress:state.player.progress}))

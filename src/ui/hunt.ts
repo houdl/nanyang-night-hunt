@@ -5,6 +5,7 @@ import type { Battle, BattleEvent, Player } from '../game/combat'
 import { duoTiming } from './duoTiming'
 import { duoInput } from './duoInput'
 import { performanceHud } from './performanceHud'
+import { comboDisplay } from './hitChain'
 import type { Party } from '../game/duo'
 import { cleared, previousStage, markCleared, recordWin, type Stage } from '../game/progress'
 import { agentUsage, carryUsage, metered, requestChoice } from '../game/agentUsage'
@@ -160,6 +161,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     {button:actionButton('dash'),duration:kit.eCd,cost:kit.eCost,cd:'dashCd'},
   ] as const
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const combo=comboDisplay(byId('hit-chain'),reduced)
   let state:Battle = duo?.first ?? fresh()
   if(!party)startTourStage(state,prior,!!prior)
   prior=undefined
@@ -455,6 +457,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const {type,target,amount} = event
     const ally=event.seat===1 && state.partner
     arena.event(event,state,elapsed)
+    combo.record(event,state.time)
     if(event.petMove) return
     if (type==='defeat') {
       const id=event.bossId??0
@@ -511,7 +514,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       reachEvent=event
       reachUntil=state.time+1.1
     }
-    if (!ally && type==='hit' && target==='player') {
+    if (!reduced && !ally && type==='hit' && target==='player' && amount) {
       impact.animate([{opacity:.75},{opacity:0}],{duration:340})
     }
     if (type==='guard') notice(event.aid ? (alley?'已格挡血咒':'已格挡潮息') : kit.q+'成功　·　反击')
@@ -531,11 +534,21 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       const node=document.createElement('b')
       const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : ally || state.player
       const source=event.x!=null && event.z!=null ? {x:event.x,z:event.z} : actor
-      const [x,y]=arena.project(source,target==='player'?2.35:2.05)
+      const [x,y]=arena.project(source,target==='player'?2.35:lake?3.28:stilts?2.75:alley?2.46:2.21)
       const energyEvent=type==='steal'||type==='drain'||type==='pickup'
-      node.style.left=(x+(party && target==='boss' ? ally ? 21 : -21 : 0))+'px'
-      node.style.top=(y+(energyEvent?30:support?-26:0))+'px'
+      const strike=type==='hit' && target==='boss'
+      const narrow=strike && arena.viewport.width<=610
+      const offset=strike && state.partner ? ally ? 44 : -36 : 0
+      // 竖屏两侧为灵宠、首领战术栏。将两人的数字在中央错开，保留暴击标签。
+      const left=narrow ? arena.viewport.width/2 : x+offset
+      const rise=strike && ally ? narrow?42:19 : 0
+      node.style.left=left+'px'
+      node.style.top=(y+(energyEvent?30:support?-26:rise))+'px'
       node.className=guestHit?'guest-hit':support?type:type==='guard'||energyEvent||ally?'spirit':target
+      if (strike) {
+        node.dataset.impact=event.impact ?? 'tick'
+        if (ally) node.classList.add('partner-hit')
+      }
       node.textContent=guestHit?(alley?'血咒':'潮息')+' · '+(ally?'队友':'你')+' −'+amount:
         type==='heal'?'+'+amount+' 生命':type==='absorb'?'吸收 '+amount:
         type==='guard'?'格挡':meleeBlock?(lake?'靠近有倒影的真身':stilts?'离体免伤':'挡住'):energyEvent?(type==='pickup'?'+':'−')+amount+' 能量':'−'+amount
@@ -650,7 +663,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     monitor.reset()
     inputs?.reset()
     curtain.hidden=true
-    hud.inert=false
+    hud.inert=phase==='ending'
     field.inert=false
     field.focus({preventScroll:true})
     paused=false
@@ -671,7 +684,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   function restart(next: Battle) {
     reviewController?.abort()
     phase='ready'
-    root.classList.remove('finale')
+    root.classList.remove('finale','finishing')
+    combo.reset()
     sound.scene(place,'ready')
     if(!party)startTourStage(next,state)
     state=next
@@ -775,6 +789,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     set(sync,waiting)
     // 断线和恢复时都清掉积攒的按键，重连首包直接回到服务器的位置。
     if (!online() || disconnected) {
+      combo.reset()
       controller.reset()
       timing.reset()
       inputs?.reset()
@@ -807,8 +822,11 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         AbortSignal.any([signal,AbortSignal.timeout(15000)]),report),reviewController.signal,refreshUsage)
     }
     const finale=combinedVictory(state) && !reduced
-    endTime=elapsed+(finale?2.15:.85)
+    const finishing=state.status==='won' && !reduced && !finale
+    endTime=elapsed+(finale?2.15:finishing?1.18:.85)
+    if (finale || finishing) hud.inert=true
     if(finale)root.classList.add('finale')
+    if(finishing)root.classList.add('finishing')
   }
   function receive(next?:Battle) {
     if (!party) return
@@ -911,6 +929,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     }
     const visual=party ? timing.visual(state,now) : state
     arena.draw(visual,controller.yaw,elapsed,dt,phase)
+    combo.draw(state.time)
     monitor.frame(now,!!party && party.room.phase==='active' && online())
     updateHud()
     if (phase==='ending' && elapsed>=endTime) {

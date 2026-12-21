@@ -104,6 +104,7 @@ export type BattleInput = Point & {
   attack: boolean, dodge: boolean, counter: boolean, dash: boolean
   interact?: boolean
 }
+export type Strike = 'light' | 'heavy'
 export type BattleEvent = {
   type: 'hit' | 'evade' | 'guard' | 'steal' | 'drop' | 'pickup' | 'stun' | 'rage' | 'won' | 'lost' | 'miss' | 'energy'
     | 'shatter' | 'break' | 'sand' | 'slip' | 'defeat' | 'cast' | 'drain' | 'lamp'
@@ -119,6 +120,7 @@ export type BattleEvent = {
   petMove?:PetMove, petSource?:PetSource, petFirst?:boolean, petFollow?:PetMove
   skill?: AreaSkill
   ability?: Ability
+  impact?: Strike | 'critical'
   target: 'player' | 'boss' | 'pet'
   seat?: Seat
   bossId?: BossId
@@ -355,9 +357,11 @@ function advanceDragonPhase(state:Battle,p:Player) {
   }
 }
 
-function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, ability?:Ability, pet?:PetAttack) {
+function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, source?:Ability|PetAttack, strike?:Strike) {
   if(!b.hp || state.status!=='playing')return
-  if (b.mark>0) damage *= 1.25
+  const pet=typeof source==='object' ? source : undefined
+  const markBonus=b.mark>0 ? 1.25 : 1
+  damage *= markBonus
   const weak = b.action === 'stunned'
   const oil=isMinyak(state,b)
   // 油层使正面硬拼效率较低。引滑、闪开或格挡后的破绽期可打出完整伤害。
@@ -369,7 +373,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   const assisting=oil && !state.alley && run?.assistUntil
   let cap=assisting ? b.maxHp*PURSUIT.injuryCap-run.wounds : b.hp
   const lake=state.lake
-  const direct=!pet && p.hp>0 && ability!=='poison' && ability!=='venom' && ability!=='bind'
+  const direct=!pet && p.hp>0 && source!=='poison' && source!=='venom' && source!=='bind'
   if(lake) {
     if(dragonHidden(state) && (!direct || !mirrorStrike(state,p)))return
     stagger=0
@@ -394,7 +398,9 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   b.hp -= amount
   if(state.aid?.guest && b===state.boss)reflectAid(state,amount)
   const event:BattleEvent = {type:'hit', target:'boss', amount}
-  if(ability) event.ability=ability
+  if(typeof source==='string') event.ability=source
+  // 保留减伤，去掉标记与失衡加成。取整、残血或阶段上限吃掉全部加成时不显示暴击。
+  if(direct && strike && amount>0) event.impact=amount>Math.round(damage/markBonus) ? 'critical' : strike
   if(pet) Object.assign(event,{petMove:pet.move,petSource:pet.source,petFirst:!pet.hit,x:b.x,z:b.z})
   emit(state,p,event,b)
   if(lake && b.hp) {
@@ -575,7 +581,7 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
     if (!p.struck && p.progress >= .4 && distance(p, b) <= range) {
       p.struck = true
       shatterNearby(state, p, state.twin ? RULES.duoShadeBurst : RULES.shadeBurst)
-      if(!guardMelee(state,b,p)) hurtBoss(state, p, b, 24, 38)
+      if(!guardMelee(state,b,p)) hurtBoss(state, p, b, 24, 38, undefined, 'heavy')
     }
   } else if ((p.action === 'attack' || p.action === 'counter') && !p.struck && p.progress >= .4) {
     p.struck = true
@@ -590,10 +596,10 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
       p.energy = Math.min(p.maxEnergy, p.energy + RULES.attackEnergy)
     }
     if (!inRange) return
-    if (p.action === 'counter') hurtBoss(state, p, b, 33, 40)
+    if (p.action === 'counter') hurtBoss(state, p, b, 33, 40, undefined, 'heavy')
     else {
       const slash = combo[p.combo - 1]
-      hurtBoss(state, p, b, slash.damage, slash.stagger)
+      hurtBoss(state, p, b, slash.damage, slash.stagger, undefined, p.combo===3 ? 'heavy' : 'light')
     }
   }
 }
@@ -715,7 +721,7 @@ const abilityEffects = {emit, hurt:hurtBoss, shatter:shatterNearby,dragonHidden,
 const petEffects = {
   emit,
   strike:(s:Battle,p:Player,b:Boss,amount:number,stagger:number,attack:PetAttack)=>
-    hurtBoss(s,p,b,amount,stagger,undefined,attack),
+    hurtBoss(s,p,b,amount,stagger,attack),
 }
 
 // 只有主动击散的幻影计入破阵。击中玩家或冲到终点时也会消散，但不奖励。

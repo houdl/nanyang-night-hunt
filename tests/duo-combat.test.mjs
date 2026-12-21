@@ -90,7 +90,7 @@ test('三只幻影总伤害不翻倍，锁定后队友可赶到扑击路径上�
   until(s, () => event(s, 'guard'), idle, { counter: true })
   assert.equal(event(s, 'guard').seat, 1)
   until(s, () => event(s, 'hit'))
-  assert.deepEqual(event(s, 'hit'), { type: 'hit', seat: 1, bossId: 0, target: 'boss', amount: 33 })
+  assert.deepEqual(event(s, 'hit'), { type: 'hit', seat: 1, bossId: 0, target: 'boss', amount: 33, impact:'heavy' })
   assert.deepEqual([p.hp, q.hp], [90, 95])
 })
 
@@ -144,7 +144,7 @@ test('回锋锁定来袭者直到反击结束，再次普攻自动选最近的�
   twin.z = p.z - 2
   assert.ok(gap(p, boss) < gap(p, twin))
   until(s, () => event(s, 'hit'))
-  assert.deepEqual(event(s, 'hit'), { type: 'hit', target: 'boss', seat: 0, bossId: 1, amount: 33 })
+  assert.deepEqual(event(s, 'hit'), { type: 'hit', target: 'boss', seat: 0, bossId: 1, amount: 33, impact:'heavy' })
   until(s, () => event(s, 'hit'), { attack: true })
   assert.equal(p.targetBoss, 0)
   assert.equal(event(s, 'hit').bossId, 0)

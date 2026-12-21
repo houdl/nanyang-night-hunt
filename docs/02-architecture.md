@@ -42,6 +42,12 @@ Vite 负责本地开发与生产打包。页面采用原生 DOM 控件，角色�
 
 首关单人由浏览器调用 `stepBattle()`，第二至四关离线时将玩家与 AI 输入一起交给 `stepDuoBattle()`。双人由 Node.js 房间收集两个席位的输入，调用 `stepDuoBattle()`。正常战斗每秒模拟 60 步、发送约 20 份快照，服务端统一计算伤害与结算。客户端只平滑绘制位置、朝向和动作，不自行计算命中。房间生命周期与断线处理见[多人联机](03-multiplayer.md)。
 
+### 命中事件与画面反馈
+
+模拟层在直接命中首领并扣血时填写 `BattleEvent.impact`（`light`、`heavy` 或 `critical`）。结算后将实际扣血与未计入标记和失衡加成的取整伤害比较，避免在残血、阶段上限或减伤抵消加成时误报暴击。联机复用同一条命中事件，客席转换只交换玩家席位。
+
+`src/ui/hitChain.ts` 按战斗时间计算个人连击。`src/scene/strikeMotion.js` 只短暂保留剑客画面中可见的出刀姿势，移动、闪避、预警和网络同步照常推进。收到 `won` 后才放慢模型时间。`src/scene/impacts.js` 复用实例化网格，音效在同一批事件中合并同类命中。可用 `node --experimental-strip-types --test tests/impact-*.test.mjs tests/strike-motion.test.mjs` 验证命中、连击和镜头。
+
 ### 职业从选角到结算
 
 1. 营地和邀请页共用当前选角。房间创建或加入时，服务端校验职业和色号，缺失或非法职业回退到剑客。开战、重试与换关时，模拟从两个席位恢复职业。离线第二至四关由 `companionFor()` 选择搭档，`allyInput()` 产生与玩家一致的操作指令。

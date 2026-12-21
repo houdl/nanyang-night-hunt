@@ -225,7 +225,7 @@ export function enemyBars(root: HTMLElement) {
   const bars = Array.from({length:2},() => {
     const item = template.cloneNode(true) as HTMLElement
     const find = (selector:string) => item.querySelector<HTMLElement>(selector)!
-    return {item,name:find('strong'),en:find('em'),hp:find('.boss-hp'),value:find('.boss-txt'),stagger:find('.stagger'),
+    return {item,name:find('strong'),en:find('em'),hp:find('.boss-hp'),loss:find('.hp-loss'),lastHp:0,value:find('.boss-txt'),stagger:find('.stagger'),
       shadow:find('.shadow'),marked:find('.marked'),poison:find('.poison'),slowed:find('.slowed'),
       rage:find('.rage'),intent:find('.intent'),debuff:find('.debuff')}
   })
@@ -247,7 +247,13 @@ export function enemyBars(root: HTMLElement) {
       bar.item.classList.toggle('locked',multiple && !dead && index===target)
       bar.item.classList.toggle('defeated',dead)
       set(bar.value,multiple && dead?oil && !state.alley?'已撤离':'已击败':Math.ceil(100*b.hp/b.maxHp)+'%')
-      bar.hp.style.transform='scaleX('+b.hp/b.maxHp+')'
+      bar.item.classList.toggle('exposed',b.action==='stunned')
+      const fraction=b.hp/b.maxHp
+      if (fraction!==bar.lastHp || !bar.hp.style.transform) {
+        bar.loss.classList.toggle('falling',fraction<bar.lastHp)
+        bar.hp.style.transform=bar.loss.style.transform='scaleX('+fraction+')'
+        bar.lastHp=fraction
+      }
       const lake=state.lake
       const challenge=lake && b.action==='windup' && (lake.move==='storm'||lake.move==='coil'||lake.move==='doom')
       const haunt=state.stilts?.cast

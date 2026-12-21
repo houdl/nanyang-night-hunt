@@ -122,6 +122,7 @@ test('鬼火按追踪席位移动，撞躯体反噬、撞人扣血。重连、�
   tick(s)
   assert.ok(has(s,'hauntHit'))
   assert.equal(s.boss.hp,STILTS.bossHp-16)
+  assert.equal(s.events.find(e=>e.type==='hit' && e.target==='boss').impact,undefined)
   assert.deepEqual(c.fires.map(f=>f.id),[1,2])
   const view=tweenBattle(first,s,.5)
   assert.equal(view.stilts.cast.fires[0].x,(8+c.fires[0].x)/2)

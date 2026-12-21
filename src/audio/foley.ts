@@ -1,6 +1,7 @@
 // 以秒为单位，所有声部在本地叠成一段干声，播放端负责空间感与混音。
 const seconds = {
   slash: .23, dash: .36, dodge: .31, hit: .2, heavy: .42, hurt: .34,
+  critical:.32, fracture:.48,
   guard: .56, break: .65, steal: .47, pickup: .44, summon: .96,
   cackle: .74, slide: .76, sand: .64, slip: .52, warning: .45, rage: .88, splash: .58,
   kindle:.33, blowpipe:.21, seed:.29, vines:.48, lightning:.84, bloom:.69, ward:.65,
@@ -254,6 +255,25 @@ export function foley(id: Effect, rate: number): Float32Array {
       ring(.015, .34, .44, 735, 75)
       ring(.023, .23, .31, 1390, 280)
       break
+    case 'critical':
+      // 铁刃先咬住目标，再响起一对铜片泛音。收尾短于游侠最快连射的间隔。
+      thump(0,.25,1,104)
+      noise(.002,.068,1.03,4250,1150)
+      ring(.006,.15,.37,1840,318)
+      ring(.021,.29,.56,1175,62)
+      ring(.038,.27,.33,1760,25)
+      ring(.042,.14,.19,2870)
+      break
+    case 'fracture':
+      // 失衡时先裂后塌，低频与触发破防的那一击错开。
+      for (const [i,hz] of [934,622,349].entries()) {
+        const at=.034*i
+        noise(at,.086,.86,3270-490*i,510)
+        ring(at,.19,.52,hz,219)
+      }
+      thump(.079,.39,1.1,78)
+      for(let i=0;i<12;i++) ring(.1+random()*.26,.1,.22,750+2240*random())
+      break
     case 'hurt':
       thump(0, .25, 1, 98)
       voice(.016, .27, .9, 119, 569)
@@ -358,7 +378,7 @@ export function foley(id: Effect, rate: number): Float32Array {
     pcm[i] = (pcm[i] - dc) * Math.min(1, (pcm.length - i - 1) / (.008 * rate))
     peak = Math.max(peak, Math.abs(pcm[i]))
   }
-  const drive = id === 'guard' || id === 'heavy' ? 1.72 : .87
+  const drive = id === 'guard' || id === 'heavy' || id === 'critical' || id === 'fracture' ? 1.72 : .87
   const gain = drive / peak
   const norm = .8 / Math.tanh(drive)
   for (let i = 0; i < pcm.length; i++) pcm[i] = norm * Math.tanh(gain * pcm[i])

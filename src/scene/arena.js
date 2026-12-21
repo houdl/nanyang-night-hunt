@@ -6,6 +6,7 @@ import { createSwordsman } from './hunter.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
 import { contactShadow, disposeModel, groundRing, guardArc, guardShield } from './surfaces.js'
 import { createImpacts } from './impacts.js'
+import { bossReaction, breaksGuard, strikeMotion } from './strikeMotion.js'
 import { createSpirit } from './spirit.js'
 import { petFor } from '../game/petPlans.ts'
 import { createProfessionEffects, spellColor } from './professionEffects.js'
@@ -297,7 +298,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     root.add(model.actor)
     const fx=lake || stilts ? ()=>{} : bossEffects(root,style,reduced,minyak,createSkillEffects)
     const oil=minyak && createOilEffects(root,model.actor,reduced)
-    enemies[i]={...model,root,style,fx,oil,defeatedAt:null}
+    enemies[i]={...model,root,style,fx,oil,defeatedAt:null,reaction:bossReaction(model,reduced)}
     scene.add(root)
     if(i===1)showTarget??=targetMarker(scene,reduced)
   }
@@ -316,6 +317,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const selfFx = playerEffects(scene)
   const allyFx = other && playerEffects(scene,true)
   const fx = createImpacts(scene,reduced)
+  const strikes = strikeMotion(reduced)
   const aid = (alley || stilts) && aidEffects(scene,fx,reduced,createGuestHead)
   const renderShades = !alley && !stilts && !lake && shadeActors(scene,reduced,createShade)
   const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
@@ -413,7 +415,9 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     clip.normal.set(-s,0,-c)
     clip.constant=far+1.65
   }
-  function update(state,yaw,time,dt,phase) {
+  function update(state,yaw,elapsed,dt,phase) {
+    const time=strikes.clock(elapsed)
+    const fxStep=time-strikes.clock(elapsed-dt)
     const {player:p,boss:b}=state
     syncEnemies(state)
     const ally=other && state.partner
@@ -426,7 +430,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     team.hero.position.set(p.x,0,p.z)
     team.hero.rotation.y=p.yaw
     const idle=phase==='ready' || state.shades.length>0
-    team.update(pose && p.hp ? {...p,action:'draw',progress:pose.draw} : p,time)
+    team.update(pose && p.hp ? {...p,action:'draw',progress:pose.draw} : strikes.pose(p,time),time)
     if (pose && (alley || stilts || lake)) pose.altitude=0
     const live=[]
     for(const enemy of enemies){
@@ -448,7 +452,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       if(!boss)continue
       if(boss.hp>0) live.push(boss)
       actor.position.set(boss.x,pose?.altitude ?? 0,boss.z)
-      actor.rotation.y=boss.yaw
+      actor.rotation.set(0,boss.yaw,0)
+      enemy.reaction.restore()
       if(escaping && !reduced){
         actor.position.y=vanish*2.15
         actor.rotation.y+=vanish*PI
@@ -456,7 +461,10 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       actor.scale.setScalar(max(.001,size))
       const motion=pose ? {...boss,action:'arrival',progress:pose.descent} :
         idle && boss.hp>0 ? {...boss,action:'idle'} : boss
-      if(size>0)enemy.update(motion,time,state,pose)
+      if(size>0) {
+        enemy.update(motion,time,state,pose)
+        enemy.reaction.apply(time,boss.hp>0)
+      }
       if(oil){
         if(size>0)oil.update(motion,time,state)
         else oil.reset()
@@ -529,9 +537,10 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       spirit.reset()
       companion?.reset()
     }
+    if (!intro && !departed && !state.lake?.combined) strikes.lens(camera,center,elapsed,lake)
     const inShot=!pose || time<INTRO.arrival
-    spirit.update(inShot ? p : null,ally,camera,time,dt,reduced,state.time)
-    companion?.update(inShot ? ally : null,p,camera,time,dt,reduced,state.time)
+    spirit.update(inShot ? p : null,ally,camera,time,fxStep,reduced,state.time)
+    companion?.update(inShot ? ally : null,p,camera,time,fxStep,reduced,state.time)
     previousTime=time
     if(renderShades) renderShades(state,time,pose)
     if(showTarget){
@@ -543,7 +552,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(stilts)enemies[0].mark(state,camera,time,pose)
     if(aid)aid(state)
     if(spells)spells.update(state,time,pose)
-    fx.update(dt)
+    fx.update(fxStep)
     magic.update(state,time,intro,pose)
     market.update(time,camera,pose?.omen ?? (state.shades.length ? .26 : 0),state.alley,state,pose)
   }
@@ -553,6 +562,16 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const actor=seat===1 ? state.partner : state.player
     const enemy=enemies[bossId]
     const boss=enemy && state[enemy.style.key]
+    if (boss && !state.lake?.combined) {
+      strikes.contact(e,actor,boss,time)
+      if (type==='won') {
+        fx.burst({...boss,y:lake?2.86:stilts?1.86:1.05},'victory',gold)
+      }
+      if (breaksGuard(type,boss)) {
+        enemy.reaction.strike('heavy',boss.yaw+PI,time)
+        fx.burst({...boss,y:lake?2.45:stilts?1.78:.84},'fracture',jade)
+      }
+    }
     if(spells)spells.event(e,time)
     if(type==='bolt')fx.burst({x,z},'bolt',spellColor.thunder)
     if(type==='burst')fx.burst({x,z},'bolt',spellColor.fire)
@@ -579,7 +598,6 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(type==='collapse')fx.burst({x,z,y:1.1},'shatter',seat?gold:jade)
     if(type==='dragonPhase')fx.burst({...boss,y:2.5},'land',gold)
     if(type==='finish')fx.burst({...boss,y:1.5},'bolt',jade)
-    if(stilts && type==='stun' && boss)fx.burst(boss,'shatter',jade)
     if(type==='sand')fx.burst({x,z},'sand')
     if(type==='slip'){fx.burst({x,z},'sand');magic.breakAt({x,z},time)}
     if(type==='shatter')fx.burst({x,z},'shatter')
@@ -588,16 +606,19 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       fx.burst(boss,'shatter',enemy.style.tint)
     }
     if(type==='hit' && target==='boss' && boss){
-      const heavy=actor?.combo===3 || actor?.action==='counter' || actor?.action==='dash' || boss.hp===0
       // 火花落在朝向攻击者的一侧，避免被小鬼的身体遮住。
       const {x,z}=boss
       const dx=(actor?.x ?? x)-x, dz=(actor?.z ?? z)-z
       const offset=.48/max(.48,Math.hypot(dx,dz))
       const point={x:x+dx*offset,z:z+dz*offset}
-      if(ability) {
-        const height=.98+jumpHeight(boss,enemy.oil)
-        fx.burst({...point,y:height},ability==='seeker' || ability==='thunder' ? 'strong' : 'spell',spellColor[ability])
-      }else fx.burst(point,heavy ? 'strong' : 'cut')
+      const height=stilts ? 1.85 : lake ? 2.22 : .98+jumpHeight(boss,enemy.oil)
+      if(e.impact && actor) {
+        const angle=Math.atan2(-dx,-dz)
+        enemy.reaction.strike(e.impact,angle,time)
+        fx.strike({...point,y:height},actor.job,e.impact,spellColor[ability],angle)
+      } else if(ability || e.petMove) {
+        fx.burst({...point,y:height},'spell',e.petMove ? jade : spellColor[ability])
+      } else fx.burst(point,'cut')
     }
     if(!actor)return
     if(type==='break')magic.breakAt(actor,time)
@@ -608,6 +629,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   function reset(){
     distance=previousTime=0
     departedAt=finaleAt=undefined
+    strikes.reset()
     fx.reset()
     if(aid)aid()
     magic.reset()
@@ -619,6 +641,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     for(const enemy of enemies){
       if(enemy.oil)enemy.oil.reset()
       enemy.defeatedAt=null
+      enemy.reaction.reset()
+      enemy.actor.rotation.set(0,0,0)
       enemy.actor.scale.setScalar(1)
       enemy.fx(null,null)
     }

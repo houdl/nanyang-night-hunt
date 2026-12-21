@@ -23,6 +23,12 @@ const abilitySounds:Record<Ability,Layer|null> = {
   poison:null, venom:null,
 }
 
+// 同一个命中采样，短剑保留低频，符火偏沉，竹箭干脆，药籽较轻。
+const strikeTone:Record<Player['job'],{level:number,pitch:number}> = {
+  pendekar:{level:1,pitch:1}, bomoh:{level:.79,pitch:.86},
+  ranger:{level:.71,pitch:1.34}, healer:{level:.69,pitch:1.14},
+}
+
 const hauntRelease:Record<HauntMove,Layer>={
   thread:['vines',.73,.81],leech:['steal',.73,.65],gaze:['ward',.72,1.28],
   night:['vanish',.74,.64],walker:['heavy',.45,.78],wisps:['kindle',.82,1.22],ritual:['summon',.78,.83],
@@ -46,6 +52,16 @@ export function combatCues(play:PlayEffect) {
   const threats = ['', '']
   let lastEventTime=-1,guestStart=-1,aidWarning=-1,aidLaunch=-1,aidImpact=-1
   return (state:Battle, yaw:number) => {
+    // 同一模拟时刻可能因重连重发。终结合击的两份分摊伤害只播一次雷爆。
+    if (state.time>0 || state.stilts || state.aid?.called) {
+      if(state.time===lastEventTime)return
+      lastEventTime=state.time
+    }
+    if (state.events.some(e=>e.type==='finish')) {
+      play('lightning',0,.95,.79)
+      play('burst',0,.93,.81)
+      return
+    }
     const {player,partner,boss,twin}=state
     const listener=player.hp ? player : partner ?? player
     const pan = (p:{x:number,z:number}) => Math.max(-.8,Math.min(.8,
@@ -118,10 +134,6 @@ export function combatCues(play:PlayEffect) {
       if (twin) enemy(twin,1)
     }
 
-    if(state.stilts || state.aid?.called) {
-      if(state.time===lastEventTime)return
-      lastEventTime=state.time
-    }
     // 援军与主将独立发声。用模拟时间辨认同一次蓄力，快照重发不会重复预警。
     const guest=state.aid?.guest
     if(guest) {
@@ -145,6 +157,7 @@ export function combatCues(play:PlayEffect) {
     }
     const events=partner && state.events.length>1
       ? [...state.events].sort((a,b)=>(a.seat ?? 0)-(b.seat ?? 0)) : state.events
+    let criticalPlayed=false
     for (const e of events) {
       const victim=e.bossId===1 && twin ? twin : boss
       const actor=e.seat===1 && partner ? partner : player
@@ -166,7 +179,7 @@ export function combatCues(play:PlayEffect) {
           break
         case 'resonate': play('summon',at,.73,gain===1?.91:1.34); break
         case 'dragonBreak':
-          play(e.dragonMove==='mirror'?'vanish':'break',at,.8,1.32)
+          play(e.dragonMove==='mirror'?'vanish':'fracture',at,.8,1.32)
           play('ward',0,.68,1.24)
           break
         case 'dragonCast':
@@ -177,10 +190,6 @@ export function combatCues(play:PlayEffect) {
           if(e.dragonMove==='storm')play('lightning',at,1,.8)
           if(e.dragonMove==='breath')play('kindle',at,1,.59)
           if(e.dragonMove==='vortex')play('splash',at,.91,1.2)
-          break
-        case 'finish':
-          play('lightning',0,.95,.79)
-          play('burst',0,.93,.81)
           break
         case 'lamp':
           play('ward',at,.75,1.24)
@@ -206,15 +215,17 @@ export function combatCues(play:PlayEffect) {
           if(e.petMove) {
             if(e.petFirst) layer(petSounds[e.petMove],at,gain)
           } else if (e.target==='player') play('hurt',pan(actor),gain)
-          else if(e.ability) {
-            // 持续毒伤和地面法术不叠打击声。蓄力火符炸中多只小鬼也只响一次爆炸。
-            if (e.ability==='fire' && events.some(other=>other.type==='burst' && other.seat===e.seat)) break
-            if (e.ability==='fire' || e.ability==='herb' || e.ability==='dart' || e.ability==='seeker') {
-              play('hit',side,.6*gain,e.ability==='dart'?1.36:.96)
-            }
-          } else {
-            const heavy=actor.action==='counter' || actor.action==='dash' || actor.combo===3 || !victim.hp
-            play(heavy?'heavy':'hit',side,gain)
+          else if (e.target==='boss' && e.amount!==0) {
+            // 飞行途中角色可能已经换招。直接读取命中事件，毒伤和持续法阵保持安静。
+            if (e.ability==='poison' || e.ability==='venom' || e.ability==='bind') break
+            const area=e.ability==='thunder' || e.ability==='fire' &&
+              events.some(other=>other.type==='burst' && other.seat===e.seat)
+            const {level,pitch}=strikeTone[actor.job]
+            // 落雷和蓄力火符已有爆炸低音，多目标暴击只补一声较轻的金属亮音。
+            if (e.impact==='critical') {
+              if (!criticalPlayed) play('critical',at,level*gain*(area ? .58 : 1),pitch)
+              criticalPlayed=true
+            } else if (!area) play(e.impact==='heavy'?'heavy':'hit',at,level*gain,pitch)
           }
           break
         case 'guard': play('guard',pan(actor),gain); break
@@ -222,7 +233,7 @@ export function combatCues(play:PlayEffect) {
         case 'steal': play('steal',side,gain); break
         case 'drain': play('steal',pan(actor),gain*.43,1.24); break
         case 'pickup': play('pickup',pan(actor),gain); break
-        case 'stun': play('guard',side,.64,.68); break
+        case 'stun': play('fracture',side,.82,.94); break
         case 'defeat': play('summon',side,.62,1.25); break
         case 'finalRage': play('rage',side,.94,1.18); break
         case 'rage': play('rage',side); break

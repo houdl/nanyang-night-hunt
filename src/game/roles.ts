@@ -1,5 +1,5 @@
 import type { Profession } from './character'
-import type { Battle, BattleEvent, Boss, Player } from './combat'
+import type { Battle, BattleEvent, Boss, Player, Strike } from './combat'
 import { isMinyak } from './pursuit.ts'
 import { KITS, CHARGE } from './rules.ts'
 export { KITS, CHARGE, RUN_SPEED, companionFor } from './rules.ts'
@@ -23,7 +23,7 @@ type Effects = {
   mirrorStrike:(s:Battle,p:Player)=>boolean
   mirrorTarget:(s:Battle,p:Player)=>Point
   emit:(s:Battle, p:Player, event:BattleEvent, b?:Boss)=>void
-  hurt:(s:Battle, p:Player, b:Boss, damage:number, stagger:number, ability:Ability)=>void
+  hurt:(s:Battle, p:Player, b:Boss, damage:number, stagger:number, ability:Ability, strike?:Strike)=>void
   shatter:(s:Battle, p:Player, radius:number, center:Point)=>boolean
 }
 
@@ -118,12 +118,12 @@ function hitBasic(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
   if(p.job==='pendekar') return
   const spec=attacks[p.job]
   const damage=spec.damage[shot.combo-1]
-  fx.hurt(s,p,b,damage,spec.stagger,shot.kind)
+  fx.hurt(s,p,b,damage,spec.stagger,shot.kind,shot.charged ? 'heavy' : 'light')
   if(shot.charged) {
     fx.emit(s,p,{type:'burst',ability:'fire',target:'boss',x:b.x,z:b.z},b)
     const other=b===s.twin ? s.boss : s.twin
     if(other?.hp && gap(b,other)<=CHARGE.radius && !blocked(s,p,other,shot,fx))
-      fx.hurt(s,p,other,damage,spec.stagger,'fire')
+      fx.hurt(s,p,other,damage,spec.stagger,'fire','heavy')
   } else if(shot.combo===3 && shot.kind==='dart' && b.hp) {
     if(!b.poison) b.poisonTick=1
     b.poison=3
@@ -161,7 +161,7 @@ function resolveShots(s:Battle,fx:Effects) {
     if(shot.progress<1) continue
     if(shot.shadeId===undefined && blocked(s,p,boss,shot,fx)) continue
     if(shot.kind==='seeker') {
-      fx.hurt(s,p,boss,31,12,'seeker')
+      fx.hurt(s,p,boss,31,12,'seeker','heavy')
       if(boss.hp) boss.mark=5
     } else {
       if(p.hp) p.energy=Math.min(p.maxEnergy,p.energy+6)
@@ -200,7 +200,7 @@ function tickField(s:Battle,f:Field,enemies:Boss[],fx:Effects) {
   }
   for(const b of enemies) {
     if(!b.hp || !inside(b)) continue
-    if(f.kind==='thunder') fx.hurt(s,caster,b,58,28,'thunder')
+    if(f.kind==='thunder') fx.hurt(s,caster,b,58,28,'thunder','heavy')
     if(f.kind==='bind') fx.hurt(s,caster,b,4,2,'bind')
     if(f.kind==='venom') fx.hurt(s,caster,b,4,0,'venom')
   }
