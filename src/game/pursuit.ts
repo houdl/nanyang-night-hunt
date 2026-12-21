@@ -1,5 +1,6 @@
 import type {Battle,Boss} from './combat.ts'
 import {localPursuitChoice} from './pursuitDirector.ts'
+import {recordPursuitChoice,startEscape} from './bossDecisions.ts'
 
 export const PURSUIT={
   soloAt:20, duoAt:12, decisionTime:2, assistance:10, injuryCap:.2,
@@ -97,11 +98,16 @@ export function pursuitAnswer(s:Battle,q:PursuitQuestion) {
   if(q.answer===undefined && s.time+1e-9<q.until)return
   const timely=q.answer!==undefined && s.time<=q.until+1e-9
   const yes=timely?q.answer!:localPursuitChoice(s,q)
-  const source=timely?sources[q.source??'local']:sources.local
-  if(!yes || q.kind==='escape')return {yes,source}
+  const originId=timely?q.source??'local':'local'
+  const source=sources[originId]
+  if(!yes || q.kind==='escape') {
+    recordPursuitChoice(s,q,yes,originId)
+    return {yes,source}
+  }
   const joint:JointOrder=timely && q.plan ? {plan:q.plan,source} : {plan:localPlan(s,q),source:sources.local}
   const name=jointName(s.aid?.stage??1,joint.plan)
   const action=q.kind==='call'?'提议':joint.plan===q.proposal?'采纳':'选择'
+  recordPursuitChoice(s,q,yes,originId,action+name)
   const origin=source===joint.source?source:source+'回应 · '+joint.source+'选招'
   return {yes,source,joint,detail:origin+' · '+action+name}
 }
@@ -160,6 +166,7 @@ export function updatePursuit(s:Battle,createOil:()=>Boss) {
     ghost.ward=0
     ghost.stealing=false
     ghost.action='escape'
+    startEscape(s)
     ghost.duration=PURSUIT.escapeTime
     ghost.progress=0
     pursuitLog(s,'即将逃脱',PURSUIT.escapeTime+' 秒','打出失衡或击杀可阻止逃脱')

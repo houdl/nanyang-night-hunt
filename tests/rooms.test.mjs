@@ -141,6 +141,104 @@ test('两席请求相同提示仅计一次用量，个人回复分发到各自�
   assert.deepEqual(back.state.agentUsage,meter)
 })
 
+function pendingReviews() {
+  const requests=[]
+  const planner=Object.assign(async(_,signal,report)=>{
+    report({source:'model',input:5,output:1})
+    return 0
+  },{
+    async review(facts,signal,report) {
+      const pending=Promise.withResolvers()
+      requests.push({facts,signal,resolve:pending.resolve})
+      const choice=await pending.promise
+      report({source:'model',input:10+choice,output:2,model:'MiniMax M3.1 Flash'})
+      return choice
+    },
+  })
+  return {planner,requests}
+}
+
+test('联机复盘按席位读取职业、战绩和灵宠，两份回复逆序返回仍按全房计费，重连不重发',async()=>{
+  const {planner,requests}=pendingReviews()
+  const {a,b,ready,tick,peer}=session(undefined,planner)
+  ready({profession:'ranger'},{profession:'pendekar'})
+  await b.command('hint',{id:1,round:1,situation:'engage'})
+  for(let seq=0;seq<100;seq++) {
+    a.input(seq,{attack:true})
+    tick(3)
+  }
+  tick(60*120)
+  assert.equal(a.room.phase,'settled')
+  assert.equal(requests.length,2)
+  assert.ok(requests[0].facts.damage>requests[1].facts.damage)
+  assert.ok(requests[0].facts.petCasts>requests[1].facts.petCasts)
+  for(const [seat,p] of [a.state.player,a.state.partner].entries()) {
+    const {facts}=requests[seat],row=a.state.tour.current[seat]
+    assert.equal(facts.job,p.job)
+    assert.equal(facts.damage,row.damage)
+    assert.equal(facts.pet,row.pet)
+    assert.equal(facts.petCasts,p.petStats?.casts??0)
+    assert.equal(facts.lethal,row.defense.lethal??null)
+    assert.equal(facts.hits,row.defense.hits)
+    assert.equal(a.state.agentUsage.review.results[seat].source,'pending')
+  }
+  assert.equal(a.state.agentUsage.review.pending,2)
+  requests[1].resolve(1)
+  await new Promise(setImmediate)
+  const {code,token}=b.seat
+  b.disconnect()
+  const back=peer()
+  back.command('resume',{code,token})
+  const {review}=back.state.agentUsage
+  assert.equal(review.pending,1)
+  assert.equal(review.results[0].source,'pending')
+  assert.deepEqual(review.results[1],{source:'model',focus:requests[1].facts.choices[1]})
+  requests[0].resolve(0)
+  await new Promise(setImmediate)
+  const {meter,round}=a.last('usage')
+  assert.equal(round,1)
+  assert.deepEqual(a.last('usage'),back.last('usage'))
+  assert.equal(meter.review.model,'MiniMax M3.1 Flash')
+  assert.equal(meter.review.calls,2)
+  assert.deepEqual(meter.review.results[0],{source:'model',focus:requests[0].facts.choices[0]})
+  assert.deepEqual(meter.review.results[1],review.results[1])
+  assert.deepEqual(usageSummary(meter),{
+    total:'31',input:'26',output:'5',pending:0,calls:3,cache:0,unknown:false,partial:false,
+  })
+  assert.equal(requests.length,2)
+})
+
+test('雨巷复盘跳过托管席位，再战后旧回复不覆盖新局结果或用量',async()=>{
+  const {planner,requests}=pendingReviews()
+  const {a,b,tick}=alleySession(planner)
+  a.command('ready')
+  b.disconnect()
+  for(const round of [1,2]) {
+    a.input(0,{attack:true})
+    tick(60*150)
+    assert.equal(a.room.phase,'settled')
+    assert.equal(requests.length,round)
+    assert.equal(a.state.agentUsage.review.pending,1)
+    assert.deepEqual(Object.keys(a.state.agentUsage.review.results),['0'])
+    if(round===1) {
+      a.command('retry')
+      assert.ok(requests[0].signal.aborted)
+      assert.deepEqual(a.state.agentUsage,agentUsage())
+    }
+  }
+  requests[1].resolve(1)
+  await new Promise(setImmediate)
+  const {round,meter}=a.last('usage')
+  assert.equal(round,2)
+  assert.equal(meter.review.total,13)
+  assert.deepEqual(meter.review.results[0],{source:'model',focus:requests[1].facts.choices[1]})
+  const count=a.packets.length
+  requests[0].resolve(0)
+  await new Promise(setImmediate)
+  assert.equal(a.packets.length,count)
+  assert.equal(a.last('usage').meter.review.total,13)
+})
+
 test('开场等待时即时广播处理中，重连后仍计入本局用量但旧提示不发到新连接',async()=>{
   const pending=Promise.withResolvers()
   const {a,b,ready,peer}=session(undefined,async (data,signal,report)=>{

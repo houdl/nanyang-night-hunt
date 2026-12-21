@@ -3,7 +3,7 @@ import { dragonNames, hauntNames, responseNames, skillNames } from './bossTactic
 import { isMinyak } from './pursuit.ts'
 
 // 招式标识随受击事件传递。只有结算时才把它展开成中文，避免把文案放进每帧快照。
-const attacks={
+export const attacks={
   shade:['小鬼','幻影扑击','幻影扑来时翻滚穿过它们，打碎幻影。'],
   pounce:['小鬼',skillNames.pounce,'扑击路线锁定后，向侧面闪避。'],
   steal:['小鬼','窃能扑击','侧闪躲开扑击。若能量被偷，追上小鬼打落能量球。'],

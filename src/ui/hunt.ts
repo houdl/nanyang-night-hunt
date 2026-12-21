@@ -6,6 +6,7 @@ import { duoTiming } from './duoTiming'
 import type { Party } from '../game/duo'
 import { cleared, previousStage, markCleared, recordWin, type Stage } from '../game/progress'
 import { agentUsage, carryUsage, metered, requestChoice } from '../game/agentUsage'
+import { requestReview, type ReviewFacts } from '../game/review'
 import { bossDirector, type BossObservation } from '../game/bossDirector'
 import { createPursuitAlley, createPursuitBattle, isMinyak } from '../game/combat'
 import { pursuitDirector, requestPursuitOrder } from '../game/pursuitDirector'
@@ -169,6 +170,7 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
   }
   const sequence = prologue(root, sound, skip,job,alley,!!state.twin,stilts,lake)
   let meter=(state.agentUsage??=agentUsage())
+  let reviewController:AbortController|undefined
   const agents=createAgentHud(root,state,party?.seat,touch)
   const recap=createRecap(root,party?.seat)
   if(!party && (state.pursuit?.log.length || state.entryWounds))agents.observe(state)
@@ -638,6 +640,7 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     if (party && online()) party.send('input',controller.read())
   }
   function restart(next: Battle) {
+    reviewController?.abort()
     phase='ready'
     root.classList.remove('finale')
     sound.scene(place,'ready')
@@ -700,6 +703,7 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
   }
   byId('return').onclick=()=>{ dispose(); leave() }
   function dispose(){
+    reviewController?.abort()
     sound.menu(false)
     sound.scene('camp','ready')
     cancelAnimationFrame(frame)
@@ -761,6 +765,12 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
   }
   function enterEnding() {
     phase='ending'
+    if(!party && state.status!=='escaped') {
+      reviewController=new AbortController()
+      const ask=requestChoice<ReviewFacts>('/api/review')
+      void requestReview(state,0,(data,signal,report)=>ask(data,
+        AbortSignal.any([signal,AbortSignal.timeout(15000)]),report),reviewController.signal,refreshUsage)
+    }
     const finale=combinedVictory(state) && !reduced
     endTime=elapsed+(finale?2.15:.85)
     if(finale)root.classList.add('finale')

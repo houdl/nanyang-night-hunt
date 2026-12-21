@@ -16,7 +16,8 @@ function estimate(meter:AgentUsage,usage:ReturnType<typeof usageSummary>) {
 // 模型调用按房间计量。缓存可以产生有效指令，执行率只看当前猎人灵宠实际收到的指令。
 export function agentSummary(meter:AgentUsage,player:Pick<Player,'petReviews'>) {
   const usage=usageSummary(meter)
-  const byRole={pet:meter.pet.calls,boss:meter.boss.calls,hint:meter.hint.calls,ally:meter.ally.calls}
+  const byRole={pet:meter.pet.calls,boss:meter.boss.calls,hint:meter.hint.calls,ally:meter.ally.calls,
+    review:meter.review?.calls??0}
   const reviews=player.petReviews??[]
   const total=reviews.length,used=reviews.filter(r=>r.used).length
   const petOrders={total,used,rate:total?Math.round(100*used/total)+'%':'—'}

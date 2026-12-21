@@ -1,18 +1,23 @@
+import type { ReviewDecision } from './review'
+
 type Source='model'|'cache'|'off'|'limit'|'error'
-export type UsageReceipt={source:Source,input?:number,output?:number,total?:number,costMicros?:number}
+export type UsageReceipt={source:Source,input?:number,output?:number,total?:number,costMicros?:number,model?:string}
 export type ModelCall<T>=(data:T,signal:AbortSignal,receipt?:(usage:UsageReceipt)=>void)=>Promise<number|undefined>
 export type UsageBucket={
   input:number,output:number,total:number,partial:boolean,unknown:boolean,
   pending:number,cache:number,calls:number,last?:Source
   costMicros?:number|null
 }
-export type AgentUsage=Record<'pet'|'boss'|'hint'|'ally',UsageBucket>
-const bucket=():UsageBucket=>({input:0,output:0,total:0,partial:false,unknown:false,pending:0,cache:0,calls:0})
+export type AgentUsage=Record<'pet'|'boss'|'hint'|'ally',UsageBucket> & {
+  review?:UsageBucket & {results:Partial<Record<0|1,ReviewDecision>>,model?:string}
+}
+export const bucket=():UsageBucket=>({input:0,output:0,total:0,partial:false,unknown:false,pending:0,cache:0,calls:0})
 export const agentUsage=():AgentUsage=>({pet:bucket(),boss:bucket(),hint:bucket(),ally:bucket()})
 
 // 联战只继承已收到的回执。上一关未完的请求不再等待，不能把残留的「分析中」带到雨巷。
 export function carryUsage(meter:AgentUsage):AgentUsage {
   const next=structuredClone(meter)
+  if(next.review)next.review.results={}
   for(const part of Object.values(next)) {
     if(part.pending)part.unknown=part.partial=true
     part.pending=0

@@ -1,4 +1,5 @@
 import { requestChoice, type ModelCall } from './agentUsage.ts'
+import { finishBossDecisions, rememberQuestion } from './bossDecisions.ts'
 import { ambushMoves, bossTactics, stiltMoves } from './bossTactics.ts'
 import type { Battle, Boss, Player } from './combat.ts'
 import type { HauntMove } from './haunt.ts'
@@ -30,6 +31,7 @@ const encounter=(s:Battle)=>s.lake ? undefined : s.alley || s.stilts ? s.aid : s
 export function localPursuitChoice(s:Battle,q:Question):boolean {
   // 猎人已经濒危时，援军可拒绝冒险，小鬼也会选择留下补刀。
   const strongest=Math.max(percent(s.player),s.partner ? percent(s.partner) : 0)
+  rememberQuestion(q,s.partner?'两名猎人中最高生命 '+strongest+'%':'猎人生命 '+strongest+'%')
   if(q.kind==='call')return strongest>0
   return strongest>20
 }
@@ -138,7 +140,10 @@ export function pursuitDirector(plan?:ModelCall<PursuitObservation>) {
     try {
       const hurt=hits.reduce((sum,h)=>sum+(h.id===q.bossId ? h.amount : 0),0)
       let cached=false
-      const choice=await request(snapshot(s,b,q,hurt,trail),call.signal,r=>{cached=r.source==='cache'})
+      const data=snapshot(s,b,q,hurt,trail)
+      const hp=data.stage===1?data.toyolHp:data.bossHp
+      rememberQuestion(q,'主将生命 '+hp+'%，目标生命 '+data.hp+'%')
+      const choice=await request(data,call.signal,r=>{cached=r.source==='cache'})
       if(!current())return
       if(s.time>=q.until || (choice!==0 && choice!==1 && !(choice===2 && q.kind!=='escape')))return fallback()
       q.answer=choice!==0
@@ -153,6 +158,7 @@ export function pursuitDirector(plan?:ModelCall<PursuitObservation>) {
   }
 
   function observe(s:Battle) {
+    if(s.status!=='playing')finishBossDecisions(s)
     if(s!==battle)reset()
     const run=encounter(s)
     if(!run || s.status!=='playing') {

@@ -10,6 +10,7 @@ import { petLedger } from '../src/game/petExperience.ts'
 import { petDirector } from '../src/game/petDirector.ts'
 import { bossDirector } from '../src/game/bossDirector.ts'
 import { agentUsage, carryUsage, metered } from '../src/game/agentUsage.ts'
+import { requestReview } from '../src/game/review.ts'
 import { lessonsFor } from '../src/game/petPlans.ts'
 
 const MAX_ROOMS = 100
@@ -126,6 +127,7 @@ function begin(room, time, nextStage=false) {
       broadcast(room,{type:'usage',round,meter})
   }
   room.prompts=new AbortController()
+  room.review=room.planner?.review && (seat=>requestReview(room.state,seat,room.planner.review,room.prompts.signal,changed))
   room.hint=room.planner && metered(()=>meter.hint,room.planner,changed)
   room.bossDirector=room.planner?.boss && bossDirector(metered(()=>meter.boss,room.planner.boss,changed))
   room.pursuitDirector=room.state.aid || (room.pursuit && room.stage===1) ? pursuitDirector(
@@ -183,6 +185,8 @@ function advance(room, time) {
       }
       room.phase = 'settled'
       room.activity = time
+      // 只为在线的真人复盘。首帧带上等待状态，后续结果沿用按回合隔离的用量消息。
+      for(const [i,seat] of room.seats.entries())if(seat.peer)room.review?.(i)
       describe(room)
       snapshot(room)
       return

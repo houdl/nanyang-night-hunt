@@ -193,7 +193,8 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat,touch=
     const count=log.pet.length+log.boss.length
     const settled=!root.querySelector<HTMLElement>('#recap-detail')!.hidden
     history.hidden=!count && !settled
-    set(summary,settled?'详细战报'+(count?'　'+count+' 条':''):'本局战报　'+count+' 条')
+    const decisions=settled ? root.querySelector('#decision-list')?.childElementCount : 0
+    set(summary,(decisions?'决策时间线 '+decisions+' 条　·　':'')+(settled?'详细战报':'本局战报')+(count?' '+count+' 条':''))
     populate()
   }
   function reset() {

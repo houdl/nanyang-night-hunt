@@ -105,14 +105,21 @@
           <span id="recap-special"></span>
           <span>承伤 <b id="recap-taken"></b></span>
         </div>
+        <div class="pet-line"><span id="pet-progress"></span><b id="pet-orders"></b></div>
         <div id="teammate-damage" hidden><span></span><span></span></div>
       </div>
       <div class="recap-ai">
-        <div class="recap-title"><h3>AI 战术</h3><span id="ai-scope"></span></div>
-        <div id="recap-calls"></div>
-        <div class="pet-line"><span id="pet-progress"></span><b id="pet-orders"></b></div>
-        <div class="recap-cost"><span id="recap-tokens"></span><span>预估 <b id="recap-price"></b></span></div>
-        <div id="recap-price-note"></div>
+        <div class="recap-title"><h3>AI 战术复盘</h3><span id="ai-scope"></span></div>
+        <div id="recap-decisions"></div>
+        <div id="recap-learned"></div>
+      </div>
+    </div>
+    <div id="tactical-review" hidden>
+      <div class="review-advice" role="status"><b id="review-source"></b><span id="review-text"></span></div>
+      <div class="recap-cost">
+        <span id="recap-calls"></span>
+        <span id="recap-tokens"></span>
+        <span>预估 <b id="recap-price"></b> <span id="recap-price-note"></span></span>
       </div>
     </div>
     <p id="tour-report" hidden></p>
@@ -122,10 +129,16 @@
     <details id="agent-history" hidden>
       <summary></summary>
       <div id="recap-detail" hidden>
+        <div id="decision-record">
+          <h3>本关决策时间线 <span id="decision-count"></span></h3>
+          <ol id="decision-list" tabindex="0" aria-label="本关决策时间线"></ol>
+        </div>
+        <h3>战绩与用量</h3>
         <div id="recap-rating"></div>
         <div id="recap-insight"></div>
         <div id="recap-assists"></div>
         <div id="recap-rate"></div>
+        <div id="recap-usage"></div>
       </div>
       <div class="journal" tabindex="0" role="region" aria-label="本局战报"></div>
     </details>

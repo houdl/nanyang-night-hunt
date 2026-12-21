@@ -24,7 +24,7 @@ test('按公开输入输出单价合计，缓存复用不重复收费，回执�
   assert.equal(summary.total,'6573')
   assert.equal(summary.cache,1)
   assert.equal(summary.calls,1)
-  assert.deepEqual(summary.byRole,{pet:0,boss:0,hint:1,ally:0})
+  assert.deepEqual(summary.byRole,{pet:0,boss:0,hint:1,ally:0,review:0})
   assert.deepEqual(summary.petOrders,{total:0,used:0,rate:'—'})
 })
 
@@ -40,7 +40,7 @@ test('联战继承用量与费用，失败的模型输出有明细也计入，�
   assert.equal(summary.costNote,'仅计已知明细')
   assert.equal(summary.total,'≥1875')
   assert.equal(summary.pending,0)
-  assert.deepEqual(summary.byRole,{pet:1,boss:1,hint:0,ally:1})
+  assert.deepEqual(summary.byRole,{pet:1,boss:1,hint:0,ally:1,review:0})
   assert.deepEqual(summary.petOrders,{total:2,used:1,rate:'50%'})
 })
 

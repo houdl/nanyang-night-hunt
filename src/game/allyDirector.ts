@@ -24,6 +24,28 @@ export type AllyObservation={
   {stage:3, aid?:AllyAid, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed', move:HauntMove|'idle', aimed:boolean, lit:boolean}
 )
 
+type AllyReview={
+  time:number,choice:AllyTactic['choice'],source:'model'|'cache',observation:string,
+  action?:'walk'|'attack'|'dodge'|'counter'|'dash'|'interact'
+}
+export type AllyReviews={total:number,used:number,orders:AllyReview[]}
+const emptyReviews=():AllyReviews=>({total:0,used:0,orders:[]})
+
+// 只保留发问时已经观察到的战况，不把异步返回时的新状态当成选招依据。
+function reviewObservation(o:AllyObservation) {
+  const team='自身生命 '+o.hp+'%，搭档 '+o.allyHp+'%，相距约 '+o.mateGap+' 米 · '
+  if(o.stage===4)return team+{hunt:'巨龙追猎',dive:'巨龙盘旋',rage:'巨龙狂暴',finish:'最终狂暴'}[o.phase]
+  if(o.aid?.danger)return team+'身处援军攻击范围'
+  if(o.aid?.mateDanger)return team+'搭档正受援军威胁'
+  if(o.stage===3) {
+    if(o.phase==='exposed')return team+'飞头降露出破绽'
+    if(o.phase==='return')return team+'飞头回归'
+    return team+(o.targeted?'自身带月印':'距灯约 '+o.lampGap+' 米')
+  }
+  if(o.weak)return team+'油鬼仔露出破绽'
+  return team+(o.sand?'已铺沙':o.ropeCd?'拉绳冷却 '+o.ropeCd+' 秒':'拉绳已冷却')
+}
+
 const cap=(n:number)=>Math.min(99,Math.round(n))
 const hp=(p:Player)=>Math.ceil(100*p.hp/p.maxHp)
 const lowHp=(p:Player)=>p.hp/p.maxHp<=AGENT_CONFIG.urgentHpRatio
@@ -48,10 +70,17 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   let pending:AbortController|undefined
   let start=0,lastRequest=-Infinity,cycle=0
   let stats=counters()
+  let reviews=emptyReviews(),current:AllyReview|undefined
 
   function suspend() {
     pending?.abort()
     pending=undefined
+    current=undefined
+    // 换阶段、真人接管时保留历史，只在结算快照里下发，避免每帧重复同步。
+    if(battle && battle.status!=='playing' && reviews.total) {
+      const owner=seat===0?battle.player:battle.partner
+      if(owner)owner.allyReviews=reviews
+    }
     if(actor)delete actor.allyTactic
     actor=undefined
     stats=counters()
@@ -59,6 +88,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   function reset() {
     suspend()
     battle=undefined
+    reviews=emptyReviews()
     lastRequest=-Infinity
     cycle=0
   }
@@ -84,7 +114,12 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
         (!guest?.cast?.follow || guest.cast.resolved || guest.cast.hitAt<=s.time))return
       if(data.stage===3 && (s.stilts?.cycle!==data.cycle || s.stilts.phase!==data.phase))return
       if(data.stage===4 && (s.lake?.cycle!==data.cycle || s.lake.phase!==data.phase))return
-      p.allyTactic={choice,source:cached?'cache':'model',active:false,until:s.time+9}
+      const source=cached?'cache':'model'
+      p.allyTactic={choice,source,active:false,until:s.time+9}
+      current={time:s.time,choice,source,observation:reviewObservation(data)}
+      reviews.total++
+      reviews.orders.push(current)
+      if(reviews.orders.length>60)reviews.orders.shift()
     } catch {
       // 未收到合法选项时沿用原有的即时行动。
     } finally {
@@ -142,7 +177,17 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
     const order=p.allyTactic
     if(order && order.source!=='local' && order.until>s.time) {
       order.active=false
-      return allyInput(s,seat,order)
+      const keys=allyInput(s,seat,order)
+      // 只认该战术分支实际发出的输入。临场自保、待命、重复按键不能多算。
+      if(current && order.active && (!current.action || current.action==='walk')) {
+        const action=keys.interact?'interact':keys.dodge?'dodge':keys.counter?'counter':keys.dash?'dash':
+          keys.attack?'attack':keys.x || keys.z?'walk':undefined
+        if(action) {
+          if(!current.action)reviews.used++
+          current.action=action
+        }
+      }
+      return keys
     }
     const keys=allyInput(s,seat)
     const rescue=stilts?.cast?.move==='thread' && stilts.cast.target!==seat

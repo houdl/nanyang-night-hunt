@@ -74,13 +74,14 @@ export type Player = Actor & {
   stoneUntil?:number
   jointHit?:{at:number,aid:boolean}
   allyTactic?: AllyTactic
+  allyReviews?:import('./allyDirector.ts').AllyReviews
   charged?:boolean
   petLife?:PetLife
   petTarget?:Point & {progress:number, key:'orb'|'twinOrb'}
   petAttack?:PetAttack
   petReadyAt?:number, petUsed?:number, petLast?:PetMove, petOrder?:PetOrder
   petStats?:{casts:number,hits:number,agent:number}
-  petReviews?:{walk:number,chase:number,strikes:number,threats:number,move:PetMove,used:boolean}[]
+  petReviews?:import('./petDirector.ts').PetReview[]
   followUp?: 'counter' | 'dash'
   action: 'idle' | 'run' | 'attack' | 'dodge' | 'guard' | 'counter' | 'dash' | 'castQ' | 'castE' | 'hurt' | 'dead'
   energy: number, maxEnergy: number, combo: number, comboUntil: number, struck: boolean
@@ -138,6 +139,7 @@ export type BattleEvent = {
 export type Battle = {
   tour?:import('./tour.ts').Tour
   agentUsage?:import('./agentUsage.ts').AgentUsage
+  bossReview?:import('./bossDecisions.ts').BossDecision[]
   shots:Shot[], fields:Field[], nextId:number
   time: number, status: 'playing' | 'won' | 'lost' | 'escaped', player: Player, partner?: Player, boss: Boss
   pursuit?:PursuitState

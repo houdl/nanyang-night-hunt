@@ -2,7 +2,7 @@ import type {Battle, Player} from './combat'
 import type {Profession} from './character'
 import {kindOfPet, nextPetMove, petMoves, type PetMove} from './petCombat.ts'
 import {petLedger} from './petExperience.ts'
-import {requestChoice} from './agentUsage.ts'
+import {requestChoice, type ModelCall} from './agentUsage.ts'
 import {dragonHidden} from './lake.ts'
 import {stiltTask} from './stilts.ts'
 
@@ -15,7 +15,10 @@ export type PetObservation={
   ward:boolean,weak:boolean,history:number[]
   team?:{kind:Profession,move:PetMove|null,same:boolean,tactic:0|1|2|null}
 }
-type Plan=(observation:PetObservation,signal:AbortSignal)=>Promise<number|undefined>
+type PetResult={time:number,cached?:true,damage?:number,blocked?:true,missed?:true}
+export type PetReview=Pick<PetObservation,'walk'|'chase'|'strikes'|'threats'> & Partial<PetResult> & {
+  move:PetMove,used:boolean
+}
 export const requestPetOrder=requestChoice<PetObservation>('/api/pet/order')
 
 function sample(p:Player,b:Battle['boss']) {
@@ -28,23 +31,39 @@ type Ledger=ReturnType<typeof petLedger>
 const resting=(p:Player)=>p.petLife?.action==='down' || p.petLife?.action==='retreat'
 
 // 每名真人有自己的观察窗口。此对象放在模拟快照以外，异步结果只进入下一次合法出手的优先级。
-export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void) {
+export function petDirector(seat:0|1,ledger:Ledger,plan?:ModelCall<PetObservation>,onReview?:()=>void) {
   let previous:ReturnType<typeof sample>|undefined
   let start=0,near=0,target=0,stats=windowStats(),nextPlan=0,requests=0,nextMemory=0
   let pending:AbortController|undefined
+  // 保留战斗中 HUD 使用的简版建议，其余证据只随结算帧同步。主人先倒地也能在局末取回。
+  const results=new WeakMap<PetReview,PetResult>()
+  let cast:PetReview|undefined
   function reset(){
     pending?.abort()
+    cast=undefined
     pending=previous=undefined
     start=nextPlan=requests=nextMemory=0
     stats=windowStats()
   }
 
   function observe(s:Battle) {
-    for(const event of s.events) if((event.seat??0)===seat && event.petMove) ledger.record(event)
+    const p=seat===0 ? s.player : s.partner
+    for(const event of s.events) {
+      if((event.seat??0)!==seat || !event.petMove)continue
+      ledger.record(event)
+      if(!plan || event.petSource!=='agent')continue
+      // 出击时绑定该次建议。后续多段、范围伤害不能记给中途刚返回的新建议。
+      if(event.type==='petCast')cast=p?.petReviews?.at(-1)
+      const result=cast?.used && cast.move===event.petMove && results.get(cast)
+      if(!result)continue
+      if(event.type==='hit' && event.target==='boss')result.damage=(result.damage??0)+(event.amount??0)
+      if(event.type==='block')result.blocked=true
+      if(event.type==='miss')result.missed=true
+    }
     // 联机浏览器只记下服务器下发的结果，不替服务器选招。
     if(!plan)return
-    const p=seat===0 ? s.player : s.partner
     if(!p?.hp || s.status!=='playing') {
+      if(s.status!=='playing')for(const row of p?.petReviews??[])Object.assign(row,results.get(row))
       if(p)delete p.petOrder
       reset()
       return
@@ -131,13 +150,16 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:Plan,onReview?:()=>void
     requests++
     const call=pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
-    plan(observation,call.signal).then(choice=>{
+    let cached=false
+    plan(observation,call.signal,r=>{cached=r.source==='cache'}).then(choice=>{
       if(call.signal.aborted || !p.hp || resting(p) || s.status!=='playing' || s.time-now>14 ||
           choice===undefined || !Number.isInteger(choice) || !moves[choice]) return
       const {walk,chase,strikes,threats}=observation
       const move=moves[choice]
       p.petReviews??=[]
-      p.petReviews.push({walk,chase,strikes,threats,move,used:false})
+      const row={walk,chase,strikes,threats,move,used:false}
+      p.petReviews.push(row)
+      results.set(row,{time:s.time,...(cached?{cached:true}:{})})
       p.petOrder={move,source:'agent',until:s.time+13}
       onReview?.()
     }).catch(()=>{}).finally(()=>{

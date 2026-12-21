@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { allowedOrigin } from './origin.mjs'
+import { reviewKey, reviewPrompt, validReview } from './review.mjs'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
@@ -345,6 +346,8 @@ function bossPrompt(o) {
   }
 }
 
+const isMiniMaxFlash=model=>model?.toLowerCase()==='minimax-m3.1-flash'
+
 // 只接受实际报告的计数。没有明细时不反推，有完整明细时可直接相加。
 function tokenUsage(usage,model) {
   const valid=n=>Number.isSafeInteger(n) && n>=0
@@ -357,7 +360,7 @@ function tokenUsage(usage,model) {
   if(valid(total)) tokens.total=total
   // 公开价每百万输入 1 元、输出 4 元。以百万分之一元累计，未计网关差价与缓存优惠。
   // https://minimax.cn/blog/minimax-m31f
-  if(model?.toLowerCase()==='minimax-m3.1-flash' && (valid(input) || valid(output))) {
+  if(isMiniMaxFlash(model) && (valid(input) || valid(output))) {
     const cost=(input??0)+4*(output??0)
     if(valid(cost))tokens.costMicros=cost
   }
@@ -378,7 +381,10 @@ async function choose(model,encounter,send) {
   const boss=stage===4 ? '珍尼湖巨龙，穿过浪墙、击碎龙鳞、靠倒影识破分身，协力打断灭世，最终狂暴时可继续攻击或双灵合击' :
     stage===3 ? '高脚屋飞头降，离体追击月印目标，另一人点灯迫使其回返失衡' : stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
   let context,task
-  if(encounter.decision) {
+  if(encounter.review) {
+    context=reviewPrompt(encounter.review)
+    task='你是南洋夜狩的战后教练。只依据本关结果、职业、受击和攻防记录，从 choices 中选一个最有帮助的复盘重点。失败时优先找可避免的失误，胜利时找值得保留或改进的打法。不得补充事实，不要输出评语。'
+  } else if(encounter.decision) {
     context=pursuitPrompt(encounter)
     if(stage!==1) {
       const host=context.主将.名称, guest=context.援军.名称
@@ -425,8 +431,8 @@ async function choose(model,encounter,send) {
     if(encounter.team)task+='有机会时优先与同伴配合。玩家相距不超过'+pairRange+'米时，结合同伴当前招式和已排下一招选择互补连招。对方重砸时封退路，对方用噬灵环时打内圈。没有明确分工时金瞳偏近身、紫瞳偏封路。玩家分散或同伴失衡时优先应对自己的目标。只选择编号，出手时机由游戏决定。'
   }
   const actor=encounter.decision==='answer' ? {boss:stage===1?'油鬼仔':aidName(stage)} :
-    encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
-  const binary=encounter.decision && !encounter.joint
+    encounter.review || encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
+  const binary=(encounter.decision && !encounter.joint) || encounter.review?.choices.length===2
   const format=binary ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
     '请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'
   const response=await send(model.endpoint,{
@@ -451,7 +457,12 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
   let inflight=0, windowStart=clock(), count=0
   async function run(id,context,ttl,signal,onUsage) {
     function finish(source,choice,tokens) {
-      if(typeof onUsage==='function') onUsage({source,...tokens})
+      if(typeof onUsage==='function') {
+        const usage={source,...tokens}
+        // 不透传网关配置或别名。仅在获得复盘选择时公布已知型号的固定展示名。
+        if(context?.review && choice!==undefined && isMiniMaxFlash(model?.model)) usage.model='MiniMax M3.1 Flash'
+        onUsage(usage)
+      }
       return signal?.aborted ? undefined : choice
     }
     if(!id || signal?.aborted) return finish('error')
@@ -479,6 +490,10 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
       lessonsFor(job).some(item=>item.stage===stage && item.situation===situation)
     const id=valid && [stage,job,situation].join('/')
     return run(id,{stage,job,situation},3600000,signal,onUsage)
+  }
+  plan.review=(input,signal,onUsage)=>{
+    const id=validReview(input) && reviewKey(input)
+    return run(id,{stage:input?.stage,job:input?.job,review:input},3600000,signal,onUsage)
   }
   plan.order=(input,signal,onUsage)=>{
     const team=input?.team
@@ -516,6 +531,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
 export function petMiddleware(plan,funnelHost,origins) {
   const routes=new Map([
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
+    ['/api/review',[validReview,plan.review,512]],
     ['/api/pet/order',[validOrder,plan.order,320]],
     ['/api/boss/order',[validBoss,plan.boss,320]],
     ['/api/boss/pursuit',[validPursuit,plan.pursuit,448]],

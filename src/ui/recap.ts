@@ -2,11 +2,13 @@ import type { Battle, Player } from '../game/combat.ts'
 import type { Seat } from '../game/duo.ts'
 import type { AgentUsage } from '../game/agentUsage.ts'
 import { agentSummary } from '../game/agentSummary.ts'
-import { bossRemaining, combatStats } from '../game/combatStats.ts'
+import { combatStats } from '../game/combatStats.ts'
+import { remainingPercent, reviewFacts, reviewText } from '../game/review.ts'
 import { getProfession } from '../game/character.ts'
 import { petSkills, type PetMove } from '../game/petCombat.ts'
 import { petNames } from '../game/petPlans.ts'
 import { petRoster } from './petLifeHud.ts'
+import { showDecisions } from './decisions.ts'
 
 // 评级只用于本关复盘，和竞速成绩、解锁条件无关。通关看承伤，未通关看首领剩余生命。
 export function stageGrade(won:boolean,remaining:number,taken:number,maxHp:number,contributed:boolean) {
@@ -52,7 +54,7 @@ export function stageReview(state:Battle,seat:Seat) {
   if(state.status!=='won' && state.status!=='lost')return
   const stats=combatStats(state,seat)
   const won=state.status==='won'
-  const remaining=won?0:Math.max(1,Math.ceil(100*bossRemaining(state)-1e-8))
+  const remaining=remainingPercent(state)
   const split=damageSplit(stats.damage,stats.pet)
   const assists=state.tour?.current[seat].assists??0
   const teammate=state.partner && state.tour?.current[seat===0?1:0]
@@ -78,17 +80,35 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
 
   function refresh(state:Battle,meter:AgentUsage) {
     if(detail.hidden)return
-    const {cost,costNote,calls,total,petOrders,byRole,cache,partial,pending}=agentSummary(meter,state.player)
+    const {cost,costNote,calls,total,petOrders,byRole,partial,pending,cache}=agentSummary(meter,state.player)
     const scope=(partySeat===undefined?'':'全房')+(state.pursuit && state.alley?'联战累计':'本关')
-    put('ai-scope',scope+'调用 '+calls+' 次')
+    put('ai-scope',scope+'调用 '+calls+' 次'+(cache?' · 缓存 '+cache+' 次':''))
     const roles=['首领 '+byRole.boss,'灵宠 '+byRole.pet,'提示 '+byRole.hint]
     if(byRole.ally || (state.partner && partySeat===undefined))roles.push('队友 '+byRole.ally)
-    put('recap-calls',roles.join('　'))
-    put('pet-orders',petOrders.total?'灵宠执行 '+petOrders.used+'/'+petOrders.total+' · '+petOrders.rate:
-      '暂无灵宠指令')
+    if(byRole.review)roles.push('复盘 '+byRole.review)
+    put('recap-calls','调用　'+roles.join('　'))
+    put('pet-orders',petOrders.total?'AI 指令执行 '+petOrders.used+'/'+petOrders.total+' · '+petOrders.rate:'')
     put('recap-tokens',total+' tokens')
     put('recap-price',cost)
-    put('recap-price-note',costNote+(cache?' · 缓存复用 '+cache+' 次':''))
+    put('recap-price-note',costNote)
+    const facts=reviewFacts(state,seat)
+    const selected=meter.review?.results[seat]
+    get('tactical-review').hidden=!facts
+    if(facts) {
+      const labels={model:'AI 建议',cache:'缓存建议',pending:'本地建议 · AI 分析中',local:'本地建议'}
+      put('review-source',labels[selected?.source??'local'])
+      const advice=reviewText(facts,selected?.focus??facts.choices[0])
+      put('review-text',advice)
+      note.hidden=!facts.won && !!note.textContent && advice.includes(note.textContent)
+    }
+    const model=meter.review?.model
+    const entries=[['首领',meter.boss],['灵宠',meter.pet],['提示',meter.hint],['队友',meter.ally],['复盘',meter.review]] as const
+    const parts=entries.flatMap(([name,p])=>{
+      if(!p || !(p.calls || p.cache || p.partial || p.pending))return []
+      const tokens=p.unknown ? p.total?'≥'+p.total:'—' : p.total
+      return [name+' '+tokens+' tokens'+(p.cache?'（缓存 '+p.cache+' 次）':'')]
+    })
+    put('recap-usage',(model?'复盘模型 '+model+'　':'')+parts.join('　'))
     put('recap-rate',cost==='—' || (!calls && !partial && !pending) ? '' :
       '按 MiniMax M3.1 Flash 公开价估算，每百万输入 ¥1、输出 ¥4。未计缓存折扣，实际费用以网关账单为准。')
   }
@@ -96,9 +116,10 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
   function show(state:Battle,paused:boolean,learned:string[],best:number|null) {
     const view=paused?undefined:stageReview(state,seat)
     curtain.classList.toggle('settlement',!!view)
-    for(const el of [get('result-rank'),get('result-clock'),get('recap'),detail])el.hidden=!view
+    for(const el of [get('result-rank'),get('result-clock'),get('recap'),get('tactical-review'),detail])el.hidden=!view
     history.open=false
     record.hidden=false
+    note.hidden=false
     hit.hidden=true
     if(!view) {
       history.before(lessons,usage)
@@ -144,7 +165,9 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
     }
     put('recap-assists',teammate && (assists || teammate.assists) ?
       '本关协作　你 '+assists+' 次　队友 '+teammate.assists+' 次' : '')
-    put('pet-progress',pet+'出击 '+(p.petStats?.casts??0)+' 次'+(learned.length?' · 新领悟 '+learned.length+' 项':''))
+    const {casts=0,agent=0}=p.petStats??{}
+    put('pet-progress',pet+'出击 '+casts+' 次 · 自主 '+(casts-agent)+' 次')
+    showDecisions(root,state,partySeat,pet,learned)
   }
   return {show,refresh}
 }

@@ -2,6 +2,9 @@ import { dragonSeat, type DragonMove } from './lake.ts'
 import { nextMarked } from './stilts.ts'
 import type { HauntMove } from './haunt.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
+import type { ModelCall } from './agentUsage.ts'
+import { bossLabel } from './battleLog.ts'
+import { finishBossDecisions, recordBossChoice, trackBossChoice, type TrackedChoice } from './bossDecisions.ts'
 import type { Profession } from './character.ts'
 import { ARENA_RADIUS, inOil, isMinyak, type Battle, type Boss, type Player } from './combat.ts'
 import { ambushMoves, bossTactics, queueBossPlan, toyolEmpowered } from './bossTactics.ts'
@@ -38,7 +41,7 @@ export type BossObservation = {
   {stage:2,side:number,approach:number,slips:number,sand:boolean,oily:boolean,rage:boolean} |
   {stage:1,phase:0|1|2,misses:number,retreats:number,intercepts:number,team?:TeamView}
 )
-type Plan = (observation:BossObservation, signal:AbortSignal)=>Promise<number|undefined>
+type Plan = ModelCall<BossObservation>
 const cap = (n:number)=>Math.min(99,Math.max(0,Math.round(n)))
 
 function sample(p:Player) {
@@ -56,6 +59,7 @@ function tracker(s:Battle,b:Boss) {
     stats:windowStats(s,b), requests:0, pending:undefined as AbortController|undefined,
     phase:0, intercepts:0, lastLakeRequest:-Infinity, stiltCycle:0, stiltTarget:-1, selectedMove:undefined as number|undefined,
     history:[0,0,0,0,0,0], step:0, active:false, hit:false,
+    decision:undefined as TrackedChoice|undefined,
   }
 }
 type Tracker = ReturnType<typeof tracker>
@@ -166,14 +170,17 @@ export function bossDirector(plan:Plan) {
     }
     call.signal.addEventListener('abort',finish,{once:true})
     try {
-      const choice=await plan(data,call.signal)
+      let cached=false
+      const choice=await plan(data,call.signal,receipt=>{cached=receipt.source==='cache'})
       if(call.signal.aborted || s.time-now>14 || s.status!=='playing' || !regular(s,b) ||
         (choice!==0 && choice!==1 && choice!==2))return
+      const line=recordBossChoice(s,bossLabel(s,b),data,choice,cached)
       if(data.stage===4) {
         const lake=s.lake
         if(lake && lake.cycle===data.cycle &&
           dragonSeat(s)===hunter && lake.tactic===undefined) {
           lake.tactic=choice
+          t.decision={line,id:choice}
           const {gap,pairGap,heals,petHits}=data
           lake.intel={gap,pairGap,heals,petHits}
         }
@@ -181,8 +188,11 @@ export function bossDirector(plan:Plan) {
         // 灯已燃起或月印易主后，丢弃对上一次追击的建议。
         const current=huntTarget(s)
         if(current && target && current.cycle===target.cycle && current.marked===target.marked &&
-          s.stilts.tactic===undefined)s.stilts.tactic=choice
-      } else queueBossPlan(s,b,choice)
+          s.stilts.tactic===undefined) {
+          s.stilts.tactic=choice
+          t.decision={line,id:choice}
+        }
+      } else if(queueBossPlan(s,b,choice))t.decision={line,id:choice,plan:b.plan}
     } catch {
       // 服务不可用时继续原有招式轮换。
     } finally {
@@ -302,6 +312,13 @@ export function bossDirector(plan:Plan) {
   }
 
   function observe(s:Battle) {
+    if(battle===s)for(const [b,t] of tracks) {
+      const d=t.decision
+      if(!d)continue
+      const active=d.plan ? t.active && d.plan===b.plan && t.step===d.plan.step : t.selectedMove===d.id
+      trackBossChoice(s,b,d,active)
+    }
+    if(s.status!=='playing')finishBossDecisions(s)
     if(s!==battle || s.status!=='playing')reset()
     if(s.status!=='playing' || s.shades.length)return
     battle=s

@@ -1,0 +1,114 @@
+import type { Battle, Boss } from './combat.ts'
+import type { HitCause } from './combatStats.ts'
+import type { BossObservation } from './bossDirector.ts'
+import type { PursuitQuestion } from './pursuit.ts'
+import { bossTactics, dragonChoices, dragonNames, hauntNames, skillNames, stiltMoves, twinNames } from './bossTactics.ts'
+
+export type BossDecision={
+  time:number,boss:string,observation:string,choice:string,
+  source:'model'|'cache'|'local',status:string,executed:boolean,damage?:number
+}
+
+// 服务端和单机都按战斗对象隔离。只在结算帧下发，换关后不混入上一关的决策。
+const reviews=new WeakMap<Battle,BossDecision[]>()
+function append(s:Battle,line:BossDecision) {
+  const lines=reviews.get(s)??[]
+  line.time=Math.round(line.time*100)/100
+  lines.push(line)
+  reviews.set(s,lines)
+  return line
+}
+export function finishBossDecisions(s:Battle) {
+  const lines=reviews.get(s)
+  if(!lines || s.status==='playing')return
+  s.bossReview=lines
+  reviews.delete(s)
+}
+export function bossDecisions(s:Battle):BossDecision[] {
+  return s.bossReview??[]
+}
+
+function observation(o:BossObservation) {
+  const gap=o.gap?'距目标约 '+o.gap+' 米':'目标已贴身'
+  if(o.stage===4) {
+    const pair=o.partner?'两人相距约 '+o.pairGap+' 米':gap
+    const activity=o.heals?'猎人受到治疗 '+o.heals+' 次':o.petHits?'灵宠命中 '+o.petHits+' 次':'安全圈半径约 '+o.radius+' 米'
+    return pair+'，'+activity
+  }
+  if(o.stage===3)return gap+'，'+(o.lampGap===99?'搭档已倒地':o.lampGap?'搭档距灯约 '+o.lampGap+' 米':'搭档在灯旁')
+  if(o.stage===2) {
+    const movement=o.side?'目标侧移约 '+o.side+' 米':'目标几乎没有侧移'
+    return movement+'，'+(o.oily?'正踩在油上':o.sand?'地面已铺沙':gap)
+  }
+  if(o.team) {
+    const move=o.team.allyMove??o.team.allyNext
+    const ally=twinNames[1-o.team.self]
+    return '两人相距约 '+o.team.playerGap+' 米，'+(move?ally+(o.team.allyMove?'正使出':'准备')+skillNames[move]:gap)
+  }
+  return gap+'，目标'+(o.dodges?'闪避 '+o.dodges+' 次':o.travel?'移动约 '+o.travel+' 米':'几乎没有移动')
+}
+
+export function recordBossChoice(s:Battle,boss:string,data:BossObservation,id:number,cached:boolean) {
+  const choice=data.stage===4?dragonNames[dragonChoices[id]]:data.stage===3?hauntNames[stiltMoves[id]]:
+    bossTactics[data.stage][id].name
+  return append(s,{time:s.time,boss,observation:observation(data),choice,
+    source:cached?'cache':'model',status:'仅建议',executed:false})
+}
+
+// 模型只能建议。连招以对应计划的实际蓄力步数为准，妖术与龙招以模拟确认的起手为准。
+export type TrackedChoice={line:BossDecision,id:number,plan?:Boss['plan'],damagedAt?:number}
+export function trackBossChoice(s:Battle,b:Boss,entry:TrackedChoice,active:boolean) {
+  const {line,id,plan}=entry
+  if(plan?.step) {
+    line.executed=true
+    line.status=plan.step===1?'起手 1/2':'起手 2/2'
+  } else if(!plan && (s.stilts??s.lake)?.executing===id) {
+    line.executed=true
+    line.status='已起手'
+  }
+  // 用上一步的执行窗口匹配这一步扣血时记录的招式。致命帧可能已清掉施法状态；
+  // 同名的后续轮换、巨龙自动追击、其它席位的首领和援军不能借用本次选择。
+  if(!active || !line.executed || !s.events.length || entry.damagedAt===s.time)return
+  const slot=b===s.boss?0:b===s.twin?1:undefined
+  if(slot===undefined || b.frenzy || b.oilCounter || s.lake?.combo===2)return
+  const move:HitCause=plan?bossTactics[s.alley?2:1][id].moves[plan.step-1]:
+    s.stilts?stiltMoves[id]:dragonChoices[id]
+  for(const e of s.events) {
+    if(e.type!=='hit' || e.target!=='player' || (e.bossId??0)!==slot || !e.amount || e.amount<=0 ||
+      e.aid || e.flood || e.petMove || e.shadeId!==undefined || !e.cause)continue
+    if(e.cause!==move && !(move==='rush' && e.cause==='return') && !(move==='pounce' && e.cause==='steal'))continue
+    line.damage=(line.damage??0)+e.amount
+    entry.damagedAt=s.time
+  }
+}
+
+// 每个求援问题只对应一次采样。过时的模型回复不得替代规则判定所用的现场生命值。
+const questions=new WeakMap<PursuitQuestion,string>()
+export function rememberQuestion(q:PursuitQuestion,observation:string) {
+  questions.set(q,observation)
+}
+const stages=['小鬼','油鬼仔','飞头降','珍尼湖巨龙']
+const escaping=new WeakMap<Battle,BossDecision>()
+export function recordPursuitChoice(s:Battle,q:PursuitQuestion,yes:boolean,source:BossDecision['source'],joint='') {
+  const observed=questions.get(q)
+  if(!observed)return
+  questions.delete(q)
+  const stage=s.aid?.stage??1
+  const host=stage===1 && s.partner && s.twin?twinNames[q.bossId]:stages[stage-1]
+  const guest=stages[stage]
+  const call=q.kind==='call',answer=q.kind==='answer'
+  const action=call ? yes?'向'+guest+'求援':'独自迎战' : answer ? yes?'支援'+host:'拒绝支援' : yes?'逃往雨巷':'决一死战'
+  const pending=q.kind==='escape' && yes
+  const status=pending?'仅建议':!yes?'已执行':call?'已发出':'已到场'
+  const line=append(s,{time:s.time,boss:answer?guest:host,observation:observed,
+    choice:joint?action+' · '+joint:action,source,status,executed:!pending})
+  if(pending)escaping.set(s,line)
+}
+
+export function startEscape(s:Battle) {
+  const line=escaping.get(s)
+  if(!line)return
+  line.executed=true
+  line.status='开始逃跑'
+  escaping.delete(s)
+}
