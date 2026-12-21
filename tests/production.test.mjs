@@ -32,6 +32,9 @@ function service(t, env, page = html) {
   writeFileSync(join(dist, 'assets/preview-fgH123.js'), 'import("./hunt-fed654.js")')
   writeFileSync(join(dist, 'assets/hunt-fed654.js'), 'play()')
   writeFileSync(join(dist, 'assets/hunt-123abc.css'), 'main{}')
+  writeFileSync(join(dist, 'assets/three.core-Ez5T809e.js'), 'core()')
+  writeFileSync(join(dist, 'assets/three.module-BlUxQPxL.js'), 'renderer()')
+  writeFileSync(join(dist, 'assets/three.module.js'), 'unversioned()')
   writeFileSync(join(dist, 'assets/debug.js'), 'debug()')
   const server = createProductionServer({ env, dist })
   t.after(() => server.shutdown())
@@ -93,6 +96,27 @@ test('Brotli 响应与原始构建文件一致，按浏览器编码能力区分�
   assert.equal(br.headers['content-encoding'], 'br')
   assert.equal(Number(br.headers['content-length']), br.bytes.length)
   assert.deepEqual(brotliDecompressSync(br.bytes), plain.bytes)
+})
+
+test('带点号的 Three.js 分包也有一年缓存，预加载和动态导入均启用 CDN 校验', async t => {
+  const core = '/assets/three.core-Ez5T809e.js'
+  const renderer = '/assets/three.module-BlUxQPxL.js'
+  const page = html + `<link rel="modulepreload" crossorigin href="${core}">`
+  const { get } = service(t, { NIGHT_HUNT_ASSET_ORIGIN: 'https://cdn.example.com' }, page)
+  const worker = await get('/night-assets.js')
+  for (const path of [core, renderer]) {
+    const { headers } = await get(path)
+    assert.equal(headers['cache-control'], 'public, max-age=31536000, immutable')
+    assert.equal(headers['access-control-allow-origin'], '*')
+    assert.ok(worker.body.includes(`"${path}":"sha384-`))
+  }
+  const home = await get('/')
+  assert.ok(home.body.includes(`"path":"${core}"`))
+  assert.ok(!home.body.includes(renderer))
+  const plain = await get('/assets/three.module.js')
+  assert.equal(plain.headers['cache-control'], 'no-cache')
+  assert.equal(plain.headers['access-control-allow-origin'], undefined)
+  assert.ok(!worker.body.includes('/assets/three.module.js'))
 })
 
 test('只给带哈希的静态资源开放跨域，CDN 域名不能调用战术接口或建房', async t => {

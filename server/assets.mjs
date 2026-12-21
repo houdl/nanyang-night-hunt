@@ -129,9 +129,9 @@ export function useAssetOrigin(files, value) {
   }
   const page = files.get('/index.html')
   let html = page.body.toString()
-  const script = html.match(/<script type="module"[^>]* src="(\/assets\/[\w-]+\.js)"[^>]*><\/script>/)
-  const style = html.match(/<link rel="stylesheet"[^>]* href="(\/assets\/[\w-]+\.css)"[^>]*>/)
-  const preloads = [...html.matchAll(/<link rel="modulepreload"[^>]* href="(\/assets\/[\w-]+\.js)"[^>]*>/g)]
+  const script = html.match(/<script type="module"[^>]* src="(\/assets\/[\w.-]+\.js)"[^>]*><\/script>/)
+  const style = html.match(/<link rel="stylesheet"[^>]* href="(\/assets\/[\w.-]+\.css)"[^>]*>/)
+  const preloads = [...html.matchAll(/<link rel="modulepreload"[^>]* href="(\/assets\/[\w.-]+\.js)"[^>]*>/g)]
   if (![script, style, ...preloads].every(match => files.get(match?.[1])?.hashed)) return
   const manifest = {}
   for (const [path, file] of files) {

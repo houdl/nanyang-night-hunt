@@ -21,7 +21,7 @@ function loadSite(dist) {
   const files = new Map()
   function add(name) {
     const type = types[extname(name)]
-    const hashed = /^assets\/[\w-]+-[\w-]{6,}\.(js|css)$/.test(name)
+    const hashed = /^assets\/[\w-]+(?:\.[\w-]+)*-[\w-]{6,}\.(js|css)$/.test(name)
     const cache = hashed ? 'public, max-age=31536000, immutable' : 'no-cache'
     if (!type) return
     const body = readFileSync(join(dist, name))
