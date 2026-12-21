@@ -7,12 +7,22 @@ export const PURSUIT={
 } as const
 
 export type PursuitDecision='call'|'answer'|'escape'
+export type JointPlan='relay'|'cutoff'
+export type JointOrder={plan:JointPlan,source:string}
+const plans={
+  1:{relay:'窃能追击',cutoff:'滑行封路'},
+  2:{relay:'油污血咒',cutoff:'血咒截路'},
+  3:{relay:'牵魂潮息',cutoff:'截路潮息'},
+} as const
+export function jointName(stage:1|2|3,plan:JointPlan) {return plans[stage][plan]}
 export type PursuitEntry={stage:1|2|3,time:number,name:string,result:string,detail:string}
 export type PursuitQuestion={
   kind:PursuitDecision,bossId:0|1,until:number,answer?:boolean,source?:'model'|'cache'|'local'
+  proposal?:JointPlan,plan?:JointPlan
 }
 export type PursuitState={
   wounds:number, log:PursuitEntry[], question?:PursuitQuestion
+  joint?:JointOrder & {opened?:true}
   called?:boolean, assistUntil?:number, hits?:number
   decided?:boolean, preparing?:boolean, escaped?:boolean, firstTime?:number
 }
@@ -35,12 +45,14 @@ export function withdraw(s:Battle) {
   delete oil.poisonSeat
   delete oil.skill
   delete run.assistUntil
+  delete run.joint
   delete run.hits
   pursuitLog(s,'油鬼仔撤离','−'+run.wounds,'伤势带入雨巷 · 上限 '+oil.maxHp*PURSUIT.injuryCap)
 }
 
-function ask(s:Battle,bossId:0|1,kind:PursuitDecision) {
+function ask(s:Battle,bossId:0|1,kind:PursuitDecision,proposal?:JointPlan) {
   s.pursuit!.question={kind,bossId,until:s.time+PURSUIT.decisionTime}
+  if(proposal)s.pursuit!.question.proposal=proposal
 }
 
 function summon(s:Battle,id:0|1,createOil:()=>Boss) {
@@ -51,7 +63,8 @@ function summon(s:Battle,id:0|1,createOil:()=>Boss) {
   oil.kind='minyak'
   oil.x=ghost.x<=0?5:-5
   oil.z=ghost.z<=0?3:-3
-  oil.targetSeat=s.partner?.hp && (!s.player.hp || ghost.targetSeat===0) ? 1 : 0
+  const follow=run.joint?.plan==='relay'
+  oil.targetSeat=s.partner?.hp && (!s.player.hp || ghost.targetSeat===(follow?1:0)) ? 1 : 0
   const p=oil.targetSeat ? s.partner! : s.player
   oil.yaw=Math.atan2(p.x-oil.x,p.z-oil.z)
   // 保留存活小鬼的编号，旧目标上的弹体和灵宠攻击不能转移到援军。
@@ -67,12 +80,30 @@ function summon(s:Battle,id:0|1,createOil:()=>Boss) {
 
 const sources={model:'模型',cache:'缓存',local:'本地'}
 
+// 本地提案沿用同一套战术。援军可采纳提案，铺沙或血丝束缚时改为封路。
+function localPlan(s:Battle,q:PursuitQuestion):JointPlan {
+  if(s.alley?.sand || s.stilts?.cast?.move==='thread')return 'cutoff'
+  if(q.proposal)return q.proposal
+  const b=q.bossId?s.twin!:s.boss
+  if(b.stealing || s.alley?.pools?.some(pool=>pool.until>s.time))return 'relay'
+  if(s.alley)return b.action==='chase' || b.action==='stunned'?'cutoff':'relay'
+  const apart=s.partner?.hp && s.player.hp && Math.hypot(s.player.x-s.partner.x,s.player.z-s.partner.z)>4
+  const hunter=b.targetSeat?s.partner:s.player
+  return apart || hunter?.action==='run' ? 'cutoff' : 'relay'
+}
+
 // 同一模拟时钟裁决各关的模型回执，超时或断网只采用本地选择。
 export function pursuitAnswer(s:Battle,q:PursuitQuestion) {
   if(q.answer===undefined && s.time+1e-9<q.until)return
-  if(q.answer!==undefined && s.time<=q.until+1e-9)
-    return {yes:q.answer,source:sources[q.source??'local']}
-  return {yes:localPursuitChoice(s,q),source:sources.local}
+  const timely=q.answer!==undefined && s.time<=q.until+1e-9
+  const yes=timely?q.answer!:localPursuitChoice(s,q)
+  const source=timely?sources[q.source??'local']:sources.local
+  if(!yes || q.kind==='escape')return {yes,source}
+  const joint:JointOrder=timely && q.plan ? {plan:q.plan,source} : {plan:localPlan(s,q),source:sources.local}
+  const name=jointName(s.aid?.stage??1,joint.plan)
+  const action=q.kind==='call'?'提议':joint.plan===q.proposal?'采纳':'选择'
+  const origin=source===joint.source?source:source+'回应 · '+joint.source+'选招'
+  return {yes,source,joint,detail:origin+' · '+action+name}
 }
 
 // 所有招式、持续伤害和灵宠命中结算完再确定逃脱。同帧击杀或失衡优先。
@@ -98,16 +129,19 @@ export function updatePursuit(s:Battle,createOil:()=>Boss) {
     else {
       const decision=pursuitAnswer(s,q)
       if(!decision)return
-      const {yes,source}=decision
+      const {yes,source,joint,detail}=decision
       delete run.question
       if(q.kind==='call') {
-        pursuitLog(s,'小鬼',yes?'请求支援':'独自迎战',source+' · 每趟只可求援一次')
-        if(yes)ask(s,id,'answer')
+        pursuitLog(s,'小鬼',yes?'请求支援':'独自迎战',detail??source+' · 每趟只可求援一次')
+        if(joint)ask(s,id,'answer',joint.plan)
         return
       }
       if(q.kind==='answer') {
-        pursuitLog(s,'油鬼仔',yes?'接受求援':'拒绝支援',source+(yes?' · 最多助战 '+PURSUIT.assistance+' 秒':' · 留守雨巷'))
-        if(yes)summon(s,id,createOil)
+        pursuitLog(s,'油鬼仔',yes?'接受求援':'拒绝支援',detail??source+' · 留守雨巷')
+        if(joint) {
+          run.joint=joint
+          summon(s,id,createOil)
+        }
         return
       }
       pursuitLog(s,'小鬼',yes?'准备逃跑':'决一死战',source+' · 剩余生命 '+ghost.hp)

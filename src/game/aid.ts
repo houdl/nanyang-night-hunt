@@ -1,6 +1,7 @@
-import { distanceToEdge } from './arenaBounds.ts'
+import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
+import { inOil, placeOil } from './alley.ts'
 import type { Battle, Player } from './combat.ts'
-import { PURSUIT, pursuitAnswer, type PursuitEntry, type PursuitQuestion } from './pursuit.ts'
+import { PURSUIT, pursuitAnswer, jointName, type JointOrder, type JointPlan, type PursuitEntry, type PursuitQuestion } from './pursuit.ts'
 import { STILTS } from './stilts.ts'
 import { LAKE } from './lake.ts'
 import { boundByThread } from './haunt.ts'
@@ -8,9 +9,12 @@ import { boundByThread } from './haunt.ts'
 type Stage=2|3
 type Point={x:number,z:number}
 type Seat=0|1
-type Cast=Point & {seat:Seat,at:number,hitAt:number,resolved?:true}
+type Cast=Point & {seat:Seat,at:number,hitAt:number,resolved?:true,follow?:true}
 type AidEntry=PursuitEntry & {damage?:[number,number]}
-type Guest=Point & {yaw:number,start:number,until:number,cast?:Cast,casts:number,firstSeat?:Seat}
+type Guest=Point & {
+  yaw:number,start:number,until:number,cast?:Cast,casts:number,firstSeat?:Seat,
+  joint?:JointOrder,laidOil?:true
+}
 export type AidState={
   stage:Stage,log:AidEntry[],wounds:number,linkedDamage:number,
   called?:true,question?:PursuitQuestion,guest?:Guest
@@ -18,7 +22,7 @@ export type AidState={
 
 export const AID={
   callAt:20, earlyAt:12, earlyHp:.5, duration:PURSUIT.assistance, injuryCap:.15,
-  radius:2.05, halfWidth:1.15,
+  radius:2.05, halfWidth:1.15, followAt:7, hitGap:.55,
   curse:{starts:[.3,4],windup:1.1,launch:.3},
   tide:{starts:[.6,5],windup:1.55},
 } as const
@@ -53,6 +57,8 @@ export function dismissAid(s:Battle) {
   const c=a.guest.cast
   const interrupted=a.stage!==2 ? '' : !a.guest.casts ? '未及施放血咒 · ' :
     c && !c.resolved ? '血咒中断 · ' : ''
+  delete s.player.jointHit
+  if(s.partner)delete s.partner.jointHit
   delete a.guest
   record(s,aidName(a.stage),'撤离',interrupted+(a.wounds?'下关带伤入场 −'+a.wounds:'未受反噬'))
 }
@@ -86,8 +92,9 @@ export function inAidArea(s:Battle,p:Point) {
   return t>=-1e-9 && t<=1+1e-9 && Math.hypot(p.x-g.x-t*x,p.z-g.z-t*z)<=AID.halfWidth
 }
 
-function ask(s:Battle,kind:'call'|'answer') {
+function ask(s:Battle,kind:'call'|'answer',proposal?:JointPlan) {
   s.aid!.question={kind,bossId:0,until:s.time+PURSUIT.decisionTime}
+  if(proposal)s.aid!.question.proposal=proposal
 }
 
 function decide(s:Battle) {
@@ -104,23 +111,76 @@ function decide(s:Battle) {
   if(!q)return
   const answer=pursuitAnswer(s,q)
   if(!answer)return
-  const {yes,source}=answer
+  const {yes,source,joint,detail}=answer
   const name=aidName(a.stage)
   delete a.question
   if(q.kind==='call') {
-    record(s,a.stage===2?'油鬼仔':'飞头降',yes?'请求支援':'独自迎战',source+' · '+name)
-    if(yes)ask(s,'answer')
+    record(s,a.stage===2?'油鬼仔':'飞头降',yes?'请求支援':'独自迎战',detail??source+' · '+name)
+    if(joint)ask(s,'answer',joint.plan)
     return
   }
-  record(s,name,yes?'接受求援':'拒绝支援',source+(yes?' · 援军将攻击猎人':' · 留守下关'))
-  if(!yes)return
+  record(s,name,yes?'接受求援':'拒绝支援',detail??source+' · 留守下关')
+  if(!joint)return
   const x=s.boss.x<=0?5.2:-5.2,z=-3.6
-  a.guest={x,z,yaw:Math.atan2(-x,-z),start:s.time,until:s.time+AID.duration,casts:0}
+  a.guest={x,z,yaw:Math.atan2(-x,-z),start:s.time,until:s.time+AID.duration,casts:0,joint}
 }
 
 type Strike=(s:Battle,p:Player,damage:number)=>void
 
-// 只给援军两次施法机会，锁定后不追踪。用独立状态避免抢占主关卡的自动瞄准和解谜目标。
+// 第三发必须借主将的招式或油污接力。玩家能用铺沙、点灯或打断主将阻止起手。
+function followReady(s:Battle,g:Guest) {
+  const b=s.boss,h=s.stilts
+  if(!g.joint || b.action==='stunned')return false
+  if(h)return h.phase==='hunt' && !h.light && !!h.cast && h.cast.move!=='ritual'
+  if(!s.alley || s.alley.sand)return false
+  return b.action==='windup' || b.action==='pounce' ||
+    !!s.alley.pools?.some(pool=>pool.until>s.time)
+}
+
+function jointTarget(s:Battle,g:Guest) {
+  const h=s.stilts,host=h?.cast?.target??s.boss.targetSeat??0
+  const other=(seat:Seat):Seat=>seat===0?1:0
+  const hunter=(seat:Seat)=>seat?s.partner:s.player
+  const relay=g.joint?.plan==='relay'
+  let seat=relay?host:other(host)
+  if(s.alley) {
+    // 接力先追踩油者，第二发始终换人。封路优先压制主将没在追的猎人。
+    const main=hunter(host),mate=hunter(other(host))
+    if(relay && main && mate?.hp && inOil(s,mate) && !inOil(s,main))seat=other(host)
+    if(g.casts===1 && g.firstSeat!==undefined)seat=other(g.firstSeat)
+  } else if(h?.cast?.move==='thread' || h?.cast?.move==='leech') {
+    // 血丝和附身期间，龙影压制能自由行动的搭档，留出救援/翻滚机会。
+    seat=other(host)
+  }
+  for(const candidate of [seat,other(seat)]) {
+    const p=hunter(candidate)
+    if(!p?.hp || p.stoneUntil || boundByThread(s,p))continue
+    if(h?.cast?.move==='thread' && h.cast.target===candidate)continue
+    return p
+  }
+}
+
+// 只在起手这一帧预判，不读未来输入。跑动时截前路，原地守灯时潮息切向救援路径。
+function jointAim(s:Battle,g:Guest,p:Player):Point {
+  const at={x:p.x,z:p.z}
+  if(g.joint?.plan!=='cutoff')return at
+  const h=s.stilts
+  if(p.action==='run' || p.action==='dodge') {
+    const lead=h?1.45:1.7
+    at.x+=Math.sin(p.yaw)*lead
+    at.z+=Math.cos(p.yaw)*lead
+  } else if(h) {
+    const trapped=h.cast?.move==='thread' && (h.cast.target?s.partner:s.player)
+    const path=trapped || h.lamp
+    const step=Math.min(1,.95/Math.max(.01,Math.hypot(path.x-p.x,path.z-p.z)))
+    at.x+=(path.x-p.x)*step
+    at.z+=(path.z-p.z)*step
+  }
+  const scale=Math.max(1,Math.hypot(at.x,at.z)/ARENA_RADIUS)
+  return {x:at.x/scale,z:at.z/scale}
+}
+
+// 两次常规施法和一次有条件的追击共用同一个预警、格挡和受击判定。
 export function updateAid(s:Battle,strike:Strike) {
   const a=s.aid
   if(!a)return
@@ -131,6 +191,12 @@ export function updateAid(s:Battle,strike:Strike) {
   const c=g.cast
   const move=a.stage===2?'血咒':'潮息'
   if(c) {
+    // 追击额外给一次团队反制窗口，直到伤害结算。消耗本次机会，不再重新起手。
+    if(c.follow && !c.resolved && (s.alley?.sand || s.stilts?.light)) {
+      delete g.cast
+      record(s,move,'追击中断',a.stage===2?'拉绳铺沙':'点亮引魂灯')
+      return
+    }
     if(s.time+1e-9<c.hitAt)return
     if(!c.resolved) {
       c.resolved=true
@@ -140,7 +206,7 @@ export function updateAid(s:Battle,strike:Strike) {
       for(const p of [s.player,s.partner]) {
         if(!p?.hp || !inAidArea(s,p))continue
         occupied=true
-        if(p.action==='hurt' || boundByThread(s,p))continue
+        if(p.action==='hurt' || p.stoneUntil || boundByThread(s,p))continue
         const before=p.hp
         // 灯亮后全队受到庇护，未点灯时只有守在灯架旁的猎人能减伤。
         const h=s.stilts
@@ -149,25 +215,32 @@ export function updateAid(s:Battle,strike:Strike) {
         damage[p===s.player?0:1]=before-p.hp
       }
       const dealt=damage[0]+damage[1]
-      record(s,move,dealt?'−'+dealt:occupied?'已化解':'落空',aidName(a.stage)+'助战',damage)
+      const combo=g.joint?jointName(a.stage,g.joint.plan):'助战'
+      record(s,move,dealt?'−'+dealt:occupied?'已化解':'落空',
+        aidName(a.stage)+' · '+combo+(c.follow?' · 追击':''),damage)
     }
     if(s.time>=c.hitAt+.35)delete g.cast
     return
   }
   const {starts,windup}=a.stage===2 ? AID.curse : AID.tide
-  if(g.casts>=starts.length || s.time+1e-9<g.start+starts[g.casts] || s.time+windup>=g.until)return
+  const follow=g.casts===starts.length
+  if(g.casts>starts.length || s.time+windup>=g.until-1e-9)return
+  if(s.time+1e-9<g.start+(follow?AID.followAt:starts[g.casts]))return
+  if(follow && !followReady(s,g))return
   const b=s.boss
   // 错开主将即将命中的滑行，不向正被束缚的猎人释放潮息。
   if(s.alley && b.action==='windup' && Math.abs(b.duration*(1-b.progress)-windup)<.65)return
-  // 油鬼仔收招后会换人。第二发血咒按第一发的实际目标换人，避免两发都追着 AI 队友。
-  const seat:Seat=g.firstSeat!==undefined ? (g.firstSeat===0?1:0) :
-    g.casts===0 ? (b.targetSeat===0?1:0) : (b.targetSeat??0)
-  const target=seat?s.partner:s.player
-  const p=target?.hp?target:seat?s.player:s.partner
-  if(!p?.hp || boundByThread(s,p) || p.stoneUntil)return
-  g.cast={x:p.x,z:p.z,seat:p===s.player?0:1,at:s.time,hitAt:s.time+windup}
+  const p=jointTarget(s,g)
+  if(!p)return
+  if(s.alley && g.joint?.plan==='relay' && !g.laidOil && !s.alley.sand &&
+      b.action!=='stunned' && b.action!=='recover' && !inOil(s,p)) {
+    placeOil(s,p)
+    g.laidOil=true
+    record(s,'油鬼仔','铺油','飞头降准备血咒 · 拉绳清油')
+  }
+  g.cast={...jointAim(s,g,p),seat:p===s.player?0:1,at:s.time,hitAt:s.time+windup,...(follow && {follow:true})}
   if(a.stage===2 && !g.casts)g.firstSeat=g.cast.seat
-  const end=a.stage===3 ? aidEnd(g,p) : p
+  const end=a.stage===3 ? aidEnd(g,g.cast) : g.cast
   g.yaw=Math.atan2(end.x-g.x,end.z-g.z)
   g.casts++
 }

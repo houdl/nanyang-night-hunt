@@ -1,17 +1,19 @@
 import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
-import { aidOpening, dismissAid, inAidArea, reflectAid, updateAid, type AidState } from './aid.ts'
+import { ALLEY, inOil, placeOil } from './alley.ts'
+import { AID, aidOpening, dismissAid, inAidArea, reflectAid, updateAid, type AidState } from './aid.ts'
 import type { Profession } from './character'
 import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, type BossPlan, type ToyolMemory } from './bossTactics.ts'
 import { beginHaunt, ritualDue, stepHaunt, hauntFocus, boundByThread, hitHaunt, type HauntMove } from './haunt.ts'
 import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { hitPet, stepPetLife, PET_LIFE, type PetLife } from './petLife.ts'
 import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
-import { isMinyak, pursuitLog, updatePursuit, withdraw, PURSUIT, type PursuitState } from './pursuit.ts'
+import { isMinyak, jointName, pursuitLog, updatePursuit, withdraw, PURSUIT, type PursuitState } from './pursuit.ts'
 import { STILTS, stiltOpening, canLightLamp, lampUnlocked, nextMarked, stiltAlly, type StiltState } from './stilts.ts'
 import { LAKE, lakeOpening, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden, dragonSeat, dragonAttacks, aimDragon, clearDragonAttack, lakeAlly, trackDragonCast, dragonGoal, mirrorTarget, mirrorStrike, type DragonMove, type LakeState } from './lake.ts'
 export { LAKE, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden } from './lake.ts'
 export { STILTS, canLightLamp, lampUnlocked } from './stilts.ts'
 export { isMinyak } from './pursuit.ts'
+export { ALLEY, inOil } from './alley.ts'
 export { CHARGE, KITS, companionFor } from './roles.ts'
 
 // 单人和双人战斗共用判定。每帧只依赖输入和可序列化状态，由调用方固定以 1/60 秒推进。
@@ -28,17 +30,6 @@ export const RULES = {
   shadeWindup: 1.7, shadePounce: .36, shadeWidth: 1.6,
   shadeDamage: 5, shadeBurst: 3.3, shadeReward: 30,
   duoBossHp: 880, duoShadeBurst: 4.1, twinDelay: .55, playerSpacing: 1.15,
-} as const
-
-// 雨后巷道的两根绳索共用一袋沙。预警宽度为直径，lockAt 是蓄力动作的进度。
-export const ALLEY = {
-  ropeX: 2.6, ropeZ: 4, reach: 1.9, sandRadius: 2.45, sandTime: 4, cooldown: 8,
-  bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 3, stunTime: 2,
-  windup: 1.5, firstWindup: 2.05, rageWindup: 1.1, damage: 24, rageDamage: 30,
-  oilDamage: .55, oilStagger: .45, returnSpeed: 32,
-  poolRadius: 1.5, poolTime: 5.5, maxPools: 3, oilSpeed: .65,
-  frenzyGap: .35, frenzyCooldown: 12,
-  focusTime: 3.5, focusRadius: 1.25, counterCooldown: 6, counterDamage: 36,
 } as const
 
 // 预警、命中判定和伙伴走位共用同一套尺寸。扇形角度为中线到边缘的弧度。
@@ -78,6 +69,7 @@ export type Player = Actor & {
   oilFocus?: Point & {since:number}
   floodedAt?: number
   stoneUntil?:number
+  jointHit?:{at:number,aid:boolean}
   allyTactic?: AllyTactic
   charged?:boolean
   petLife?:PetLife
@@ -307,10 +299,6 @@ function emit(state: Battle, p: Player, event: BattleEvent, source?: Boss) {
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.z - a.z)
-export function inOil(state:Battle, p:Point):boolean {
-  return state.alley?.pools?.some(pool=>pool.until>state.time && distance(pool,p)<=ALLEY.poolRadius) ?? false
-}
-
 const heading = (a: Point, b: Point) => Math.atan2(b.x - a.x, b.z - a.z)
 const orbKey = (state: Battle, b: Boss) => b === state.twin ? 'twinOrb' : 'orb'
 
@@ -672,6 +660,9 @@ function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
 }
 
 function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, origin?:Pick<BattleEvent,'flood'|'aid'>) {
+  // 主将的滑行、鬼火会移动，命中时间不能只靠起手预估。按每名猎人的真实受伤时刻二次错峰。
+  const joint=state.aid?.guest && (origin?.aid || source===state.boss)
+  if(joint && p.jointHit && p.jointHit.aid!==!!origin?.aid && state.time-p.jointHit.at<AID.hitGap-1e-9)return
   if (p.shield>0) {
     const absorbed = Math.min(p.shield, damage)
     p.shield -= absorbed
@@ -681,6 +672,7 @@ function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, ori
     if (!damage) return
   }
   const amount = Math.min(p.hp, damage)
+  if(joint && amount>0)p.jointHit={at:state.time,aid:!!origin?.aid}
   p.hp -= amount
   emit(state, p, { type: 'hit', target: 'player', amount,...origin }, source)
   if (p.hp === 0) {
@@ -864,8 +856,17 @@ function spacedWindup(state:Battle,b:Boss,duration:number,release=0) {
   if(!other?.hp || (other.action!=='windup' && other.action!=='pounce'))return duration
   if(isMinyak(state,b)!==isMinyak(state,other) && !isAreaSkill(other.skill)) {
     // 混战中的直线滑行和扑击整段都能碰撞。等前一条路线结束后再留闪避时间。
-    const travel=isMinyak(state,other) ? slideDuration(other) : RULES.pounceTime
-    const remaining=(1-other.progress)*other.duration+(other.action==='windup'?travel:0)
+    const slide=isMinyak(state,other)
+    let travel=slide ? slideDuration(other) : RULES.pounceTime
+    let remaining=(1-other.progress)*other.duration
+    if(state.pursuit?.joint) {
+      // 尚未锁定的滑行可能延伸到对岸，减速也会延长碰撞。预留最慢通过时间。
+      if(slide && other.action==='windup' && other.progress<ALLEY.lockAt)
+        travel=2*ARENA_RADIUS/ALLEY.slideSpeed
+      if(other.action==='pounce')remaining/=.55
+      else travel/=.55
+    }
+    if(other.action==='windup')remaining+=travel
     return Math.max(duration,remaining+.72-release)
   }
   return Math.max(duration,timeToImpact(other)+.72-release)
@@ -1279,7 +1280,7 @@ export function sandProtects(state: Battle, player: Player): boolean {
 }
 
 // 预警延伸到剑客身后，沿射线截到场地边界，避免贴边时改变滑行方向。
-function aimSlide(b: Boss, p: Player) {
+function aimSlide(b: Boss, p: Point) {
   b.yaw = heading(b, p)
   const dx = Math.sin(b.yaw), dz = Math.cos(b.yaw)
   const length = Math.min(distanceToEdge(b,dx,dz), Math.max(8, distance(b, p) + 2.8))
@@ -1343,9 +1344,7 @@ function slide(state: Battle, b:Boss, target: Player, previous: number) {
     // 越过四分之三路程时才落油。首滑教学、未经过的路段和沙地留白。
     if (alley && b.attacks>1 && previous<.75 && b.progress>=.75 &&
         (!alley.sand || distance(b,center)>ALLEY.sandRadius+ALLEY.poolRadius)) {
-      const pools = alley.pools ??= []
-      pools.push({x:b.x, z:b.z, until:state.time+ALLEY.poolTime})
-      if (pools.length>ALLEY.maxPools) pools.shift()
+      placeOil(state,b)
     }
     if (b.progress<1) return
     // 到达终点时仅重瞄一次。目标仍在原路上就照原路返回。
@@ -1390,14 +1389,31 @@ function focusTarget(state:Battle, b:Boss, target:Player) {
   if (exposed(mate)) return mate
 }
 
-function updateOilGhost(state: Battle, b:Boss, dt: number) {
+// 封路只读锁定前的真实移动方向。站定时压住小鬼身前的退路，反向跑可骗过预判。
+function cutoffPoint(ghost:Boss,p:Player,input:BattleInput) {
+  if(moveSpeed(p,ghost) && (input.x || input.z))return anticipate(ghost,p,input,.72)
+  const at={x:p.x,z:p.z}
+  move(at,heading(ghost,p),.8)
+  return at
+}
+
+function updateOilGhost(state: Battle, b:Boss, dt: number, first:BattleInput, second?:BattleInput) {
   const { player, partner, alley } = state
+  const joint=alley ? undefined : state.pursuit?.joint
+  const ghost=b===state.boss ? state.twin : state.boss
+  const relay=joint?.plan==='relay' && ghost
+  if(relay && b.action==='chase') {
+    if(relay.stealing || relay.stolen)joint.opened=true
+    b.targetSeat=relay.stolenSeat??relay.targetSeat??0
+  }
   if(alley) {
     trackOilFocus(state,player)
     if (partner) trackOilFocus(state,partner)
   }
   if (!player.hp || !partner?.hp) b.targetSeat = player.hp ? 0 : 1
   const target = b.targetSeat === 1 && partner ? partner : player
+  const cutoff=joint?.plan==='cutoff' && ghost
+  const input=target===partner && second ? second : first
   const previous = b.progress
   if (b.slow && (b.action==='chase' || (b.action==='pounce' && !isAreaSkill(b.skill)))) dt *= .55
   advance(b, dt)
@@ -1409,11 +1425,22 @@ function updateOilGhost(state: Battle, b:Boss, dt: number) {
         // 夜市只有直线助攻，没有沙地、油池或折返。每次滑行都要完整预警。
         b.yaw=heading(b,target)
         if(b.progress<1)break
+        if(relay && !b.attacks && !relay.stolen) {
+          // 队友拦截后，等到窃能实际结算才知道失主。小鬼被控或追不上时不无限等待。
+          const elapsed=state.time-(state.pursuit!.assistUntil!-PURSUIT.assistance)
+          const waiting=!joint.opened && elapsed<2.6
+          if(waiting || (relay.stealing && (relay.action==='windup'||relay.action==='pounce')))break
+        }
         b.attacks++
         b.dodged=false
         state.pursuit!.hits=0
-        aimSlide(b,target)
-        pose(b,'windup',spacedWindup(state,b,ALLEY.windup))
+        aimSlide(b,cutoff ? cutoffPoint(cutoff,target,input) : target)
+        pose(b,'windup',spacedWindup(state,b,relay && relay.stolen ? 1.25 : ALLEY.windup))
+        if(joint && b.attacks===1) {
+          const note=relay ? relay.stolen ? '追击能量失主' : '追击小鬼的目标' :
+            ghost?.targetSeat!==undefined && ghost.targetSeat!==b.targetSeat ? '分头夹击，预判退路' : '预判退路'
+          pursuitLog(state,'油鬼仔',jointName(1,joint.plan),note+' · 锁定后可横移')
+        }
         break
       }
       const exposed = focusTarget(state,b,target)
@@ -1461,7 +1488,7 @@ function updateOilGhost(state: Battle, b:Boss, dt: number) {
       break
     }
     case 'windup':
-      if (b.skill !== 'return' && previous < ALLEY.lockAt) aimSlide(b, target)
+      if (b.skill !== 'return' && previous < ALLEY.lockAt) aimSlide(b,cutoff ? cutoffPoint(cutoff,target,input) : target)
       else if (target.action === 'dodge') b.dodged = true
       if (b.progress === 1) {
         if (b.skill === 'rush') b.launch = {x:b.x, z:b.z}
@@ -1730,10 +1757,17 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
   switch (b.action) {
     case 'chase': {
       b.yaw = heading(b, p)
-      const ambush=nextAmbush(b)
-      if(!ambush && (tryPair(state,b,p) || tryReadDefense(state,b,p) || tryGuard(state,b)))break
+      // 接受助战后只插入一次起手，不抢断正在执行的招式，也不推进模型已排好的连招。
+      const joint=state.pursuit?.joint
+      let opener:'pounce'|'claws'|'slam'|undefined
+      if(joint && !joint.opened) {
+        if(joint.plan==='cutoff')opener=distance(b,p)<=3.55 ? 'claws' : 'slam'
+        else if(!state[orbKey(state,b)])opener='pounce'
+      }
+      const ambush=opener ? undefined : nextAmbush(b)
+      if(!opener && !ambush && (tryPair(state,b,p) || tryReadDefense(state,b,p) || tryGuard(state,b)))break
       const intercept=ambush && ambushMoves[ambush.step]
-      const press=toyolPressing(b) && distance(b,p)<=RULES.attackRange
+      const press=!opener && toyolPressing(b) && distance(b,p)<=RULES.attackRange
       const cutoff=distant && backing && !ambush
       const separated=distant && b.separation>=RULES.separationTime
       if(intercept==='blink' || (!b.blinkCd && (cutoff || press || separated))) {
@@ -1759,8 +1793,8 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
         break
       }
       const moves = !state.twin || !state.partner || state.alley ? soloMoves : b === state.twin ? violetMoves : goldMoves
-      const planned = !ambush && b.attacks>=2 && b.plan ? bossTactics[1][b.plan.choice].moves[b.plan.step] : undefined
-      const skill = b.attacks < 2 ? 'pounce' : intercept ?? planned ?? moves[(b.attacks - 2) % moves.length]
+      const planned = !opener && !ambush && b.attacks>=2 && b.plan ? bossTactics[1][b.plan.choice].moves[b.plan.step] : undefined
+      const skill = opener ?? (b.attacks < 2 ? 'pounce' : intercept ?? planned ?? moves[(b.attacks - 2) % moves.length])
       const reach = skill === 'slam' ? 8 : skill === 'claws' ? 3.55 : skill === 'curse' ? 5.7 : 4.4
       // 先后撤再起阵，剑客可追进内圈或往外退。贴墙时不反复尝试后撤。
       if (skill === 'curse' && b.progress < .34 && distance(b, p) < 3.6) {
@@ -1775,6 +1809,7 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
         break
       }
       if(ambush) ambush.step++
+      if(opener && joint)joint.opened=true
       beginAttack(b,planned)
       if (skill !== 'pounce') {
         windArea(state, b, p, skill)
@@ -1789,7 +1824,7 @@ function updateBoss(state: Battle, b: Boss, dt: number, first:BattleInput, secon
       // 蓄力起点即锁定整条扑击路线，玩家侧移后绝不重定向。
       observeWindup(b,p)
       b.dodged = p.action === 'dodge'
-      b.stealing = b.attacks > 1 && !state[orbKey(state, b)]
+      b.stealing = (opener==='pounce' || b.attacks > 1) && !state[orbKey(state, b)]
       const delay = b === state.twin && b.attacks === 1 ? RULES.twinDelay : 0
       const windup=b.attacks===1 ? RULES.firstWindup : b.enraged ? .72 :
         b.attacks>2 && toyolEmpowered(b) ? .94 : RULES.windupTime
@@ -1989,7 +2024,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   else if (state.shades.length) updateShades(state)
   else for (const b of enemies) {
     if(!b.hp || state.status!=='playing')continue
-    if(isMinyak(state,b))updateOilGhost(state,b,dt)
+    if(isMinyak(state,b))updateOilGhost(state,b,dt,first,second)
     else updateBoss(state, b, dt, first, second)
   }
   if (state.status !== 'playing') return

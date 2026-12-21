@@ -6,9 +6,9 @@ import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
 import { allyTactics, stiltAllyTactics, lakeAllyTactics } from '../src/game/allyDirector.ts'
 import { bossTactics, hauntNames, stiltMoves, dragonNames, dragonPhaseNames, dragonChoices, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
-import { ALLEY, ARENA_RADIUS } from '../src/game/combat.ts'
+import { ALLEY, ARENA_RADIUS, STILTS } from '../src/game/combat.ts'
 import { LAKE } from '../src/game/lake.ts'
-import { PURSUIT } from '../src/game/pursuit.ts'
+import { PURSUIT, jointName } from '../src/game/pursuit.ts'
 import { AID, aidName, aidCap } from '../src/game/aid.ts'
 import { AGENT_CONFIG } from '../src/game/agentConfig.ts'
 
@@ -36,6 +36,18 @@ const allyFlags=['sand','weak','rage','targeted']
 const pursuitFields=['stage','job','decision','toyolHp','hp','allyHp','gap','playerGap','wounds','hurt','move']
 const aidFields=['stage','job','decision','bossHp','hp','allyHp','gap','playerGap','weak','hurt','move']
 const pursuitKeys=input=>input.stage===1?pursuitFields:aidFields
+const jointFields=['proposal','action','next','target','travel','side','back','dodges']
+const jointKeys={
+  1:[...jointFields,'stealing'],
+  2:[...jointFields,'sand','oilGap'],
+  3:[...jointFields,'lit','lampGap'],
+}
+const jointPlans={relay:'接力',cutoff:'封路'}
+const jointEffects={
+  1:{relay:'小鬼伺机窃能，油鬼仔滑行追击能量失主或小鬼的目标',cutoff:'小鬼用爪击或重砸施压，油鬼仔预判退路，双人时分头夹击'},
+  2:{relay:'飞头降优先追击踩油者。未铺沙且油鬼仔能行动时可额外铺一次油配合血咒',cutoff:'飞头降预判走位，用血咒封锁退路'},
+  3:{relay:'飞头降牵魂后巨龙用潮息跟进。血丝或寄生时优先压制能行动的搭档',cutoff:'巨龙用潮息横截点灯或救援路线'},
+}
 const pursuitChoices={
   call:['独自作战','向油鬼仔求援'],
   answer:['拒绝支援','到夜市支援小鬼'],
@@ -145,10 +157,28 @@ function validAlly(input) {
       stilts ? input.cycle>0 && ['hunt','return','exposed'].includes(input.phase) : allyMoves.includes(input.move))
 }
 
+function validJoint({stage,decision,move,allyHp,joint:t}) {
+  const fields=jointKeys[stage]
+  if(!t || Object.keys(t).length!==fields.length || !fields.every(k=>Object.hasOwn(t,k)))return false
+  if(decision==='call' ? t.proposal!==null :
+    decision!=='answer' || typeof t.proposal!=='string' || !Object.hasOwn(jointPlans,t.proposal))return false
+  if((t.target!==0 && t.target!==1) || (t.target===1 && allyHp===null) ||
+    typeof t.action!=='string' || !Object.hasOwn(twinActions,t.action) ||
+    (t.action==='windup' || t.action==='pounce')!==(move!=='idle') ||
+    ![t.travel,t.side,t.back,t.dodges].every(counter) || t.side>t.travel || t.back>t.travel)return false
+  const distance=n=>typeof n==='number' && Number.isInteger(n*10) && n>=0 && n<=ARENA_RADIUS*2
+  if(stage===1)return typeof t.stealing==='boolean' && (t.next===null || twinMove(t.next))
+  if(stage===2)return typeof t.sand==='boolean' && (t.oilGap===null || distance(t.oilGap)) &&
+    (t.next===null || t.next!=='idle' && allyMoves.includes(t.next))
+  return typeof t.lit==='boolean' && distance(t.lampGap) && (t.next===null || stiltMoves.includes(t.next))
+}
+
 function validPursuit(input) {
   if(!input || ![1,2,3].includes(input.stage))return false
   const fields=pursuitKeys(input)
-  if(Object.keys(input).length!==fields.length || !fields.every(k=>Object.hasOwn(input,k)))return false
+  const joint=Object.hasOwn(input,'joint')
+  if(Object.keys(input).length!==fields.length+(joint?1:0) || !fields.every(k=>Object.hasOwn(input,k)) ||
+    (joint && !validJoint(input)))return false
   const {stage,job,decision,toyolHp,hp,allyHp,gap,playerGap,wounds,hurt,move,bossHp,weak}=input
   const within=(n,max)=>Number.isInteger(n) && n>=0 && n<=max
   if(!professions.some(p=>p.id===job) || !within(hp,100) || !hp || !within(hurt,999) ||
@@ -161,6 +191,23 @@ function validPursuit(input) {
     typeof weak==='boolean' && (stage===2 ? allyMoves.includes(move) : move==='idle' || hauntMove(move))
 }
 
+// 旧版页面与逃跑问题沿用二选一，新版在同一轮请求里确定是否参战和配合方式。
+function pursuitChoicesFor(o,choices) {
+  const t=o.joint
+  if(!t)return {choices:choices.map((text,id)=>({id,text}))}
+  const names=o.stage===3?hauntNames:skillNames
+  const field=o.stage===1 ? {偷取或携带能量:t.stealing} :
+    o.stage===2 ? {已铺沙:t.sand,目标踩油:t.oilGap!==null && t.oilGap<=ALLEY.poolRadius,目标距最近油池米数:t.oilGap} :
+      {灯已亮:t.lit,目标距灯米数:t.lampGap,目标受灯庇护:t.lit || t.lampGap<=STILTS.reach}
+  const tactic=(plan,id)=>({id,text:jointPlans[plan],招式:jointName(o.stage,plan),效果:jointEffects[o.stage][plan]})
+  return {
+    配合:{主将提案:jointPlans[t.proposal]??null,主将动作:t.action==='flee' && o.stage===3?'回返躯体':twinActions[t.action],
+      主将已排下一招:names[t.next]??null,目标席位:t.target,
+      目标近四秒:{移动米数:t.travel,后退米数:t.back,横移米数:t.side,闪避次数:t.dodges},...field},
+    choices:[{id:0,text:choices[0]},tactic('relay',1),tactic('cutoff',2)],
+  }
+}
+
 function pursuitPrompt(o) {
   if(o.stage!==1) {
     const host=o.stage===2?'油鬼仔':'飞头降',guest=aidName(o.stage)
@@ -170,14 +217,14 @@ function pursuitPrompt(o) {
       主将:{名称:host,生命百分比:o.bossHp,近四秒受伤:o.hurt,当前招式:names[o.move]??null,露出破绽:o.weak},
       猎人:{目标生命百分比:o.hp,另一个玩家生命百分比:o.allyHp,目标距离米:o.gap,玩家间距米:o.playerGap},
       援军:{名称:guest,招式:o.stage===2?'定点血咒':'直线潮息',助战秒数上限:AID.duration,下关伤势上限:aidCap(o.stage)},
-      choices:choices.map((text,id)=>({id,text})),
+      ...pursuitChoicesFor(o,choices),
     }
   }
   return {
     夜市战况:{小鬼生命百分比:o.toyolHp,小鬼近四秒受伤:o.hurt,小鬼当前招式:skillNames[o.move]??null,
       目标生命百分比:o.hp,另一个玩家生命百分比:o.allyHp,目标距离米:o.gap,玩家间距米:o.playerGap,
       油鬼仔累计伤势:o.wounds,油鬼仔伤势上限:ALLEY.bossHp*PURSUIT.injuryCap},
-    choices:pursuitChoices[o.decision].map((text,id)=>({id,text})),
+    ...pursuitChoicesFor(o,pursuitChoices[o.decision]),
   }
 }
 
@@ -314,6 +361,12 @@ async function choose(model,encounter,send) {
       answer:'你是油鬼仔。收到小鬼求援，独立决定是否拒绝。最多支援'+PURSUIT.assistance+'秒，只用直线滑行。受伤会带到雨巷，兼顾小鬼面临的压力和保留自身战力。',
       escape:'你是村口夜市最后一只小鬼。选择死战或逃到雨巷与油鬼仔会合。逃跑需要'+PURSUIT.escapeTime+'秒且可被失衡打断，追来的玩家可恢复最大生命的'+(PURSUIT.heal*100)+'%。',
     }[encounter.decision]
+    if(encounter.joint) {
+      task+=encounter.decision==='call'?'若求援，请向援军提议一套配合方式。':'可以同意主将的提案、改用另一套战术或拒绝。'
+      if(stage===2)task+='两次常规血咒尽量换人。未铺沙且主将出招或场上有油时可额外追击一次。'
+      if(stage===3)task+='两次常规潮息后，灯未亮且飞头施展血祭之外的妖术时可额外追击一次。'
+      task+='结合主将当前动作、已排招式和目标近四秒走位选择。目标难以移动时可接力，频繁侧移、后退或两人分散时可封路。游戏负责预警与错开命中。'
+    }
   } else if(situation) {
     context={condition:situations[situation],choices:tactics(encounter).map((text,id)=>({id,text}))}
     task='你是南洋夜狩玩家的灵宠战术助手。为当前职业和战况选择一条最有用、能立即执行的提示。'
@@ -339,7 +392,8 @@ async function choose(model,encounter,send) {
   }
   const actor=encounter.decision==='answer' ? {boss:stage===1?'油鬼仔':aidName(stage)} :
     encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
-  const format=encounter.decision ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
+  const binary=encounter.decision && !encounter.joint
+  const format=binary ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
     '请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'
   const response=await send(model.endpoint,{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(encounter.decision ? PURSUIT.decisionTime*1000 : 12500),
@@ -354,7 +408,7 @@ async function choose(model,encounter,send) {
   })
   const result=await response.json()
   const choice=response.ok ? readChoice(result?.choices?.[0]) : undefined
-  return {choice:encounter.decision && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage)}
+  return {choice:binary && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage)}
 }
 
 // 只有第一次请求计入用量。后续缓存命中，包括正在等待同一响应的请求，都不重复计数。
@@ -404,7 +458,8 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     return run(id,input,60000,signal,onUsage)
   }
   plan.pursuit=(input,signal,onUsage)=>{
-    const id=validPursuit(input) && ['pursuit',...pursuitKeys(input).map(k=>input[k])].join('/')
+    const id=validPursuit(input) && ['pursuit',...pursuitKeys(input).map(k=>input[k]),
+      ...(input.joint ? jointKeys[input.stage].map(k=>input.joint[k]) : [])].join('/')
     return run(id,input,60000,signal,onUsage)
   }
   plan.boss=(input,signal,onUsage)=>{
@@ -428,7 +483,7 @@ export function petMiddleware(plan,funnelHost,origins) {
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
     ['/api/pet/order',[validOrder,plan.order,320]],
     ['/api/boss/order',[validBoss,plan.boss,320]],
-    ['/api/boss/pursuit',[validPursuit,plan.pursuit]],
+    ['/api/boss/pursuit',[validPursuit,plan.pursuit,448]],
     ['/api/ally/order',[validAlly,plan.ally]],
   ])
   return async function(req,res,next) {

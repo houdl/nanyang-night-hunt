@@ -1357,9 +1357,9 @@ test('两端共用一份援军预警和模型用量，第三关中途重连不�
     const calls=[]
     const planner=async()=>undefined
     planner.pursuit=async(o,signal,report)=>{
-      calls.push([o.stage,o.decision])
+      calls.push([o.stage,o.decision,o.joint?.proposal])
       report({source:'model',input:5,output:2,total:7})
-      return 1
+      return o.decision==='call'?2:1
     }
     const {a,b,tick,peer}=session(undefined,planner)
     a.command('create',{stage,character:{profession:'pendekar'}})
@@ -1377,6 +1377,7 @@ test('两端共用一份援军预警和模型用量，第三关中途重连不�
       if(!c || seen)continue
       seen=true
       assert.deepEqual(a.state.aid,mate.state.aid)
+      assert.deepEqual(a.state.aid.guest.joint,{plan:'relay',source:'模型'})
       assert.equal(a.state.agentUsage.boss.total,14)
       assert.equal(a.state.agentUsage.boss.pending,0)
       if(stage===3) {
@@ -1390,7 +1391,7 @@ test('两端共用一份援军预警和模型用量，第三关中途重连不�
       }
     }
     assert.equal(seen,stage!==4)
-    assert.deepEqual(calls,stage===4 ? [] : [[stage,'call'],[stage,'answer']])
+    assert.deepEqual(calls,stage===4 ? [] : [[stage,'call',null],[stage,'answer','cutoff']])
     assert.equal(a.state.status,'won')
     assert.deepEqual(mate.state,a.state)
     if(stage===4)assert.equal(a.state.aid,undefined)

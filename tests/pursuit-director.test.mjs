@@ -47,7 +47,9 @@ test('小鬼求援、油鬼仔拒援和残血逃跑分别询问，逐问只请�
     }
   }
   assert.equal(s.boss.action,'escape')
-  assert.deepEqual(messages.map(m=>m.data.choices.map(c=>c.id)),[[0,1],[0,1],[0,1]])
+  assert.deepEqual(messages.map(m=>m.data.choices.map(c=>c.id)),[[0,1,2],[0,1,2],[0,1]])
+  assert.equal(messages[1].data.配合.主将提案,'接力')
+  assert.equal(messages[2].data.配合,undefined)
   assert.match(messages[0].task,/求援/)
   assert.match(messages[1].task,/独立决定/)
   assert.equal(messages[1].data.boss,'油鬼仔')
@@ -111,11 +113,12 @@ test('求援后等待油鬼仔独立同意，再由下一战斗步生成援军',
 })
 
 test('无模型、请求失败、非法选项和濒危玩家均走本地策略',async()=>{
-  for(const plan of [undefined,async()=>{throw Error('offline')},async()=>2,async()=>undefined]) {
+  for(const plan of [undefined,async()=>{throw Error('offline')},async()=>3,async()=>undefined]) {
     const s=market(), d=pursuitDirector(plan)
     d.observe(s)
     await flush()
     assert.equal(s.pursuit.question.source,'local')
+    assert.equal(s.pursuit.question.plan,undefined)
     assert.equal(s.pursuit.question.answer,true)
     updatePursuit(s,oil)
     s.player.hp=12
@@ -166,7 +169,7 @@ test('换局、战斗超时、阶段变化、死亡、取消和结算均使旧�
   }
 })
 
-test('浏览器通过专用端点提交摘要，服务端严格验证字段并只返回二选一与实际用量',async t=>{
+test('旧版浏览器通过专用端点提交摘要，服务端仍严格验证字段并只返回二选一与实际用量',async t=>{
   let calls=0
   const plan=petPlanner(model,async()=>reply(++calls===1?0:2))
   const handler=petMiddleware(plan)

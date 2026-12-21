@@ -173,7 +173,7 @@ test('潮息从龙影沿预警直达场边，灯架与点灯庇护有效，终�
   assert.equal(lake.pursuit,undefined)
 })
 
-test('援军最多两次攻击、十秒离场，过期回执不覆盖本地决策',()=>{
+test('没有追击条件时援军只出两招、十秒离场，过期回执不覆盖本地决策',()=>{
   for(const make of [createAlleyBattle,createStiltBattle]) {
     const s=make()
     s.time=20

@@ -5,7 +5,7 @@ import { battleLog, bossLabel, type LogEntry } from '../game/battleLog'
 import { type AgentUsage, type UsageBucket, usageSummary } from '../game/agentUsage'
 import { isMinyak } from '../game/combat'
 import { pursuitStrategy } from './pursuitHud'
-import { aidNotice } from './aidHud'
+import { aidNotice, jointNotice } from './aidHud'
 import { bossPhase, bossStrategy, lakeStrategy, stiltStrategy } from './enemies'
 import { allyTokens } from './allyHud'
 import { petRoster, petVitals } from './petLifeHud'
@@ -99,7 +99,12 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
   aid.hidden=true
   aid.innerHTML='<strong></strong><span></span><div role="status"></div>'
   const [aidName,aidStatus,aidTip]=aid.children
-  boss.note.after(aid)
+  const joint=document.createElement('div')
+  joint.id='joint-plan'
+  joint.hidden=true
+  joint.innerHTML='<span>协同</span><b></b><strong></strong>'
+  const [,plan,source]=joint.children
+  boss.note.after(joint,aid)
   const report=root.querySelector('#usage-report')!
   const history=root.querySelector<HTMLDetailsElement>('#agent-history')!
   const summary=history.querySelector('summary')!
@@ -136,6 +141,12 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat) {
       pursuitStrategy(state,selected) ?? bossStrategy(selected,oil,state.shades.length,log.executingAI(id))
     set(boss.status,strategy.status??status(meter.boss,false))
     set(boss.note,strategy.note)
+    const tactic=jointNotice(state)
+    joint.hidden=!tactic
+    if(tactic) {
+      set(plan,tactic.name)
+      set(source,tactic.source)
+    }
     const notice=aidNotice(state)
     aid.hidden=!notice
     if(notice) {

@@ -36,6 +36,12 @@
 .pet-life:is([data-tone=aid],[data-tone=heal]) { --life:#bdfb8f }
 .agent-note { color:#f8f0db; min-height:1.5em; margin:4px 0 6px }
 #boss-feed .agent-note { white-space:pre-line }
+#joint-plan {
+  display:flex; align-items:center; gap:.4em; color:var(--gold);
+  margin:2px 0; line-height:1.35; white-space:nowrap;
+}
+#joint-plan b { color:#fff3dc }
+#joint-plan strong { margin-left:auto; color:var(--accent) }
 #aid-notice {
   --aid:#94f0df; display:grid; grid-template-columns:1fr auto; margin:3px 0 5px;
   padding:3px 5px; border-left:2px solid var(--aid); color:var(--aid);
@@ -86,14 +92,18 @@
   .agent-total { margin:2px 0 0; padding:2px 1px 0; letter-spacing:0 }
 }
 @media (max-height:680px),(max-width:610px) and (max-height:760px) {
-  #aid-notice:not([hidden]) ~ ol li:nth-child(n+3),
-  #aid-notice:not([hidden]) ~ ol li span { display:none }
+  :is(#joint-plan,#aid-notice):not([hidden]) ~ ol li:nth-child(n+3),
+  :is(#joint-plan,#aid-notice):not([hidden]) ~ ol li span { display:none }
 }
 @media (max-height:440px),(max-width:610px) and (max-height:630px) {
-  #aid-notice:not([hidden]) ~ ol li:nth-child(n+2) { display:none }
+  :is(#joint-plan,#aid-notice):not([hidden]) ~ ol li:nth-child(n+2) { display:none }
+}
+@media (max-height:375px),(max-width:610px) and (max-height:560px) {
+  #joint-plan:not([hidden]) ~ #aid-notice:not([hidden]) ~ ol { display:none }
 }
 @media (max-width:610px) {
   .agent-feed,#ally:not([hidden]) ~ .agent-feed { top:calc(var(--top) + 185px); width:37vw }
+  #joint-plan:not([hidden]) ~ #aid-notice:not([hidden]) ~ ol li:nth-child(n+2) { display:none }
 }
 @media (max-width:490px),(min-width:611px) and (max-width:680px) {
   .agent-title i { display:none }
@@ -101,6 +111,10 @@
 @media (max-width:420px),(max-height:360px) {
   .agent-title:before,.agent-title svg,.agent-feed time { display:none }
   .agent-feed li { grid-template-columns:1fr auto }
+}
+@media (max-width:420px) {
+  #joint-plan { gap:.2em }
+  #aid-notice { padding-inline:2px; word-spacing:-.15em }
 }
 @media (max-width:360px) {
   .agent-feed,#ally:not([hidden]) ~ .agent-feed { width:40vw; padding-inline:4px }

@@ -21,7 +21,7 @@ test('雨巷和高脚屋分别询问主将与援军，传入真实招式、受�
   const planner=petPlanner(model,async(_,req)=>{
     const [system,user]=JSON.parse(req.body).messages
     messages.push({task:system.content,data:JSON.parse(user.content)})
-    return reply(messages.length===4?0:1)
+    return reply([2,1,1,0][messages.length-1])
   })
   const meter=agentUsage()
   const brain=pursuitDirector(metered(()=>meter.boss,planner.pursuit))
@@ -38,8 +38,16 @@ test('雨巷和高脚屋分别询问主将与援军，传入真实招式、受�
     brain.observe(s)
     s.events=[]
     Object.assign(s.boss,{action:'windup',hp:1,x:0,z:0,targetSeat:1})
-    if(stage===2)s.boss.skill='jets'
-    else s.stilts.cast={move:'gaze',target:1}
+    if(stage===2) {
+      s.boss.skill='jets'
+      s.boss.plan={choice:1,step:1}
+      s.alley.sand=2
+      s.alley.pools=[{x:3,z:4,until:19},{x:3,z:5,until:23}]
+    } else {
+      s.stilts.cast={move:'gaze',target:1}
+      s.stilts.tactic=2
+      s.stilts.light=1
+    }
     Object.assign(s.partner,{x:3,z:4,hp:65})
     Object.assign(s.player,{x:-1,z:4})
     begin(s)
@@ -51,7 +59,14 @@ test('雨巷和高脚屋分别询问主将与援军，传入真实招式、受�
       await flush()
       assert.equal(q.source,'model')
       const {task,data}=messages.at(-1)
-      assert.deepEqual(data.choices.map(c=>c.id),[0,1])
+      assert.deepEqual(data.choices.map(c=>c.id),[0,1,2])
+      assert.equal(data.配合.主将动作,'蓄力')
+      assert.equal(data.配合.主将已排下一招,stage===2?'折返滑行':'鬼火追魂')
+      assert.equal(data.配合.目标席位,1)
+      if(stage===2) {
+        assert.ok(data.配合.已铺沙 && data.配合.目标踩油)
+        assert.equal(data.配合.目标距最近油池米数,1)
+      } else assert.ok(data.配合.灯已亮 && data.配合.目标受灯庇护)
       assert.deepEqual(data.猎人,{目标生命百分比:65,另一个玩家生命百分比:100,目标距离米:5,玩家间距米:4})
       assert.equal(data.主将.近四秒受伤,17)
       assert.equal(data.主将.生命百分比,1)
@@ -62,6 +77,11 @@ test('雨巷和高脚屋分别询问主将与援军，传入真实招式、受�
       if(kind==='answer') {
         assert.match(task,/独立决定/)
         assert.equal(data.boss,aidName(stage))
+        assert.equal(data.配合.主将提案,stage===2?'封路':'接力')
+        assert.equal(q.plan,stage===2?'relay':undefined)
+      } else {
+        assert.equal(data.配合.主将提案,null)
+        assert.equal(q.plan,stage===2?'cutoff':'relay')
       }
       assert.equal(s.aid.guest,undefined)
       updateAid(s)
@@ -85,13 +105,13 @@ test('新关卡请求超时使用本地选择，濒危时拒援，战斗切换�
   const q=begin(s)
   d.observe(s)
   t.mock.timers.tick((q.until-s.time)*1000)
-  assert.deepEqual([q.source,q.answer],['local',true])
+  assert.deepEqual([q.source,q.answer,q.plan],['local',true,undefined])
   updateAid(s)
   s.partner.hp=0
   s.player.hp=20
   d.observe(s)
   t.mock.timers.tick((s.aid.question.until-s.time)*1000)
-  assert.deepEqual([s.aid.question.source,s.aid.question.answer],['local',false])
+  assert.deepEqual([s.aid.question.source,s.aid.question.answer,s.aid.question.plan],['local',false,undefined])
   const other=createAlleyBattle()
   const old=begin(other)
   d.observe(other)
