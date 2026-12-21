@@ -1,0 +1,13 @@
+# Only the inputs needed by npm ci, Vite and the Node server.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.mjs
+!index.html
+!public/
+!src/
+!server/
+!scripts/standalone.mjs
+**/.env*
+**/node_modules

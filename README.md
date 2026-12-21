@@ -97,8 +97,28 @@ npm run dev
 | `npm test` | 检查外观、输入、开场、单人和双人战斗、战绩、房间与 WebSocket 同步 |
 | `npm run build` | 检查 TypeScript 类型，生成网页和离线预览 |
 | `npm run preview` | 在本机预览构建产物 |
+| `npm start` | 用 Node 启动已构建的网页、双人房间和战术接口，默认监听 `0.0.0.0:3000` |
 
 **断网演示** 可在构建后直接双击 `dist/standalone.html` 试玩单人模式。该文件内嵌脚本、样式和图标，无需启动服务。请勿直接双击源码目录的 `index.html`。构建产物不会提交到仓库。
+
+## 部署到 Coolify
+
+使用仓库根目录的 [Dockerfile](Dockerfile)。网页、`/coop` WebSocket 和 `/api/*` 共用一个端口。房间保存在进程内存里，运行 **1 个实例**，重启或重新部署会结束当前对局。无需数据库或持久卷。
+
+1. 把包含部署代码的提交推送到 GitHub。在 Coolify 的目标环境点击 **New resource → Public Repository**，填入 `https://github.com/houdl/nanyang-night-hunt`，检查仓库后选择 `main`。
+2. 选择 **Dockerfile** 构建，Base Directory 填 `/`，Dockerfile Location 填 `/Dockerfile`，Ports Exposes 填 `3000`。保留镜像默认启动命令，端口映射留空。镜像自带 `GET /healthz` 检查，面板里的 Healthcheck 保持关闭。
+3. 在 Domains 配置指向部署服务器的游戏域名，使用 HTTPS 和根路径，例如 `https://hunt.example.com`。服务会用 Coolify 提供的 `COOLIFY_URL` 校验联机和战术请求。如果平台没有注入该值，或需要指定访问网址，在运行时设置 `NIGHT_HUNT_PUBLIC_ORIGIN=https://hunt.example.com`，替换为玩家实际打开的网址，不加容器端口。
+4. 首次部署可以直接使用本地战术。启用大模型时，在 Environment Variables 中将 `MODEL_BASE_URL`、`MODEL_NAME` 和 `MODEL_API_KEY` 设为**仅运行时可用**。镜像不读取本机的 `.env`。公开游戏的玩家会共享服务端调用额度。
+5. 点击 **Deploy**。访问游戏域名下的 `/healthz` 应返回 `ok`。打开首页按 **T → Return** 建房，再用另一台设备打开邀请链接加入。如果首页正常但建房返回 403，检查公网网址与代理保留的 `Host`、浏览器发送的 `Origin` 是否一致。
+
+本地验证镜像时，在项目根目录执行以下命令，打开 `http://127.0.0.1:3000`，按 Ctrl+C 停止。
+
+```sh
+docker build -t nanyang-night-hunt .
+docker run --rm -p 127.0.0.1:3000:3000 nanyang-night-hunt
+```
+
+参阅 Coolify 官方的 [Dockerfile 部署](https://coolify.io/docs/applications/builds/dockerfile)、[环境变量](https://coolify.io/docs/applications/configuration/environment-variables)和[健康检查](https://coolify.io/docs/applications/configuration/health-checks)说明。
 
 ## 项目明细与规划
 

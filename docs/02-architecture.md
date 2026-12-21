@@ -88,5 +88,5 @@ Vite 负责本地开发与生产打包。页面采用原生 DOM 控件，角色�
 - 按 `.nvmrc` 选择 Node.js，执行 `npm ci` 和 `npm run dev`。开发时可用两个标签页联调。执行 `npm test` 检查角色、战斗、场景、房间与 WebSocket 消息。
 - `npm run build` 执行类型检查并生成 `dist/`。用 `npm run preview` 在本机检查产物。直接打开 `dist/standalone.html` 支持单人和本地 AI 伙伴。
 - 局域网双人试玩用 `npm run coop`，脚本构建后启动对外监听的 Vite 预览服务。两台设备使用同一条 Network 地址。只复制静态文件无法提供房间服务。
-- 临时公网演示按[公网邀请说明](03-multiplayer.md)配置 Funnel。正式托管、协议版本管理与部署监控留待长期运营时评估。
+- 临时公网演示按[公网邀请说明](03-multiplayer.md)配置 Funnel。长期托管可按 [Coolify 部署说明](../README.md#部署到-coolify)运行单实例 Node 服务，代理负责 HTTPS，容器在同一端口提供网页、战术接口和房间连接。
 - 手机端先限制画布像素比，再降低阴影、粒子和远景开销，保留招式预警与交互区。持续换装时监测显存和帧耗时，确认资源可回收。阶段目标见[开发路线图与验收计划](04-roadmap.md)。

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
+import { allowedOrigin } from './origin.mjs'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
@@ -422,7 +423,7 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
   return plan
 }
 
-export function petMiddleware(plan,host) {
+export function petMiddleware(plan,funnelHost,origins) {
   const routes=new Map([
     ['/api/pet',[input=>Object.keys(input).sort().join(',')==='job,situation,stage',plan]],
     ['/api/pet/order',[validOrder,plan.order,320]],
@@ -434,12 +435,8 @@ export function petMiddleware(plan,host) {
     const route=routes.get(req.url)
     if(!route)return next()
     const [valid,decide,maxBytes=256]=route
-    const {origin,host:authority}=req.headers
-    const same=authority && origin===(req.socket.encrypted?'https://':'http://')+authority
-    const funnel=host && authority===host && origin==='https://'+host &&
-      ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
     const end=status=>{res.statusCode=status;res.end()}
-    if(!same && !funnel) return end(403)
+    if(!allowedOrigin(req,funnelHost,origins)) return end(403)
     if(req.method!=='POST') return end(405)
     if(req.headers['content-type']?.split(';')[0]!=='application/json') return end(415)
     if(Number(req.headers['content-length'])>maxBytes) return end(413)
