@@ -24,7 +24,7 @@ type Packet =
   | {type:'closed'|'error', message:string}
 const storageKey = 'nanyang-night-hunt.party.v1'
 
-// 凭证只保留在当前标签页，邀请链接只包含房间码。
+// 凭证只保留在当前标签页，邀请链接只包含房间码和关卡预览。
 function remember(ticket?: Ticket) {
   try {
     if (ticket) sessionStorage.setItem(storageKey,JSON.stringify(ticket))
@@ -41,15 +41,19 @@ function readTicket(): Ticket | undefined {
 export function setupParty(character: Character, selectJob: (id:Profession) => void, enter: (party:Party,first:Battle) => void) {
   const byId = (id:string) => document.getElementById(id)!
   const dialog = byId('party') as HTMLDialogElement
+  const kicker = dialog.querySelector<HTMLElement>('.party-kicker')!
   const entry = byId('party-entry'), hall = byId('party-hall')
   const open = byId('coop') as HTMLButtonElement
   const create = byId('create-room') as HTMLButtonElement
-  const join = byId('join-room') as HTMLFormElement
-  const code = byId('invite-code') as HTMLInputElement
+  const join = byId('join-room') as HTMLButtonElement
+  const info = byId('invite-info')
+  const copy = byId('copy-link') as HTMLButtonElement
   const link = byId('invite-link') as HTMLInputElement
   const start = byId('start-room') as HTMLButtonElement
   const status = byId('party-message')
   const web = ['http:','https:'].includes(location.protocol)
+  const url = new URL(location.href)
+  let invitation = web ? readInvitation(url.searchParams) : undefined
   let ticket:Ticket|undefined, party:Party|undefined
   const prompts=new Map<number,(choice?:number)=>void>()
   let promptId=0
@@ -87,7 +91,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   function showStage(id:Stage,linked=false) {
     stage=id
     pursuit=id===1 && linked
-    dialog.querySelector<HTMLElement>('.party-kicker')!.textContent=pursuit?'两关联战　·　夜市追入雨巷':
+    kicker.textContent=pursuit?'两关联战　·　夜市追入雨巷':
       '第'+'一二三四'[id-1]+'关　·　'+nightRoute[id-1].name
     const brief={
       1:'合力迎战金瞳、紫瞳两只小鬼',
@@ -100,11 +104,22 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
 
   function busy(pending:boolean) {
     for (const button of jobs) button.disabled=pending
-    create.disabled = pending
-    code.disabled = pending
-    join.querySelector('button')!.disabled = pending
+    create.disabled = join.disabled = pending
+  }
+  // 选职业时刷新仍可打开邀请。入席后刷新只恢复本标签页的席位。
+  function clearInvitation() {
+    if (!web || !url.searchParams.has('room')) return
+    invitation = undefined
+    for (const key of ['room','stage','pursuit']) url.searchParams.delete(key)
+    history.replaceState(history.state,'',url)
+  }
+  function hideLink() {
+    info.hidden = link.hidden = true
+    link.value = ''
   }
   function stop() {
+    hideLink()
+    host = null
     for(const finish of prompts.values())finish()
     if (ticket) connection.send({type:'leave'})
     connection.stop()
@@ -114,23 +129,30 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   }
   function exit() {
     stop()
+    clearInvitation()
     dialog.close()
     open.focus({preventScroll:true})
   }
   function focusAction() {
-    if (code.value.length===6) join.querySelector('button')!.focus()
-    else if (code.value) code.focus()
+    if (invitation) join.focus()
     else create.focus()
   }
   function menu(message='') {
-    entry.hidden = false
+    const invalid = web && url.searchParams.has('room') && !invitation
+    if (invalid) kicker.textContent = '双人协战'
+    entry.hidden = invalid
     hall.hidden = true
+    create.hidden = !!invitation
+    join.hidden = !invitation
+    byId('party-title').textContent = invalid ? '邀请无效' : invitation ? '组队邀请' : '双人协战'
     showJob()
     busy(!web)
-    status.textContent = web ? message : '离线文件仅支持单人。请用 npm run coop 启动房间服务。'
+    status.textContent = invalid ? '邀请链接不完整，请让房主重新发送。' :
+      web ? message : '离线文件仅支持单人。请用 npm run coop 启动房间服务。'
     byId('exit-room').textContent = '返回营地'
     if (!dialog.open) dialog.showModal()
-    focusAction()
+    if (invalid) byId('exit-room').focus()
+    else focusAction()
   }
   function finish(reason:string) {
     const ended = party?.ended
@@ -146,7 +168,6 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     const owner = seat===0
     entry.hidden = true
     hall.hidden = false
-    byId('room-code').textContent = party.code
     byId('exit-room').textContent = '离开房间'
     hall.querySelectorAll<HTMLElement>('.party-players div').forEach((node,i)=>{
       const member = room.characters[i]
@@ -162,17 +183,23 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
       }
       node.querySelector('b')!.textContent = !member ? '等待加入' : room.connected[i] ? '已入席' : '重连中'
     })
-    const invite = byId('invite-info')
-    invite.hidden = !owner || !!room.characters[1]
-    link.value = roomInvitation(host || location.origin,party.code,room)
-    invite.querySelector('label')!.textContent = !host ? '仅限本机，另开一个标签页即可联调' :
-      location.protocol === 'https:' ? '将邀请链接发给队友' : '将链接发给同一网络的伙伴'
-    byId('lan-tip').textContent = host ? '' : '跨设备请用 npm run coop 启动，打开终端显示的 Network 地址。'
     const full = online && room.connected.every(Boolean)
+    const inviting = owner && online && !room.characters[1]
+    byId('party-title').textContent = inviting ? '邀请队友' : full ? '队伍就绪' : '双人协战'
+    if (inviting) {
+      info.hidden = false
+      link.value = roomInvitation(host || location.origin,party.code,room)
+      byId('invite-tip').textContent = !host ? '链接仅限本机新标签页。跨设备请用 npm run coop 启动。' :
+        location.protocol==='https:' ? '把链接发给队友，对方选好职业后即可加入。' : '把链接发给同一局域网的队友。'
+      copy.focus()
+    } else {
+      if (!info.hidden) status.textContent = ''
+      hideLink()
+    }
+    start.hidden = inviting
     start.disabled = !owner || !full
-    start.textContent = !online ? '正在重连' : !owner ? '等待房主出发' : full ? '并肩出发　↵' : '等待伙伴加入'
+    start.textContent = !online ? '正在重连' : !full ? '等待队友重连' : owner ? '并肩出发　↵' : '等待房主出发'
     if (owner && full) start.focus()
-    else if (owner && !invite.hidden) byId('copy-link').focus()
   }
 
   function receive(msg: Packet) {
@@ -185,7 +212,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
       return
     }
     if (msg.type==='seat') {
-      code.value = ''
+      clearInvitation()
       status.textContent = ''
       ticket = {code:msg.code,token:msg.token,seat:msg.seat}
       remember(ticket)
@@ -236,8 +263,9 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     },
     hasTicket: () => !!ticket,
     handshake() {
-      return ticket ? {type:'resume',code:ticket.code,token:ticket.token} :
-        {type:code.value?'join':'create',code:code.value,character,stage,...(!code.value && pursuit ? {pursuit:true} : {})}
+      if (ticket) return {type:'resume',code:ticket.code,token:ticket.token}
+      if (invitation) return {type:'join',code:invitation.code,character}
+      return {type:'create',character,stage,...(pursuit ? {pursuit:true} : {})}
     },
     packet: receive,
     failed: finish,
@@ -258,41 +286,39 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     status.textContent='正在连接房间…'
     connection.start()
   }
-  create.onclick = () => { code.value=''; requestRoom() }
-  join.onsubmit = e => { e.preventDefault(); requestRoom() }
-  code.oninput = () => { code.value = code.value.replace(/\D/g,'').slice(0,6) }
+  create.onclick = join.onclick = requestRoom
   dialog.onkeydown = e => {
-    if (entry.hidden || e.target===code || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return
+    if (entry.hidden || e.altKey || e.ctrlKey || e.metaKey || e.repeat || e.isComposing) return
     if (/^[1-4]$/.test(e.key)) jobs[Number(e.key)-1].click()
   }
-  byId('copy-link').onclick = async () => {
-    link.select()
+  copy.onclick = async () => {
+    const current = party
+    if (!current || info.hidden) return
     try {
       await navigator.clipboard.writeText(link.value)
-      status.textContent='邀请链接已复制'
+      if (party===current && !info.hidden) {
+        link.hidden = true
+        status.textContent='邀请链接已复制'
+      }
     } catch {
-      status.textContent='链接已选中，请按 ⌘C 或长按复制'
+      if (party!==current || info.hidden) return
+      link.hidden = false
+      link.focus()
+      link.select()
+      status.textContent='链接已选中，请按 ⌘C、Ctrl+C 或长按复制'
     }
   }
   start.onclick = () => party?.send('start')
   byId('exit-room').onclick = byId('dismiss').onclick = exit
   dialog.oncancel = e => { e.preventDefault(); exit() }
   function inviteTo(id:Stage,linked=false) {
-    code.value=''
     showStage(id,linked)
     menu()
   }
   open.onclick = () => inviteTo(1)
-  const url = new URL(location.href)
-  const invite = readInvitation(url.searchParams)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  if (web && invite) {
-    showStage(invite.stage,invite.pursuit)
-    url.searchParams.delete('pursuit')
-    url.searchParams.delete('stage')
-    code.value=invite.code
-    url.searchParams.delete('room')
-    history.replaceState(null,'',url)
+  if (web && url.searchParams.has('room')) {
+    if (invitation) showStage(invitation.stage,invitation.pursuit)
     menu()
   } else if (web && navigation?.type==='reload' && (ticket=readTicket())) {
     menu('正在恢复席位…')

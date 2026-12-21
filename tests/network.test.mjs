@@ -7,7 +7,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { WebSocket } from 'ws'
 import { attachCoop, inviteOrigin } from '../server/network.mjs'
 import { allyInput } from '../src/game/combat.ts'
-import { fromMySeat } from '../src/game/duo.ts'
+import { fromMySeat, readInvitation, roomInvitation } from '../src/game/duo.ts'
 
 const origin = 'http://localhost:4173'
 
@@ -56,6 +56,42 @@ test('邀请链接仅在对外监听时使用局域网地址，远程域名保�
   assert.equal(inviteOrigin(origin, '0.0.0.0', interfaces), 'http://192.168.1.28:4173')
   assert.equal(inviteOrigin(origin, '::', () => ({})), null)
   assert.equal(inviteOrigin('https://game.example', '::', interfaces), 'https://game.example')
+})
+
+test('四关和联战只用邀请链接入房，确认选择职业才占席，过期链接无法加入', async t => {
+  const domain = 'hunt.example.ts.net'
+  const connect = service(t,domain)
+  const site = 'https://' + domain
+  const open = () => connect(site,domain)
+  for (const route of [{stage:1},{stage:2},{stage:3},{stage:4},{stage:1,pursuit:true}]) {
+    const host = await open()
+    host.send('create',route)
+    await flush()
+    const {code,token} = host.last('seat')
+    const link = roomInvitation(host.last('host').origin,code,host.last('room'))
+    assert.ok(!link.includes(token))
+    const invite = readInvitation(new URL(link).searchParams)
+    assert.deepEqual(invite,{pursuit:false,...route,code})
+    assert.deepEqual(host.last('room').connected,[true,false])
+    const guest = await open()
+    guest.send('join',{code:invite.code,character:{profession:'ranger'}})
+    await flush()
+    assert.deepEqual(host.last('room').connected,[true,true])
+    assert.equal(host.last('room').characters[1].profession,'ranger')
+    assert.equal(guest.last('room').stage,route.stage)
+    assert.equal(!!guest.last('room').pursuit,!!route.pursuit)
+    const late = await open()
+    late.send('join',{code:invite.code})
+    await flush()
+    assert.equal(late.last('error').message,'房间已满')
+    host.send('leave')
+    await flush()
+    late.send('join',{code:invite.code})
+    await flush()
+    assert.equal(late.last('error').message,'房间不存在或已结束')
+    assert.equal(late.last('seat'),undefined)
+    await Promise.all([host.drop(),guest.drop(),late.drop()])
+  }
 })
 
 test('Funnel 只允许本机代理转发指定域名的 HTTPS 同源连接，邀请保留公网地址', async t => {
