@@ -6,6 +6,9 @@ import { createBattle } from '../src/game/combat.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { createImpacts } from '../src/scene/impacts.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await preloadStage(1)
 
 test('连续命中只使用两套实例缓冲和一盏近光，过期和重试时立即熄灭', () => {
   const scene = new Scene()

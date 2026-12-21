@@ -2,6 +2,8 @@ import * as T from 'three'
 import { ARENA_RADIUS } from '../game/combat.ts'
 import { LAKE } from '../game/lake.ts'
 import { groundMark,fluidSurface } from './nagaSkills.js'
+import { flare } from './apparitionEffects.js'
+export { flare }
 
 const {sin,cos,PI}=Math
 const {smoothstep}=T.MathUtils
@@ -59,51 +61,6 @@ function plume() {
   mesh.material.forceSinglePass=true
   mesh.frustumCulled=false
   return mesh
-}
-
-// 发光的火种和终结技命中点都跟随关节，不依赖单一机位或屏幕后处理。
-export function flare(root,name) {
-  const uniforms={tint:{value:new T.Color()},power:{value:1},radius:{value:1},clock:{value:0}}
-  const mesh=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
-    transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms,
-    vertexShader:`
-      uniform float radius;
-      varying vec2 p;
-      void main(){
-        p=position.xy;
-        vec4 center=modelViewMatrix*vec4(0.,0.,0.,1.);
-        center.xy+=radius*p;
-        gl_Position=projectionMatrix*center;
-      }`,
-    fragmentShader:`
-      varying vec2 p;
-      uniform vec3 tint;
-      uniform float power,clock;
-      void main(){
-        float r=length(p);
-        float a=atan(p.y,p.x);
-        float w=.19+.012*sin(a*5.+clock*8.)+.008*sin(a*8.-clock*5.);
-        float spark=exp(-abs(r-w)*93.);
-        float core=1.-smoothstep(.048,w,r);
-        float flare=exp(-abs(p.y)*87.-abs(p.x)*3.7);
-        float corona=exp(-r*4.4)*(.88+.26*pow(abs(cos(a*7.+clock)),4.));
-        gl_FragColor=vec4(tint*(spark*.58+corona*1.68+flare)+vec3(core),power*(1.-smoothstep(.74,1.,r)));
-      }`,
-  }))
-  mesh.name=name
-  mesh.frustumCulled=false
-  mesh.renderOrder=4
-  mesh.visible=false
-  root.add(mesh)
-  return (point,radius,power,tint,t)=>{
-    mesh.visible=power>.005
-    if(!mesh.visible)return
-    mesh.position.copy(point)
-    uniforms.radius.value=radius
-    uniforms.tint.value.setHex(tint)
-    uniforms.power.value=power
-    uniforms.clock.value=t
-  }
 }
 
 // 扇面只标出当前的伤害角。金箭头沿剩余扫角排布，跟随朝向转动，最后一刻收短。

@@ -8,6 +8,9 @@ import { INTRO } from '../src/scene/opening.js'
 import { createProfessionEffects } from '../src/scene/professionEffects.js'
 import { sprite } from '../src/scene/professionBatches.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await preloadStage(1)
 
 const outfit=profession=>appearance({...defaultCharacter,profession})
 const params=(mesh,i)=>mesh.geometry.attributes.params.getX(i)

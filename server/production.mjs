@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join } from 'node:path'
@@ -24,9 +25,7 @@ function loadSite(dist) {
     const cache = hashed ? 'public, max-age=31536000, immutable' : 'no-cache'
     if (!type) return
     const body = readFileSync(join(dist, name))
-    // 每个版本只压缩一次，保留原始字节给完整性校验和不支持 Brotli 的客户端。
-    const br = hashed && brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 10 } })
-    files.set('/' + name, { type, cache, hashed, body, br })
+    files.set('/' + name, { type, cache, hashed, body })
   }
   add('index.html')
   add('emblem.svg')
@@ -42,6 +41,15 @@ export function createProductionServer({ env = process.env, dist = fileURLToPath
   const origins = publicOrigins(env)
   const files = loadSite(dist)
   useAssetOrigin(files, env.NIGHT_HUNT_ASSET_ORIGIN)
+  const page = files.get('/index.html')
+  // 入口内容或 CDN 版本变化都会更新标签。压缩前后内容等价，GET 和 HEAD 共用弱验证器。
+  const tag = '"' + createHash('sha256').update(page.body).digest('base64url') + '"'
+  // 首页与脚本都在注入 CDN 配置后压缩。根路径与 index.html 指向同一对象，只压缩一次。
+  for (const file of new Set(files.values())) {
+    if (file.hashed || file.type === types['.html'] || file.type === types['.js']) {
+      file.br = brotliCompressSync(file.body, { params: { [constants.BROTLI_PARAM_QUALITY]: 10 } })
+    }
+  }
   const planner = petPlanner(readPetModel(undefined, env))
   const api = petMiddleware(planner, undefined, origins)
   const server = createServer((req, res) => {
@@ -53,11 +61,22 @@ export function createProductionServer({ env = process.env, dist = fileURLToPath
         return res.writeHead(405, { Allow: 'GET, HEAD' }).end()
       }
       let body = file.body
-      if (file.hashed) {
-        res.setHeader('Access-Control-Allow-Origin', '*')
-        res.setHeader('Vary', 'Accept-Encoding')
+      if (file.hashed) res.setHeader('Access-Control-Allow-Origin', '*')
+      if (file.br) res.setHeader('Vary', 'Accept-Encoding')
+      if (file === page) {
+        res.setHeader('ETag', 'W/' + tag)
+        const matches = req.headers['if-none-match']?.split(',').some(value => {
+          const candidate = value.trim()
+          return candidate === '*' || candidate === tag || candidate === 'W/' + tag
+        })
+        if (matches) return res.writeHead(304, { 'Cache-Control': file.cache }).end()
+      }
+      if (file.br) {
         const encodings = req.headers['accept-encoding'] ?? ''
-        if (encodings.split(',').some(item => item.trim().toLowerCase() === 'br')) {
+        if (encodings.split(',').some(item => {
+          const match = /^br(?:\s*;\s*q=([\d.]+))?$/i.exec(item.trim())
+          return match && (match[1] === undefined || Number(match[1]) > 0)
+        })) {
           res.setHeader('Content-Encoding', 'br')
           body = file.br
         }

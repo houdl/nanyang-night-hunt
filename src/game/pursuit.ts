@@ -1,11 +1,8 @@
+import { PURSUIT } from './rules.ts'
 import type {Battle,Boss} from './combat.ts'
 import {localPursuitChoice} from './pursuitDirector.ts'
 import {recordPursuitChoice,startEscape} from './bossDecisions.ts'
-
-export const PURSUIT={
-  soloAt:20, duoAt:12, decisionTime:2, assistance:10, injuryCap:.2,
-  escapeHp:.2, escapeTime:3, heal:.5,
-} as const
+export { PURSUIT } from './rules.ts'
 
 export type PursuitDecision='call'|'answer'|'escape'
 export type JointPlan='relay'|'cutoff'

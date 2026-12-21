@@ -6,6 +6,9 @@ import { ALLEY, RULES, SKILLS as S, createDuoBattle, createAlleyBattle, inOil, i
 import { createBattleView } from '../src/scene/arena.js'
 import { createSkillEffects } from '../src/scene/skillEffects.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await Promise.all([1,2].map(preloadStage))
 
 function setup(t,alley=false,reduced=false) {
   const scene=new Scene(), camera=new PerspectiveCamera(52,16/9,.08,140)

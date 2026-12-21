@@ -1,12 +1,7 @@
 import type { Battle, BattleEvent, Boss, Player } from './combat'
-import { petSkills } from './petCombat.ts'
+import { petSkills, PET_LIFE } from './petSkills.ts'
 import { LAKE, lakeDanger } from './lake.ts'
-
-export const PET_LIFE = {
-  homeX:1.38, alleyZ:-1.35,
-  maxHp:60, low:18, resume:36, reviveDelay:8, grace:1.5,
-  dodgeCd:4.5, aidRange:5, aidCd:12, aidHp:12, regen:6,
-} as const
+export { PET_LIFE } from './petSkills.ts'
 
 type Point={x:number,z:number}
 export type PetLife = Point & {

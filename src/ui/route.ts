@@ -1,9 +1,10 @@
-import { chart } from '../scene/chart.js'
+import type { chart } from '../scene/chart.js'
 import { nightRoute as route } from '../game/nightRoute'
-import { KITS, companionFor } from '../game/combat'
+import { KITS, companionFor } from '../game/rules'
+import { warmHunt } from './expedition'
 import { getProfession, type Character } from '../game/character'
 import { guide } from './skills'
-import { aidBrief } from './aidHud'
+import { aidBrief } from './aidBrief'
 import { cleared, previousStage, readBest, type Stage } from '../game/progress'
 import './route.css'
 
@@ -36,8 +37,11 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
   const get=(id:string)=>dialog.querySelector<HTMLElement>('#'+id)!
   const islands=get('islands'), start=get('map-start'), coop=get('map-invite'), single=get('map-single')
   let index=1, view:ReturnType<typeof chart>|undefined
-  const pins=route.map(({name},i)=>{
+  const pins=route.map(({name,island:[x,z]},i)=>{
     const pin=document.createElement('button')
+    // 3D 海图还在下载时，保留可点击的岛屿和按键导航。
+    pin.style.left=(50+x*6.25)+'%'
+    pin.style.top=(50+z*8)+'%'
     pin.innerHTML='<span>'+'壹贰叁肆'[i]+'</span><strong>'+name+'</strong>'
     pin.onclick=()=>select(i)
     islands.append(pin)
@@ -89,11 +93,15 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
     dialog.showModal()
     const canvas=document.createElement('canvas')
     islands.prepend(canvas)
-    try { view=chart(canvas,pins) }
-    catch (error) { console.error(error); canvas.remove() }
+    void import('../scene/chart.js').then(({chart})=>{
+      if(!canvas.isConnected || !dialog.open)return
+      view=chart(canvas,pins)
+      view.select(index)
+    }).catch(error=>{console.error(error);canvas.remove()})
     select(1)
     start.focus({preventScroll:true})
   }
+  start.onpointerenter=()=>warmHunt(route[index].stage)
   trigger.onclick=show
   get('map-close').onclick=close
   dialog.oncancel=e=>{ e.preventDefault(); close() }

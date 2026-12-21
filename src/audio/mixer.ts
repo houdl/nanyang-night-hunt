@@ -1,7 +1,7 @@
-import { ambience, type Ambience } from './ambience'
-import { foley, type Effect } from './foley'
-import { instrument, roots, type Instrument } from './instruments'
-import { cadence, score, stepSeconds, type Note, type Place, type Section } from './score'
+import { ambience, type Ambience } from './ambience.ts'
+import { foley, type Effect } from './foley.ts'
+import { instrument, roots, type Instrument } from './instruments.ts'
+import { cadence, score, stepSeconds, type Note, type Place, type Section } from './score.ts'
 
 const rate=24000
 type Sample = Ambience | Effect | Instrument

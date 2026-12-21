@@ -6,6 +6,9 @@ import { AID, aidEnd, updateAid } from '../src/game/aid.ts'
 import { createAlleyBattle, createStiltBattle } from '../src/game/combat.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await Promise.all([2,3].map(preloadStage))
 
 function setup(t,stage,reduced=false) {
   const scene=new Scene(),camera=new PerspectiveCamera(52,16/9,.08,140)

@@ -1,12 +1,9 @@
+import { STILTS } from './rules.ts'
 import type { AllyTactic, Battle, BattleInput, Player } from './combat.ts'
 import { HAUNT, type HauntCast, type HauntMove } from './haunt.ts'
 import { KITS } from './roles.ts'
 import type { AssistTask } from './teamplay.ts'
-
-export const STILTS = {
-  bossHp: 1500, reach: 2, lure: 4.5, lightTime: 1, returnTime: .9, exposeTime: 4.5,
-  huntDamage: .25, huntLimit: 100, chaseTime:.96,
-} as const
+export { STILTS } from './rules.ts'
 
 type Point = { x:number, z:number }
 export type StiltState = {

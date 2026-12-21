@@ -3,8 +3,11 @@ export function drawLake(canvas) {
   const ctx = canvas.getContext('2d')
   const { clientWidth: w, clientHeight: h } = canvas
   const ratio = Math.min(devicePixelRatio, 2)
-  canvas.width = w * ratio
-  canvas.height = h * ratio
+  const width=Math.floor(w*ratio), height=Math.floor(h*ratio)
+  if(!width || !height || (canvas.width===width && canvas.height===height && canvas.dataset.drawn))return
+  canvas.width=width
+  canvas.height=height
+  canvas.dataset.drawn='true'
   ctx.scale(ratio, ratio)
   let seed = 8133
   function rand() {

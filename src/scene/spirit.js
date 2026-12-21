@@ -4,7 +4,7 @@ import { createMoonMoth } from './moonMoth.js'
 import { contactShadow } from './surfaces.js'
 import { afterglow, createPetMotion, detour, pulse } from './petMotion.js'
 import { createPetEffects } from './petEffects.js'
-import { PET_LIFE } from '../game/petLife.ts'
+import { PET_LIFE } from '../game/petSkills.ts'
 
 const {sin,cos,PI}=Math
 const {smoothstep,clamp}=T.MathUtils

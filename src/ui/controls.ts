@@ -154,6 +154,7 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
   }
   return {
     read, reset, turn, frameMelee,
+    get pending() { return pending.size > 0 },
     get yaw() { return yaw },
     recenter() { yaw = manualTime = 0 },
     dispose() { abort.abort() }

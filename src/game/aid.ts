@@ -1,3 +1,4 @@
+import { AID, aidName } from './rules.ts'
 import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
 import { inOil, placeOil } from './alley.ts'
 import type { Battle, Player } from './combat.ts'
@@ -5,6 +6,7 @@ import { PURSUIT, pursuitAnswer, jointName, type JointOrder, type JointPlan, typ
 import { STILTS } from './stilts.ts'
 import { LAKE } from './lake.ts'
 import { boundByThread } from './haunt.ts'
+export { AID, aidName } from './rules.ts'
 
 type Stage=2|3
 type Point={x:number,z:number}
@@ -20,14 +22,6 @@ export type AidState={
   called?:true,question?:PursuitQuestion,guest?:Guest
 }
 
-export const AID={
-  callAt:20, earlyAt:12, earlyHp:.5, duration:PURSUIT.assistance, injuryCap:.15,
-  radius:2.05, halfWidth:1.15, followAt:7, hitGap:.55,
-  curse:{starts:[.3,4],windup:1.1,launch:.3},
-  tide:{starts:[.6,5],windup:1.55},
-} as const
-
-export const aidName=(stage:Stage)=>stage===2?'飞头降':'珍尼湖巨龙'
 export const aidCap=(stage:Stage)=>Math.floor((stage===2?STILTS:LAKE).bossHp*AID.injuryCap)
 export const aidOpening=(stage:Stage):AidState=>({stage,log:[],wounds:0,linkedDamage:0})
 

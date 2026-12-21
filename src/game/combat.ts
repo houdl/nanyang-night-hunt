@@ -1,3 +1,4 @@
+import { RULES } from './rules.ts'
 import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
 import { hitCause, type HitCause } from './combatStats.ts'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope, placeOil } from './alley.ts'
@@ -9,7 +10,7 @@ import { ambushMoves, bossTactics, pairRange, toyolEmpowered, toyolPressing, typ
 import { beginHaunt, ritualDue, stepHaunt, hauntFocus, boundByThread, hitHaunt, type HauntMove } from './haunt.ts'
 import { stepPet, type PetAttack, type PetMove, type PetOrder, type PetSource } from './petCombat.ts'
 import { hitPet, stepPetLife, PET_LIFE, type PetLife } from './petLife.ts'
-import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, RUN_SPEED, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
+import { advanceAbilityTimers, resolveAbilities, cast, CHARGE, KITS, companionFor, rangedDuration, type Ability, type Field, type Shot } from './roles.ts'
 import { isMinyak, jointName, pursuitLog, updatePursuit, withdraw, PURSUIT, type PursuitState } from './pursuit.ts'
 import { STILTS, stiltOpening, canLightLamp, lampUnlocked, nextMarked, stiltAlly, type StiltState } from './stilts.ts'
 import { LAKE, lakeOpening, canLakeInteract, lakeDanger, lakeUnsafe, dragonHidden, dragonSeat, dragonAttacks, aimDragon, clearDragonAttack, lakeAlly, trackDragonCast, dragonGoal, mirrorTarget, mirrorStrike, type DragonMove, type LakeState } from './lake.ts'
@@ -21,19 +22,7 @@ export { CHARGE, KITS, companionFor } from './roles.ts'
 
 // 单人和双人战斗共用判定。每帧只依赖输入和可序列化状态，由调用方固定以 1/60 秒推进。
 export { ARENA_RADIUS }
-export const RULES = {
-  speed: RUN_SPEED, attackRange: KITS.pendekar.range, attackEnergy: 6, castRange: 7.5,
-  dodgeCd: 1.25, dodgeTime: .36, dodgeDistance: 3.3,
-  counterCd: KITS.pendekar.qCd, counterCost: KITS.pendekar.qCost, guardTime: .65,
-  dashCd: KITS.pendekar.eCd, dashCost: KITS.pendekar.eCost, dashRange: 6, dashTime: .3,
-  pounceWidth: 2.2, pounceTime: .32, firstWindup: 1.45, windupTime: 1.05, missRecovery: 1, stealAmount: 35,
-  blinkGap: 4.2, retreatTime: .5, separationTime: 1.4,
-  guardAt: .4, toyolGuardTime: 1, toyolGuardCd: 7, guardRecovery: .7,
-  rageThreshold: .3, stunTime: 1.45, weaknessBonus: 1.6,
-  shadeWindup: 1.7, shadePounce: .36, shadeWidth: 1.6,
-  shadeDamage: 5, shadeBurst: 3.3, shadeReward: 30,
-  duoBossHp: 880, duoShadeBurst: 4.1, twinDelay: .55, playerSpacing: 1.15,
-} as const
+export { RULES }
 
 // 预警、命中判定和伙伴走位共用同一套尺寸。扇形角度为中线到边缘的弧度。
 export const SKILLS = {

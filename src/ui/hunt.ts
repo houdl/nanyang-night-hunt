@@ -34,8 +34,8 @@ import { controls } from './controls'
 import { actionList, guide, rangeHint, symbols } from './skills'
 import { battleClock as clock } from './battleClock.ts'
 import { createRecap, petReviewLines } from './recap'
-import { showLoading } from './loading'
-import { nightRoute } from '../game/nightRoute'
+import { enterHunt, warmNext } from './expedition'
+import './hunt.css'
 import './recap.css'
 import layout from './hunt.html?raw'
 
@@ -46,14 +46,7 @@ function blocksRetreat(enemy:Battle['boss']) {
   return enemy.skill==='blink' && (enemy.toyol?.response==='retreat' || enemy.toyol?.ambush?.step===1)
 }
 
-// 联机从收到首包到绑定房间回调必须同步完成。mountHunt 返回时已提交首帧。
-export function enterHunt(...args:Parameters<typeof mountHunt>) {
-  const stage=args[4]??1
-  const finish=showLoading('正在进入'+nightRoute[stage-1].name)
-  try { mountHunt(...args) } finally { finish() }
-}
-
-function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1, pursuit:boolean|Battle=false, prior?:Battle) {
+export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1, pursuit:boolean|Battle=false, prior?:Battle) {
   const party = duo?.party
   const alley=stage===2, stilts=stage===3, lake=stage===4
   const hasPartner=stage!==1
@@ -299,12 +292,13 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     const close=nearRope(p)
     const canPull=canPullSand(state,p)
     const [x,y]=arena.project(nearestRope(p),1.4)
-    const px=Math.min(field.clientWidth-66,Math.max(66,x))
-    const py=Math.min(field.clientHeight*.7,Math.max(field.clientHeight*.25,y))
+    const {width,height}=arena.viewport
+    const px=Math.min(width-66,Math.max(66,x))
+    const py=Math.min(height*.7,Math.max(height*.25,y))
     pull.hidden=!b.hp || p.hp<=0 || phase==='ending' || !Number.isFinite(px+py) ||
-      (!close && !a.sand && a.cooldown>0 && (x<0 || x>field.clientWidth || y<0 || y>field.clientHeight))
+      (!close && !a.sand && a.cooldown>0 && (x<0 || x>width || y<0 || y>height))
     pull.style.left=px+'px'
-    pull.style.top=aidButtonY(state,arena,px,py,field.clientHeight)+'px'
+    pull.style.top=aidButtonY(state,arena,px,py,height)+'px'
     pull.disabled=!canPull
     if(!canPull && !close && !a.cooldown) {
       const [cx,cy]=arena.project(p,1.4)
@@ -574,6 +568,7 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     byId('resume').hidden=!isPause
     byId('retry').hidden=isPause
     nextStage.hidden=isPause || !win || lake
+    if(!nextStage.hidden)warmNext(stage)
     report.hidden=isPause || !lake || !win
     retry.classList.toggle('primary',nextStage.hidden)
     if(!isPause && win && !practice && (!linked || alley)) markCleared(stage)
@@ -690,13 +685,13 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     const entry=createPursuitAlley(state)
     entry.agentUsage=carryUsage(meter)
     dispose()
-    enterHunt(outfit,sound,leave,undefined,2,entry,state)
+    void enterHunt(outfit,sound,leave,undefined,2,entry,state)
   }
   nextStage.onclick=()=>{
     if(party) party.send('next')
     else if(alley || stilts) {
       dispose()
-      enterHunt(outfit,sound,leave,undefined,alley?3:4,false,state)
+      void enterHunt(outfit,sound,leave,undefined,alley?3:4,false,state)
     }
     else if(linked) pursue()
     else { dispose(); leave(true) }
@@ -780,7 +775,7 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     if (!next) { updateParty(); return }
     if (duo && ((stage===1 && next.alley) || (alley && next.stilts) || (stilts && next.lake))) {
       dispose()
-      enterHunt(outfit,sound,leave,{...duo,first:next},next.lake?4:next.stilts?3:2)
+      void enterHunt(outfit,sound,leave,{...duo,first:next},next.lake?4:next.stilts?3:2)
       return
     }
     if (round!==party.room.round) {
@@ -840,7 +835,7 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     if (party) {
       // 服务端统一推进世界。客户端只提交意图，帧率不影响移动或攻击频率。
       const canSend=online() && state.player.hp>0 && (party.room.phase==='ready'||party.room.phase==='active')
-      if(timing.input(dt,canSend))party.send('input',controller.read())
+      if(timing.input(dt,canSend,controller.pending))party.send('input',controller.read())
     } else lag+=step
     while(!party && lag>=pace && phase!=='ending'){
       const {action, progress}=state.player
@@ -896,4 +891,5 @@ function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => vo
     receive(state)
   }
   loop(last)
+  if(linked && stage===1)warmNext(stage)
 }

@@ -6,6 +6,9 @@ import { INTRO } from '../src/scene/opening.js'
 import { appearance, defaultCharacter } from '../src/game/character.ts'
 import { SKILLS, createBattle, createDuoBattle, createAlleyBattle } from '../src/game/combat.ts'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await Promise.all([1,2].map(preloadStage))
 
 function setup(duo = true, alley = false) {
   const scene = new Scene(), camera = new PerspectiveCamera(52, 16/9, .08, 140)

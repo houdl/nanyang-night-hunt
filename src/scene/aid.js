@@ -1,12 +1,8 @@
 import * as T from 'three'
 import { AID, aidEnd, inAidArea } from '../game/aid.ts'
 import { groundRing, disposeModel } from './surfaces.js'
-import { createPenanggalHead } from './penanggal.js'
 import { hauntMark } from './hauntMarks.js'
-import { createNagaHead, revealHunters } from './naga.js'
-import { rays } from './nagaEffects.js'
-import { groundMark } from './nagaSkills.js'
-import { flare } from './nagaBreath.js'
+import { revealHunters, rays, groundMark, flare } from './apparitionEffects.js'
 
 const {sin}=Math
 const {smoothstep,clamp}=T.MathUtils
@@ -122,10 +118,10 @@ function bloodCurse(root,beam,fx,reduced) {
 }
 
 // 援军只带头部、门环和本次助战技能。不注册战斗席位，也不创建后续关卡的灯、躯体或湖面。
-function apparition(scene,dragon,reduced,fx) {
+function apparition(scene,dragon,reduced,fx,createGuestHead) {
   const root=new T.Group(),portal=new T.Group()
-  const naga=dragon && createNagaHead(),ghost=!dragon && createPenanggalHead()
-  const head=dragon?naga.head:ghost.model
+  const guest=createGuestHead()
+  const head=dragon?guest.head:guest.model
   const reveal=revealHunters(head)
   const tint=dragon?foam:rose
   const halo=groundRing(dragon?1.34:1.01,tint)
@@ -166,17 +162,17 @@ function apparition(scene,dragon,reduced,fx) {
     head.rotation.set(.11-.19*charge+.37*flash,.05*sin(1.7*t),.072*sin(2.4*t))
     head.position.z=.22*flash
     if(dragon) {
-      naga.jaw.rotation.x=.14+.32*charge+.19*flash
-      naga.whiskers.forEach((w,i)=>w.rotation.x=.13*sin(3*t+i)-.29*charge)
+      guest.jaw.rotation.x=.14+.32*charge+.19*flash
+      guest.whiskers.forEach((w,i)=>w.rotation.x=.13*sin(3*t+i)-.29*charge)
     } else {
       if(c && !reduced) {
         const cast=1-smoothstep(Math.abs(time-c.at-AID.curse.launch),0,.26)
         head.position.z=.46*cast
         head.rotation.x+=.42*cast
       }
-      ghost.silkMotion(t,.34+.39*flash,.15*sin(t*2.5))
-      ghost.fire.emissive.setHex(rose)
-      ghost.fire.emissiveIntensity=1+charge*1.63
+      guest.silkMotion(t,.34+.39*flash,.15*sin(t*2.5))
+      guest.fire.emissive.setHex(rose)
+      guest.fire.emissiveIntensity=1+charge*1.63
     }
     reveal(state,null,t,charge,0,0)
     head.localToWorld(mouth.set(0,dragon?-.68:-.3,dragon?1.86:.63))
@@ -193,7 +189,7 @@ function apparition(scene,dragon,reduced,fx) {
   return {root,update,portal,tint}
 }
 
-export function aidEffects(scene,fx,reduced) {
+export function aidEffects(scene,fx,reduced,createGuestHead) {
   let actor
   return state=>{
     if(!state?.aid?.guest || state.status!=='playing') {
@@ -204,7 +200,7 @@ export function aidEffects(scene,fx,reduced) {
       actor=undefined
       return
     }
-    actor??=apparition(scene,state.aid.stage===3,reduced,fx)
+    actor??=apparition(scene,state.aid.stage===3,reduced,fx,createGuestHead)
     actor.update(state)
   }
 }

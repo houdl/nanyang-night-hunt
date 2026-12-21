@@ -9,7 +9,7 @@ import { assistTask } from '../game/teamplay.ts'
 
 const arrows=['→','↘','↓','↙','←','↖','↑','↗']
 const sources={local:'本地',cache:'缓存',model:'模型'}
-type View={project:(point:{x:number,z:number},height:number)=>number[]}
+type View={project:(point:{x:number,z:number},height:number)=>number[],viewport:{width:number,height:number}}
 
 type Point={x:number,z:number}
 const dist=(p:Point,q:Point)=>Math.hypot(p.x-q.x,p.z-q.z)
@@ -132,10 +132,11 @@ export function stiltHud(root:HTMLElement,arena:View,coop:boolean,touch:boolean)
     if(pull.hidden)return
     const [x,y]=arena.project(lamp,2.65)
     if(!Number.isFinite(x+y)){pull.hidden=true;return}
-    const px=Math.min(root.clientWidth-66,Math.max(66,x))
-    const py=Math.min(root.clientHeight*.72,Math.max(root.clientHeight*.25,y))
+    const {width,height}=arena.viewport
+    const px=Math.min(width-66,Math.max(66,x))
+    const py=Math.min(height*.72,Math.max(height*.25,y))
     pull.style.left=px+'px'
-    pull.style.top=aidButtonY(s,arena,px,py,root.clientHeight)+'px'
+    pull.style.top=aidButtonY(s,arena,px,py,height)+'px'
     pull.disabled=!order.canLight
     set(label,order.charging?light>=1?'灯已亮':'燃灯 '+Math.round(light*100)+'%' : order.canLight?'点亮引魂灯':
       order.lure?(partner?.hp?'搭档点灯':'引开飞头'):order.gap>STILTS.reach?'灯架 '+direction(lamp)+' '+Math.ceil(order.gap)+'m':lampUnlocked(s)?'准备点灯':'等待引离')

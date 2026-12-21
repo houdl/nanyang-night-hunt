@@ -7,6 +7,9 @@ import { PET_LIFE } from '../src/game/petLife.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { createSpirit } from '../src/scene/spirit.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await preloadStage(1)
 
 const dt=1/60
 const life=()=>({x:-1.3,z:3,hp:60,maxHp:60,action:'follow'})

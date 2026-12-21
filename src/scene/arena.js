@@ -1,20 +1,14 @@
 import * as T from 'three'
-import { createMarket } from './market.js'
-import { createShade, createSwordsman, createToyol } from './fighters.js'
+import { arenaViewport } from './arenaViewport.js'
+import { indexScenery } from './indexScenery.js'
+import { stageAssets } from './stageAssets.js'
+import { createSwordsman } from './hunter.js'
 import { enchantments, openingCamera, openingPose, INTRO } from './opening.js'
 import { contactShadow, disposeModel, groundRing, guardArc, guardShield } from './surfaces.js'
 import { createImpacts } from './impacts.js'
 import { createSpirit } from './spirit.js'
 import { petFor } from '../game/petPlans.ts'
 import { createProfessionEffects, spellColor } from './professionEffects.js'
-import { createSkillEffects } from './skillEffects.js'
-import { createAlley } from './alley.js'
-import { createStiltVillage } from './stiltVillage.js'
-import { createPenanggal } from './penanggal.js'
-import { createChini, lakeCamera } from './chini.js'
-import { createNaga } from './naga.js'
-import { createMinyak, createOilEffects } from './minyak.js'
-import { aidEffects } from './aid.js'
 import { AID } from '../game/aid.ts'
 import { ALLEY, RULES, SKILLS, isAreaSkill, isMinyak } from '../game/combat.ts'
 
@@ -92,7 +86,7 @@ function warning(scene,w=RULES.pounceWidth,oil=false,style,reduced=false) {
   }
 }
 
-function shadeActors(scene,reduced) {
+function shadeActors(scene,reduced,createShade) {
   const slots = Array.from({length:3},()=>{
     const {actor,update} = createShade()
     const ring = groundRing(.49,jade)
@@ -183,7 +177,7 @@ function needsHeadroom(b) {
   return b.skill==='slam' && (b.action==='windup' || b.action==='pounce')
 }
 
-function bossEffects(scene, style, reduced, oil) {
+function bossEffects(scene, style, reduced, oil, createSkillEffects) {
   const telegraph=warning(scene,oil ? ALLEY.slideWidth : RULES.pounceWidth,oil,style,reduced)
   const area=createSkillEffects(scene,style,reduced,oil)
   const {mark,halo,shadow}=actorMark(scene,style.tint)
@@ -275,7 +269,10 @@ function targetMarker(scene,reduced) {
 
 // 场景和相机仅消费战斗状态。画布和 WebGL 生命周期由 createArena 管理。
 export function createBattleView(scene, camera, appearance, partnerOutfit, reduced=false, alley=false, seat=0, stilts=false,lake=false) {
-  const market = lake ? createChini(scene,reduced) : stilts ? createStiltVillage(scene,reduced) : alley ? createAlley(scene,reduced) : createMarket(scene)
+  const {createScenery,createToyol,createShade,createSkillEffects,createMinyak,createOilEffects,
+    createPenanggal,createNaga,lakeCamera,aidEffects,createGuestHead}=stageAssets(lake?4:stilts?3:alley?2:1)
+  const market = createScenery(scene,reduced)
+  indexScenery(market.props.geometry)
   const team = createSwordsman(appearance)
   const other = partnerOutfit && createSwordsman(partnerOutfit)
   const ownPet=petFor(appearance.job,partnerOutfit?.job,seat)
@@ -298,7 +295,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     const model=lake ? createNaga(root,reduced,seat) : stilts ? createPenanggal(root,reduced) : minyak ? createMinyak(reduced) : createToyol(style.variant)
     if(!minyak && !stilts && !lake)model.actor.name=style.key+'Toyol'
     root.add(model.actor)
-    const fx=lake || stilts ? ()=>{} : bossEffects(root,style,reduced,minyak)
+    const fx=lake || stilts ? ()=>{} : bossEffects(root,style,reduced,minyak,createSkillEffects)
     const oil=minyak && createOilEffects(root,model.actor,reduced)
     enemies[i]={...model,root,style,fx,oil,defeatedAt:null}
     scene.add(root)
@@ -319,8 +316,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const selfFx = playerEffects(scene)
   const allyFx = other && playerEffects(scene,true)
   const fx = createImpacts(scene,reduced)
-  const aid = (alley || stilts) && aidEffects(scene,fx,reduced)
-  const renderShades = !alley && !stilts && !lake && shadeActors(scene,reduced)
+  const aid = (alley || stilts) && aidEffects(scene,fx,reduced,createGuestHead)
+  const renderShades = !alley && !stilts && !lake && shadeActors(scene,reduced,createShade)
   const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
   const allySword = (partnerOutfit?.job ?? 'pendekar')==='pendekar' ? other : null
   const magic = enchantments(scene,sword,allySword,reduced,enemies,alley)
@@ -642,30 +639,17 @@ export function createArena(canvas, appearance, partnerOutfit = undefined, alley
   const renderer = new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(52,1,.08,140)
-  const projected=new T.Vector3()
+  const {viewport,project,resize,adapt}=arenaViewport(canvas,camera,renderer)
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   const view=createBattleView(scene,camera,appearance,partnerOutfit,reduced,alley,seat,stilts,lake)
   renderer.localClippingEnabled=true
-  function resize(){
-    const w=canvas.clientWidth,h=canvas.clientHeight
-    if(!w||!h)return
-    camera.aspect=w/h
-    if (camera.aspect<.85) camera.setViewOffset(w,h,0,.06*h,w,h)
-    else camera.clearViewOffset()
-    camera.updateProjectionMatrix()
-    renderer.setPixelRatio(min(devicePixelRatio,1.6,Math.sqrt(2600000/(w*h))))
-    renderer.setSize(w,h,false)
-  }
   const observer=new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
   function draw(state,yaw,time,dt,phase) {
+    adapt(dt,phase==='active' && !document.hidden)
     view.update(state,yaw,time,dt,phase)
     renderer.render(scene,camera)
-  }
-  function project({x,z},height){
-    projected.set(x,height,z).project(camera)
-    return [(projected.x+1)*.5*canvas.clientWidth,(1-projected.y)*.5*canvas.clientHeight]
   }
   function dispose(){
     observer.disconnect()
@@ -673,5 +657,5 @@ export function createArena(canvas, appearance, partnerOutfit = undefined, alley
     renderer.dispose()
     renderer.forceContextLoss()
   }
-  return {draw,project,event:view.event,dispose,reset:view.reset}
+  return {draw,project,viewport,event:view.event,dispose,reset:view.reset}
 }

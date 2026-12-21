@@ -1,5 +1,6 @@
 import type { Profession } from '../game/character'
-import { KITS, RULES, type BattleEvent, type Player, type Boss } from '../game/combat.ts'
+import type { BattleEvent, Player, Boss } from '../game/combat.ts'
+import { KITS, RULES } from '../game/rules.ts'
 
 // 营地、协战和战斗使用同一套职业徽记。徽记为 24 格，技能为 32 格。
 export const symbols = {

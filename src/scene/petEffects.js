@@ -1,6 +1,5 @@
 import * as T from 'three'
-import { petImpactAt, petSkills } from '../game/petCombat.ts'
-import { PET_LIFE } from '../game/petLife.ts'
+import { petImpactAt, petSkills, PET_LIFE } from '../game/petSkills.ts'
 import { afterglow } from './petMotion.js'
 
 const {sin,cos,PI}=Math, tau=2*PI

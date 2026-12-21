@@ -16,15 +16,16 @@ export function duoTiming() {
   }
 
   // dt 为秒。调用方仅在返回 true 时读取一次按键队列，掉帧后不补发历史输入。
-  function input(dt: number, enabled: boolean) {
+  function input(dt: number, enabled: boolean, pending = false) {
     if (!enabled) {
       credit = 0
       return false
     }
     credit += dt
     const due = Math.floor((credit + .0001) / inputPeriod) // 浏览器可能将帧时间取整到 0.1 ms
-    if (!due) return false
-    credit -= due * inputPeriod
+    // 短按技能可以提前用掉本周期的发送额度。尚未还清时保留后续按键，不连发。
+    if (due < 1 && (!pending || credit <= .0001)) return false
+    credit -= Math.max(1, due) * inputPeriod
     return true
   }
 

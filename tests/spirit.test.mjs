@@ -6,6 +6,9 @@ import { createAlleyBattle, createBattle, createDuoBattle, stepBattle } from '..
 import { createBattleView } from '../src/scene/arena.js'
 import { createSpirit } from '../src/scene/spirit.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await Promise.all([1,2].map(preloadStage))
 
 const dt=1/60
 const outfit=profession=>appearance({...defaultCharacter,profession})

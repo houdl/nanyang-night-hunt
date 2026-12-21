@@ -1,38 +1,12 @@
 import * as T from 'three'
 import { ARENA_RADIUS } from '../game/combat.ts'
 import { LAKE } from '../game/lake.ts'
+import { groundMark } from './apparitionEffects.js'
+export { groundMark }
 
 const {sin,cos,PI}=Math
 const {smoothstep,lerp}=T.MathUtils
 const ice=0x89eaff,iris=0xa174ff,jade=0x42ffcc,foam=0xbbffff
-
-// 纹样用局部米制坐标绘制，场边裁切始终使用世界坐标。低机位下远端细线按像素宽度抗锯齿。
-export function groundMark(root,name,size,uniforms,fragment) {
-  const mesh=new T.Mesh(new T.PlaneGeometry(size,size).rotateX(-PI/2),new T.ShaderMaterial({
-    uniforms,transparent:true,depthWrite:false,
-    vertexShader:`
-      varying vec2 p,world;
-      void main(){
-        p=position.xz;
-        world=(modelMatrix*vec4(position,1.)).xz;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-      }`,
-    fragmentShader:`
-      varying vec2 p,world;
-      const float arena=${ARENA_RADIUS.toFixed(2)};
-      float line(float d,float w){
-        float aa=max(.004,.6*fwidth(d));
-        return 1.-smoothstep(w-aa,w+aa,abs(d));
-      }
-    `+fragment,
-  }))
-  mesh.name=name
-  mesh.visible=false
-  mesh.position.y=.079
-  mesh.renderOrder=1
-  root.add(mesh)
-  return mesh
-}
 
 // 浪墙和火焰共用流动噪声。猎人周围的淡出区域按相机投影计算，旋转镜头后仍然可见。
 export const fluidSurface=`

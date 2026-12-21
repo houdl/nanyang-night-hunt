@@ -1,15 +1,11 @@
 import * as T from 'three'
-import { createSwordsman } from './fighters.js'
+import { createSwordsman } from './hunter.js'
 import { createSpirit } from './spirit.js'
 import { contactShadow, disposeModel } from './surfaces.js'
-import { drawLake } from './lake.js'
 
-export function preview(canvas, lake) {
+export function preview(canvas) {
   const context = canvas.getContext('webgl2', { antialias: true, alpha:true })
-  if (!context) {
-    drawLake(lake)
-    return null
-  }
+  if (!context)return null
   const renderer = new T.WebGLRenderer({ canvas, context, alpha:true, antialias:true })
   const scene = new T.Scene()
   const camera = new T.OrthographicCamera(-3,3,3,-3,0.1,50)
@@ -80,13 +76,17 @@ export function preview(canvas, lake) {
     render()
     if (visible && figure && !document.hidden && !reduceMotion.matches) frame=requestAnimationFrame(animate)
   }
+  let width=0,height=0,pixelRatio=0
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
+    const ratio=Math.min(window.devicePixelRatio,2,Math.sqrt(2600000/(w*h)))
+    if(visible && width===w && height===h && ratio===pixelRatio)return
     visible=!!(w && h)
     if (!visible) { cancelAnimationFrame(frame); return }
-    drawLake(lake)
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio,2,Math.sqrt(2600000/(w*h))))
-    renderer.setSize(w,h,false)
+    width=w
+    height=h
+    pixelRatio=ratio
+    renderer.setDrawingBufferSize(w,h,ratio)
     const half=Math.max(2.64,1.93*h/w)
     camera.left = -half*w/h
     camera.right = -camera.left
@@ -106,7 +106,11 @@ export function preview(canvas, lake) {
     angle+=delta
     render()
   }
+  let previous
   function update(config) {
+    if(previous && previous.job===config.job && previous.cloth===config.cloth &&
+      previous.skin===config.skin && previous.weapon===config.weapon)return
+    previous=config
     if (figure) {
       scene.remove(figure.hero)
       disposeModel(figure.hero)

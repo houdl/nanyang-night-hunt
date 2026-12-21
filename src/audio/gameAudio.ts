@@ -1,15 +1,18 @@
 import type { Battle } from '../game/combat'
-import { combatCues, type PlayEffect } from './cues'
-import { createMixer } from './mixer'
+import type { combatCues, PlayEffect } from './cues'
+import type { createMixer } from './mixer'
 import type { Place, Section } from './score'
 
 export type GameAudio = ReturnType<typeof gameAudio>
 
 const soundKey='nanyang-night-hunt.sound.v1'
+const modules={mixer:()=>import('./mixer.ts'),cues:()=>import('./cues.ts')}
 
 // 全页只申请一次音频设备。浏览器拦截自动播放时，在玩家第一次操作中恢复它。
-export function gameAudio(button:HTMLElement) {
+export function gameAudio(button:HTMLElement,load=modules) {
   let ctx:AudioContext | undefined, mix:ReturnType<typeof createMixer> | undefined
+  let loadingMixer=false,loadingCues=false
+  let cues:typeof combatCues|undefined,combat:ReturnType<typeof combatCues>|undefined
   let place:Place='camp', section:Section='ready', paused=false
   let enabled=true
   try { enabled=localStorage.getItem(soundKey)!=='off' } catch { /* 私密浏览仍可使用声音 */ }
@@ -17,13 +20,27 @@ export function gameAudio(button:HTMLElement) {
   const audible=()=>enabled && !document.hidden
   const active=()=>audible() && ctx?.state==='running'
   const play:PlayEffect=(...args)=>{ if (active() && !paused) mix?.effect(...args) }
-  let combat=combatCues(play)
+
+  // 营地音乐无需战斗规则。慢请求跨过开场或换关时只跟随当前场景，不补播旧招式。
+  async function prepareCues() {
+    if (place==='camp' || !active() || cues || loadingCues) return
+    loadingCues=true
+    try {
+      cues=(await load.cues()).combatCues
+      combat=cues(play)
+    } catch (error) {
+      console.warn('无法加载战斗音效',error)
+    } finally {
+      loadingCues=false
+    }
+  }
 
   function scene(next:Place, part:Section) {
     if (place===next && section===part) return
     place=next
     section=part
-    if (part==='ready' || part==='intro') combat=combatCues(play)
+    if (part==='ready' || part==='intro') combat=cues?.(play)
+    if (!cues) void prepareCues()
     if (active()) mix?.scene(place,section)
   }
   function tick() {
@@ -50,14 +67,27 @@ export function gameAudio(button:HTMLElement) {
     if (!audible()) return
     window.clearTimeout(suspend)
     try {
-      ctx ??= new AudioContext()
+      // 在用户手势的同步调用栈内解锁设备，权限请求不能排到动态导入之后。
+      ctx ??= new window.AudioContext()
       if (ctx.state!=='running') await ctx.resume()
-      if (!active() || timer!==undefined) return
-      mix ??= createMixer(ctx)
+      if (!active()) return
+      void prepareCues()
+      if (timer!==undefined || loadingMixer) return
+      if (!mix) {
+        loadingMixer=true
+        try {
+          const {createMixer}=await load.mixer()
+          if (!active()) return
+          mix=createMixer(ctx)
+        } finally {
+          loadingMixer=false
+        }
+      }
       mix.volume(paused ? .19 : 1)
       tick()
       timer=window.setInterval(tick,55)
     } catch (error) {
+      if (!audible() || timer!==undefined || loadingMixer) return
       if (error instanceof DOMException && error.name==='NotAllowedError') return
       enabled=false
       silence()
@@ -82,6 +112,7 @@ export function gameAudio(button:HTMLElement) {
     document.addEventListener(type,unlock,true)
   }
   button.onclick=()=>{
+    if (!window.AudioContext) return
     enabled=!enabled
     try { localStorage.setItem(soundKey,enabled ? 'on' : 'off') } catch { /* 本页内仍有效 */ }
     label()
@@ -105,7 +136,7 @@ export function gameAudio(button:HTMLElement) {
         const angry=(state.boss.hp && state.boss.enraged) || (state.twin?.hp && state.twin.enraged)
         scene(place,angry?'rage':'battle')
       }
-      combat(state,yaw)
+      combat?.(state,yaw)
       if (state.status==='won' || state.status==='lost') scene(place,state.status)
     },
   }

@@ -1,30 +1,25 @@
 import { gameAudio } from './audio/gameAudio'
-import { enterHunt } from './ui/hunt'
+import { enterHunt, warmHunt } from './ui/expedition'
 import { setupParty } from './ui/party'
 import { cleared, type Stage } from './game/progress'
 import { setupRoute } from './ui/route'
 import { actionList, symbols } from './ui/skills'
-import { KITS } from './game/combat'
-import { PURSUIT } from './game/pursuit'
+import { KITS, PURSUIT } from './game/rules'
 import { petJournal } from './ui/petJournal'
-import './ui/hunt.css'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
 import type { Appearance, Profession } from './game/character'
-import { preview } from './scene/preview.js'
-import { nightRoute } from './game/nightRoute'
+import { drawLake } from './scene/lake.js'
+import { readInvitation } from './game/duo'
 import { afterLoadingFrame, showLoading } from './ui/loading'
 
 const el = (id: string) => document.getElementById(id)!
 const camp = document.querySelector('main')!
-const campReady=showLoading('正在准备角色与灵宠')
-if(!performance.getEntriesByName('first-contentful-paint').length)await afterLoadingFrame()
+const campReady=showLoading('正在准备营地',3)
 const canvas = el('portrait') as HTMLCanvasElement
-const viewer = preview(canvas, el('lake'))
-if (!viewer) {
-  el('fallback').hidden = false
-  document.querySelector<HTMLElement>('.rotate')!.hidden = true
-}
-
+const lake = el('lake') as HTMLCanvasElement
+const crest = el('portrait-loading')
+const rotate = document.querySelector<HTMLElement>('.rotate')!
+let viewer:ReturnType<typeof import('./scene/preview.js').preview> | undefined
 let saved: string | null = null
 try { saved = localStorage.getItem(saveKey) } catch { /* 禁用存储时仍可预览 */ }
 const character = restore(saved)
@@ -88,7 +83,13 @@ function refresh() {
     const key = button.dataset.key as Appearance
     button.setAttribute('aria-pressed', String(character[key] === Number(button.dataset.index)))
   })
-  viewer?.update(appearance(character))
+  const outfit=appearance(character)
+  if(!crest.hidden) {
+    crest.querySelector('path')!.setAttribute('d',symbols[job.id])
+    crest.style.setProperty('--cloth',outfit.cloth)
+    crest.style.setProperty('--weapon',outfit.weapon)
+  }
+  viewer?.update(outfit)
 }
 refresh()
 
@@ -129,46 +130,37 @@ const sound = el('sound')
 const audio = gameAudio(sound)
 
 const depart = el('depart') as HTMLButtonElement
-depart.disabled = !viewer
+depart.onpointerenter = () => warmHunt(1)
 depart.onclick = () => launch(1)
 let launching=false
 // 营地和地图从第一关出发都包含跨关事件，只有明确选择单关计时才关闭。
 async function launch(stage:Stage,pursuit=stage===1,back=depart) {
-  if(launching || camp.hidden)return
+  if(launching || camp.hidden || camp.inert)return
   launching=true
-  const finish=showLoading('正在进入'+nightRoute[stage-1].name)
-  const outfit=appearance(character)
   try {
-    await afterLoadingFrame()
-    enterHunt(outfit, audio, map => {
+    await enterHunt(appearance(character), audio, map => {
       refresh()
       if(map) route.show()
       else back.focus({preventScroll:true})
     }, undefined, stage,pursuit)
-  } catch (error) {
-    console.error(error)
-    el('notice').textContent = '无法进入场景，请检查 WebGL 支持后刷新'
   } finally {
     launching=false
-    finish()
   }
 }
 
+const invitation=readInvitation(new URLSearchParams(location.search))
 const coop = setupParty(character,selectJob,(party,first) => {
   const members = party.room.characters
-  enterHunt(appearance(members[party.seat]!), audio, () => {
+  void enterHunt(appearance(members[party.seat]!), audio, () => {
     coop.exit()
     refresh()
   }, {party, first, ally:appearance(members[1-party.seat]!)},party.room.stage)
 })
-coop.open.disabled = !viewer
 const route=setupRoute(character,launch,coop.inviteTo)
-route.trigger.disabled=!viewer
 
 const pursuitOpen=el('pursuit-open') as HTMLButtonElement
 const pursuitMenu=el('pursuit-menu') as HTMLDialogElement
 el('pursuit-times').textContent=`单人 ${PURSUIT.soloAt} 秒、双人 ${PURSUIT.duoAt} 秒后，最后一只小鬼可求援。油鬼仔最多助战 ${PURSUIT.assistance} 秒，伤势带入雨巷。`
-pursuitOpen.disabled=!viewer
 pursuitOpen.onclick=()=>pursuitMenu.showModal()
 el('pursuit-back').onclick=()=>pursuitMenu.close()
 el('pursuit-solo').onclick=()=>{ pursuitMenu.close(); launch(1,true,pursuitOpen) }
@@ -183,7 +175,7 @@ pursuitMenu.onkeydown=e=>{
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.altKey || e.ctrlKey || e.defaultPrevented || e.isComposing) return
-  if (launching) return
+  if (launching || camp.inert) return
   if (e.code === 'KeyM' && !sound.hidden && !e.repeat) {
     e.preventDefault()
     sound.click()
@@ -222,5 +214,52 @@ window.addEventListener('keydown', e => {
     depart.click()
   }
 })
-// refresh 已同步渲染第一帧或显示 WebGL 不可用提示，邀请和离线入口也已绑定。
+// 选角、换色、地图和邀请无需等待 Three.js。慢网下也可直接出发。
+campReady.step('正在绘制湖景')
+const scenery=new ResizeObserver(()=>drawLake(lake))
+scenery.observe(lake)
+drawLake(lake)
 campReady()
+performance.mark('camp-interactive')
+
+// 玩家立即出发时，先让战斗使用 GPU，回营后再建角色预览。
+async function loadPortrait() {
+  try {
+    const {preview}=await import('./scene/preview.js')
+    await afterLoadingFrame()
+    if(camp.hidden || camp.inert) {
+      await new Promise<void>(resolve=>{
+        const observer=new MutationObserver(()=>{
+          if(camp.hidden || camp.inert)return
+          observer.disconnect()
+          resolve()
+        })
+        observer.observe(camp,{attributeFilter:['hidden','inert']})
+      })
+    }
+    viewer=preview(canvas)
+    if (!viewer) {
+      el('fallback').hidden=false
+      depart.disabled=coop.open.disabled=route.trigger.disabled=pursuitOpen.disabled=true
+      return
+    }
+    viewer.update(appearance(character))
+    rotate.hidden=false
+    performance.mark('portrait-ready')
+    const prepare=()=>{
+      if(!camp.hidden && !camp.inert && !coop.dialog.open)warmHunt(invitation?.stage??1)
+    }
+    if(window.requestIdleCallback)window.requestIdleCallback(prepare,{timeout:1600})
+    else setTimeout(prepare,250)
+  } catch(error) {
+    console.error(error)
+    const retry=document.createElement('button')
+    retry.textContent='角色预览加载失败，点击刷新'
+    retry.onclick=()=>location.reload()
+    el('fallback').replaceChildren(retry)
+    el('fallback').hidden=false
+  } finally {
+    crest.hidden=true
+  }
+}
+void loadPortrait()

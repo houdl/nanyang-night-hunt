@@ -1,6 +1,6 @@
 import type { Profession } from './character'
 import type { BattleEvent } from './combat'
-import { petMoves, type PetMove } from './petCombat.ts'
+import { petMoves, type PetMove } from './petSkills.ts'
 
 type RecordEntry={casts:number,hits:number,agent:number}
 type Report=Record<PetMove,RecordEntry>

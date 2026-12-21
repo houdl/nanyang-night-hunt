@@ -1,6 +1,7 @@
 import { appearance, getProfession, professions } from '../game/character'
 import type { Character, Profession } from '../game/character'
-import { KITS } from '../game/combat'
+import { KITS } from '../game/rules'
+import { warmHunt } from './expedition'
 import { petFor, petNames } from '../game/petPlans'
 import { symbols } from './skills'
 import type { Stage } from '../game/progress'
@@ -141,6 +142,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     if (!party) return
     const {room,seat,online}=party
     showStage(room.stage ?? 1,room.pursuit)
+    warmHunt(stage)
     const owner = seat===0
     entry.hidden = true
     hall.hidden = false

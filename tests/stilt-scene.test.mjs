@@ -8,6 +8,9 @@ import { fromMySeat } from '../src/game/duo.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { disposeModel } from '../src/scene/surfaces.js'
 import { INTRO } from '../src/scene/opening.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await preloadStage(3)
 
 function setup(t,reduced=false) {
   const scene=new Scene(),camera=new PerspectiveCamera(52,16/9,.08,140)

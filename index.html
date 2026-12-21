@@ -39,11 +39,19 @@
         outline:1px solid #d2ae6d; outline-offset:3px;
       }
       #loading-message { font:clamp(14px,2.1vmin,19px)/1.6 "PingFang SC","Microsoft YaHei",sans-serif; letter-spacing:.12em }
+      #loading-progress {
+        display:block; appearance:none; width:min(62vw,282px); height:3px; margin:2vh auto 0;
+        border:0; background:#abcfc733; color:#f6cf87; accent-color:#f6cf87;
+      }
+      #loading-progress::-webkit-progress-bar { background:transparent }
+      #loading-progress::-webkit-progress-value { background:linear-gradient(90deg,#b68942,#ffdf95) }
+      #loading-progress::-moz-progress-bar { background:#f6cf87 }
       #loading-retry {
         font:600 16px/1.2 "PingFang SC","Microsoft YaHei",sans-serif; margin:2vh auto 0; padding:12px 32px; border:1px solid #ffe4a5;
         color:#37230f; background:#e8c27e; letter-spacing:.15em; cursor:pointer;
       }
       @media (prefers-reduced-motion:no-preference) {
+        #loading-progress::-webkit-progress-value { transition:width .2s }
         #game-loading:not([hidden]) .night-light:after { animation:night-pulse 1.6s ease-in-out infinite alternate }
         #game-loading:not([hidden]) .night-flies { animation:night-drift 4s ease-in-out infinite alternate }
       }
@@ -110,6 +118,7 @@
         <small>NANYANG NIGHT HUNT</small>
         <i class="night-light" aria-hidden="true"></i>
         <div id="loading-message" role="status">正在加载游戏</div>
+        <progress id="loading-progress" aria-label="场景准备进度" value="1" max="3"></progress>
         <button id="loading-retry" type="button" hidden>重新加载</button>
         <noscript>请启用 JavaScript 后刷新页面。</noscript>
       </div>
@@ -141,6 +150,10 @@
       <div id="stage">
         <canvas id="lake" aria-hidden="true"></canvas>
         <canvas id="portrait" aria-label="角色全身预览，可拖动或按左右键旋转" tabindex="0"></canvas>
+        <div id="portrait-loading" role="status">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg>
+          <span>正在加载角色与灵宠</span>
+        </div>
         <p id="fallback" hidden>无法显示 3D 角色，请使用支持 WebGL 2 的浏览器并开启硬件加速。</p>
       </div>
       <header>
@@ -191,7 +204,7 @@
         <div class="keyboard-guide"><kbd>1–4</kbd> 选职业 <kbd>Enter</kbd> 确认 <kbd>M</kbd> 声音</div>
         <p id="notice" role="status"></p>
       </section>
-      <div class="rotate">
+      <div class="rotate" hidden>
         <button id="left" aria-label="向左旋转"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
         <span>旋转角色</span>
         <button id="right" aria-label="向右旋转"><svg viewBox="0 0 24 24"><path d="m10 5 7 7-7 7"/></svg></button>

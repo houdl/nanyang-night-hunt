@@ -1,9 +1,8 @@
 import { getProfession, type Profession } from '../game/character'
-import { PET_COOLDOWN, petMoves, petSkills, type PetMove } from '../game/petCombat'
+import { PET_COOLDOWN, petMoves, petSkills, type PetMove } from '../game/petSkills'
 import { petReport } from '../game/petExperience'
 import { petFor, petNames, petSpecies } from '../game/petPlans'
 import { conditions, memories } from '../game/petMemory'
-import { petPortrait } from '../scene/petPortrait'
 import './petJournal.css'
 
 const icons:Record<PetMove,string>={
@@ -145,8 +144,11 @@ export function petJournal(button:HTMLButtonElement) {
               : '出战时，灵宠会从 AI 建议中学习。遇到相同战况就能直接提醒你。'
     if(portraitKind!==kind){
       dispose?.()
-      dispose=petPortrait(dialog.querySelector('canvas')!,kind)
+      dispose=undefined
       portraitKind=kind
+      void import('../scene/petPortrait.js').then(({petPortrait})=>{
+        if(dialog.open && portraitKind===kind && !dispose)dispose=petPortrait(dialog.querySelector('canvas')!,kind)
+      }).catch(error=>{console.error(error)})
     }
   }
   button.onclick=()=>{

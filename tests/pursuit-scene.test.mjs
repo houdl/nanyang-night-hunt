@@ -8,6 +8,9 @@ import { PET_LIFE } from '../src/game/petLife.ts'
 import { createBattleView } from '../src/scene/arena.js'
 import { INTRO } from '../src/scene/opening.js'
 import { disposeModel } from '../src/scene/surfaces.js'
+import { preloadStage } from '../src/scene/stageAssets.js'
+
+await Promise.all([1,2].map(preloadStage))
 
 const names=['boss','twin']
 function setup(t,s,reduced=false){
