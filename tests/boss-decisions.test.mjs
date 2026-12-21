@@ -25,10 +25,12 @@ test('四关按真实连招和妖术起手确认执行，只在结算快照下�
   ]) {
     const d=bossDirector(async data=>data.stage===4?2:data.stage===2?1:0)
     const hits=[]
+    let firstPlan
     for(let frame=0;frame<60*18;frame++) {
       if(s.partner)stepDuoBattle(s,[idle,idle],1/60)
       else stepBattle(s,idle,1/60)
-      for(const e of s.events)if(e.type==='hit' && e.target==='player')hits.push({...e,at:s.time})
+      firstPlan??=s.boss.plan
+      for(const e of s.events)if(e.type==='hit' && e.target==='player')hits.push({...e,at:s.time,plan:s.boss.plan})
       d.observe(s)
       if(frame%6===0)await Promise.resolve()
     }
@@ -42,10 +44,11 @@ test('四关按真实连招和妖术起手确认执行，只在结算快照下�
     assert.ok(rows[0].time>0 && rows[0].time<3)
     assert.ok(rows[0].observation.length>0)
     if(s.lake || s.stilts)assert.ok(rows.some(row=>!row.executed && row.status==='仅建议' && row.damage===undefined))
-    const first=hits.filter(e=>e.at<rows[1].time)
+    // 第二次回复可以早于第一套收招。按实际连招对象区分前后两套。
+    const first=hits.filter(e=>!e.plan || e.plan===firstPlan)
     // 前两关都有开场教学招式。血丝在结束帧扣血，漩涡对两席持续扣血但追击龙息不算。
     const actual=first.filter(e=>s.lake?e.cause==='vortex':s.stilts?e.cause==='thread':
-      s.alley?['jets','rush','return'].includes(e.cause):e.at>=first.find(h=>h.cause==='slam').at)
+      s.alley?['jets','rush','return'].includes(e.cause):['slam','steal'].includes(e.cause) && e.at>=first.find(h=>h.cause==='slam').at)
     assert.ok(actual.length && actual.length<first.length)
     assert.equal(rows[0].damage,actual.reduce((n,e)=>n+e.amount,0))
     if(s.alley)assert.ok(actual.some(e=>e.cause==='return'))

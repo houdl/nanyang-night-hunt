@@ -10,19 +10,21 @@ import { fromMySeat } from '../src/game/duo.ts'
 const idle={x:0,z:0,attack:false,counter:false,dodge:false,dash:false}
 const step=(s,a=idle,b=idle)=>stepDuoBattle(s,[a,b],1/60)
 
-test('飞头降记录模型起手最后一帧的命中，观察下一招时知道猎人间距和已出的招式',()=>{
+test('飞头降能在施法中预选，最后一帧的命中会进入下一次观察',async()=>{
   for(const [choice,move] of stiltMoves.entries()) {
     const calls=[],brain=bossDirector(async data=>{calls.push(data);return choice})
     const s=createStiltBattle('pendekar','healer')
     s.stilts.tactic=choice
-    for(let i=0;i<60*8 && !calls.length;i++){
+    for(let i=0;i<60*12 && calls.length<2;i++){
       step(s)
       brain.observe(s)
+      if(i%6===0)await Promise.resolve()
     }
-    assert.equal(calls.length,1)
+    assert.equal(calls.length,2)
     assert.deepEqual(calls[0].recent,[move])
-    assert.deepEqual(calls[0].history.slice(2*choice,2*choice+2),[1,1])
-    assert.equal(calls[0].pairGap,Math.round(Math.hypot(s.player.x-s.partner.x,s.player.z-s.partner.z)))
+    assert.deepEqual(calls[0].history.slice(2*choice,2*choice+2),[1,0])
+    assert.deepEqual(calls[1].history.slice(2*choice,2*choice+2),[1,1])
+    assert.equal(calls[1].pairGap,Math.round(Math.hypot(s.player.x-s.partner.x,s.player.z-s.partner.z)))
     brain.reset()
   }
 })

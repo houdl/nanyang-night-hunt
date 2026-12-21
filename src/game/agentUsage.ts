@@ -7,12 +7,17 @@ export type UsageBucket={
   input:number,output:number,total:number,partial:boolean,unknown:boolean,
   pending:number,cache:number,calls:number,last?:Source
   costMicros?:number|null
+  decisions?:{waiting:number,off:number,limit:number,noReply:number,invalid:number,unmetered:number}
 }
 export type AgentUsage=Record<'pet'|'boss'|'hint'|'ally',UsageBucket> & {
   review?:UsageBucket & {results:Partial<Record<0|1,ReviewDecision>>,model?:string}
 }
 export const bucket=():UsageBucket=>({input:0,output:0,total:0,partial:false,unknown:false,pending:0,cache:0,calls:0})
-export const agentUsage=():AgentUsage=>({pet:bucket(),boss:bucket(),hint:bucket(),ally:bucket()})
+export const agentUsage=():AgentUsage=>({
+  pet:bucket(),
+  boss:{...bucket(),decisions:{waiting:0,off:0,limit:0,noReply:0,invalid:0,unmetered:0}},
+  hint:bucket(),ally:bucket(),
+})
 
 // 联战只继承已收到的回执。上一关未完的请求不再等待，不能把残留的「分析中」带到雨巷。
 export function carryUsage(meter:AgentUsage):AgentUsage {
@@ -20,6 +25,10 @@ export function carryUsage(meter:AgentUsage):AgentUsage {
   if(next.review)next.review.results={}
   for(const part of Object.values(next)) {
     if(part.pending)part.unknown=part.partial=true
+    if(part.decisions) {
+      part.decisions.noReply+=part.decisions.waiting
+      part.decisions.waiting=0
+    }
     part.pending=0
     delete part.last
   }
@@ -30,7 +39,11 @@ const valid=(n?:number):n is number=>n!==undefined && Number.isSafeInteger(n) &&
 export function recordUsage(part:UsageBucket,receipt:UsageReceipt) {
   part.last=receipt.source
   if(receipt.source==='cache') {part.cache++;return}
-  if(receipt.source==='off'||receipt.source==='limit')return
+  const decisions=part.decisions
+  if(receipt.source==='off'||receipt.source==='limit') {
+    if(decisions)decisions[receipt.source]++
+    return
+  }
   const {input,output,total}=receipt
   if(valid(input))part.input+=input
   if(valid(output))part.output+=output
@@ -43,7 +56,13 @@ export function recordUsage(part:UsageBucket,receipt:UsageReceipt) {
   if(valid(total))part.total+=total
   else if(valid(input) && valid(output))part.total+=input+output
   else part.unknown=true
-  if(receipt.source==='model'||valid(total)||valid(input)||valid(output))part.calls++
+  const hasUsage=valid(total)||valid(input)||valid(output)
+  if(receipt.source==='model'||hasUsage)part.calls++
+  if(decisions) {
+    // 有实际用量但未选出有效招式的回复，仍属于已统计的模型调用。
+    if(receipt.source==='error')decisions[hasUsage?'invalid':'noReply']++
+    else if(!hasUsage)decisions.unmetered++
+  }
 }
 
 // 每次调用只接收一张用量回执。保留发起时的对象，重试后迟到的回执不会进入新一局。
@@ -51,10 +70,13 @@ export function metered<T>(current:()=>UsageBucket,request:ModelCall<T>,changed?
   return async (data,signal,onReceipt)=>{
     const part=current()
     part.pending++
+    // 响应头可能先于正文到达。首领决策只在尚无回执时计入等待，避免重复计数。
+    if(part.decisions)part.decisions.waiting++
     let reported=false
     const report=(receipt:UsageReceipt)=>{
       if(reported)return
       reported=true
+      if(part.decisions)part.decisions.waiting--
       recordUsage(part,receipt)
       onReceipt?.(receipt)
     }

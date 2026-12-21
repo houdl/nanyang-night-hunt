@@ -285,8 +285,8 @@ test('灵宠和首领的服务器选招同步计入同一房间，双方战斗�
   assert.deepEqual(b.state.agentUsage,meter)
   assert.equal(meter.hint.calls,1)
   assert.equal(meter.pet.calls,2)
-  assert.equal(meter.boss.calls,2)
-  assert.equal(usageSummary(meter).total,'70')
+  assert.equal(meter.boss.calls,3)
+  assert.equal(usageSummary(meter).total,'91')
   a.command('leave')
 })
 

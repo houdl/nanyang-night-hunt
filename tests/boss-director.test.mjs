@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {setImmediate as flush} from 'node:timers/promises'
-import {createBattle,createDuoBattle,createAlleyBattle,stepBattle,stepDuoBattle} from '../src/game/combat.ts'
+import {createBattle,createDuoBattle,createAlleyBattle,createStiltBattle,createLakeBattle,stepBattle,stepDuoBattle} from '../src/game/combat.ts'
 import {bossDirector} from '../src/game/bossDirector.ts'
 
 const hit=(target,seat=0,bossId=0)=>({type:'hit',target,seat,bossId,amount:10})
@@ -76,7 +76,7 @@ test('同伴正在蓄力与已排下一招分别采样，等待回复不锁定�
   }
 })
 
-test('两关真实模拟均等待首套收招，多段命中仅计一次，战况不变时只询问两次',async()=>{
+test('两关真实模拟在常态下持续询问，完整连招中的多段命中仅计一次',async()=>{
   for(const s of [createBattle(),createAlleyBattle()]) {
     s.player.hp=s.player.maxHp=1000
     if(s.partner)s.partner.hp=s.partner.maxHp=1000
@@ -92,17 +92,15 @@ test('两关真实模拟均等待首套收招，多段命中仅计一次，战�
       d.observe(s)
       if(n%10===0)await flush()
     }
-    assert.equal(calls.length,2)
+    assert.equal(calls.length,4)
     const [first,second]=calls
     assert.equal(first.o.stage,s.alley?2:1)
     assert.equal('phase' in first.o,!s.alley)
     assert.ok(first.time>=2 && first.time<2.1)
     assert.deepEqual(first.o.history,empty)
-    assert.ok(second.time-first.time>=9)
-    assert.equal(second.step,2)
-    assert.ok(!['windup','pounce'].includes(second.action))
+    for(let i=1;i<calls.length;i++)assert.ok(Math.abs(calls[i].time-calls[i-1].time-8)<.02)
     assert.deepEqual(second.o.history,[0,0,1,1,0,0])
-    assert.equal(s.boss.plan.step,2)
+    assert.deepEqual(calls[2].o.history,[0,0,2,2,0,0])
   }
 })
 
@@ -113,29 +111,150 @@ function engage(d,s) {
   d.observe(s)
 }
 
-test('小鬼阶段变化会追加询问，至少间隔九秒且最多四次，油鬼仔仍只问两次',async()=>{
-  for(const s of [createBattle(),createAlleyBattle()]) {
+test('四关使用同一套 8/5/3 秒节奏，阶段变化不重置上次发问时间，不要求额外受击或截击',async()=>{
+  for(const s of [createBattle(),createAlleyBattle(),createStiltBattle(),createLakeBattle()]) {
     const calls=[], b=s.boss
-    const d=bossDirector(async o=>{calls.push([s.time,o.phase])})
-    async function attack(time) {
+    const d=bossDirector(async o=>{calls.push(s.time)})
+    async function observe(time) {
       s.time=time
-      b.attacks++
       d.observe(s)
-      await flush()
+      await Promise.resolve()
     }
     d.observe(s)
-    await attack(2)
-    await attack(11)
+    b.attacks=2
+    await observe(.1)
+    await observe(2)
+    await observe(9.99)
+    await observe(10)
     b.hp=b.maxHp*.6
-    await attack(19.9)
-    await attack(20)
-    await attack(29)
+    if(s.lake)Object.assign(s.lake,{phase:'dive',cycle:2})
+    await observe(11)
+    await observe(14.99)
+    await observe(15)
+    await observe(20)
     b.hp=b.maxHp*.3
     b.enraged=true
-    await attack(30)
-    if(!s.alley)b.toyol={misses:3,retreats:2,intercepts:1}
-    await attack(39)
-    assert.deepEqual(calls,s.alley ? [[2,undefined],[11,undefined]] : [[2,0],[11,0],[20,1],[30,2]])
+    if(s.lake)Object.assign(s.lake,{phase:'rage',cycle:3})
+    await observe(21)
+    await observe(22.99)
+    await observe(23)
+    if(s.lake)Object.assign(s.lake,{phase:'finish',cycle:4})
+    await observe(24)
+    await observe(26)
+    await observe(29)
+    assert.deepEqual(calls,[2,10,15,20,23,26,29])
+  }
+})
+
+test('双鬼分别计算间隔，慢回复不重发、不补发，另一只仍按自己的血量选招',async()=>{
+  const s=createDuoBattle(),calls=[[],[]],pending=Promise.withResolvers()
+  s.shades=[]
+  const d=bossDirector(async o=>{
+    const id=o.team.self
+    calls[id].push(s.time)
+    if(!id && calls[id].length===1)return pending.promise
+  })
+  d.observe(s)
+  s.boss.attacks=s.twin.attacks=2
+  s.boss.enraged=true
+  s.boss.hp=20
+  for(const time of [2,5,8,10,11]) {
+    s.time=time
+    d.observe(s)
+    await flush()
+  }
+  assert.deepEqual(calls,[[2],[2,10]])
+  pending.resolve(1)
+  await flush()
+  for(const time of [12,12.01,14.99,15]) {
+    s.time=time
+    d.observe(s)
+    await flush()
+  }
+  assert.deepEqual(calls,[[2,12,15],[2,10]])
+  d.reset()
+})
+
+test('油鬼仔三连中只保留最新预选，旧连招收招前不替换，过期建议不执行',async()=>{
+  for(const expired of [false,true]) {
+    const s=createAlleyBattle(),b=s.boss
+    b.enraged=true
+    b.hp=20
+    let count=0
+    const d=bossDirector(async()=>[1,0,2][count++])
+    engage(d,s)
+    await flush()
+    const first=b.plan
+    b.action='windup'
+    first.step=1
+    s.time=3
+    d.observe(s)
+    first.step=2
+    s.time=5
+    d.observe(s)
+    await flush()
+    assert.equal(b.plan,first)
+    b.frenzy=1
+    s.time=8
+    d.observe(s)
+    await flush()
+    assert.equal(count,3)
+    assert.equal(b.plan,first)
+    delete b.frenzy
+    b.action='recover'
+    s.time=expired?23:9
+    d.observe(s)
+    assert.deepEqual(b.plan,expired?first:{choice:2,step:0})
+    d.reset()
+  }
+})
+
+test('点灯后可以提前准备下一轮，不能抢掉飞头当前施法或回返过程',async()=>{
+  const s=createStiltBattle('pendekar','ranger'),h=s.stilts,calls=[]
+  const d=bossDirector(async o=>{calls.push(o);return 2})
+  Object.assign(h,{light:1,casts:2,executing:1})
+  for(const time of [0,.1,1]){s.time=time;d.observe(s)}
+  await flush()
+  assert.deepEqual(calls.map(o=>[o.cycle,o.job,o.planning]),[[2,'ranger',true]])
+  assert.equal(h.tactic,undefined)
+  delete h.executing
+  h.phase='return'
+  s.time=2
+  d.observe(s)
+  assert.equal(h.tactic,undefined)
+  h.phase='exposed'
+  s.time=3
+  d.observe(s)
+  assert.equal(h.tactic,2)
+  assert.equal(calls.length,1)
+})
+
+test('巨龙常规换席可以保留起手，原目标倒地时丢弃；不改写在途追击与命中归属',async()=>{
+  for(const dead of [false,true]) {
+    const s=createLakeBattle(),h=s.lake
+    const answer=Promise.withResolvers()
+    const d=bossDirector(()=>answer.promise)
+    s.boss.attacks=0
+    d.observe(s)
+    s.time=1
+    d.observe(s)
+    s.boss.attacks++
+    if(dead)s.player.hp=0
+    Object.assign(h,{executing:1,combo:1,follow:'wave'})
+    s.time=2
+    d.observe(s)
+    answer.resolve(2)
+    await flush()
+    assert.equal(h.tactic,undefined)
+    assert.equal(h.follow,'wave')
+    assert.equal(h.executing,1)
+    delete h.follow
+    delete h.executing
+    delete h.combo
+    s.time=3
+    d.observe(s)
+    assert.equal(h.tactic,dead?undefined:2)
+    d.reset()
   }
 })
 
@@ -171,7 +290,7 @@ test('油鬼仔分席投影走位，换目标与首领滑行不计入玩家主�
   assert.deepEqual(calls[1],{...calls[0],gap:4,travel:1,hits:0,side:0,approach:0,slips:0,sand:true,oily:false})
 })
 
-test('油鬼仔狂暴三连只计入实际起手与受击，复盘等待收招，断网仍保留两次上限',async()=>{
+test('油鬼仔狂暴三连不冒领模型命中，期间可预选，断网后按原定节奏继续尝试',async()=>{
   const s=createAlleyBattle(), b=s.boss, calls=[]
   const d=bossDirector(async o=>{
     calls.push(o)
@@ -199,20 +318,21 @@ test('油鬼仔狂暴三连只计入实际起手与受击，复盘等待收招�
     frame(7+2*i,'windup')
     frame(8+2*i,'recover',[hit('player')])
   }
-  assert.equal(calls.length,1)
+  assert.equal(calls.length,2)
+  await flush()
   delete b.frenzy
   frame(15,'chase')
   await flush()
   assert.equal(calls[1].rage,true)
-  assert.equal(calls[1].attacks,5)
-  assert.equal(calls[1].hurt,3)
-  assert.deepEqual(calls[1].history,[0,0,0,0,1,0])
+  assert.equal(calls[1].attacks+calls[2].attacks,5)
+  assert.equal(calls[1].hurt+calls[2].hurt,3)
+  assert.deepEqual(calls[2].history,[0,0,0,0,1,0])
   assert.deepEqual(b.plan,{choice:2,step:2})
   frame(25,'windup')
-  assert.equal(calls.length,2)
+  assert.equal(calls.length,4)
 })
 
-test('截击不占用模型连招步数或命中。新截击触发额外询问，冷却中的变化合并',async()=>{
+test('截击不冒领模型命中，连续截击不打破决策间隔，强化后使用最新摘要',async()=>{
   const s=createBattle(), b=s.boss, calls=[]
   const d=bossDirector(async o=>{calls.push(o);return calls.length===1 ? 1 : undefined})
   engage(d,s)
@@ -235,22 +355,22 @@ test('截击不占用模型连招步数或命中。新截击触发额外询问�
   delete b.toyol.ambush
   b.plan.step=2
   await frame(20,'windup')
-  assert.equal(calls.length,1)
+  assert.equal(calls.length,3)
   await frame(21,'recover')
-  assert.deepEqual(calls[1].history,[0,0,1,0,0,0])
-  assert.equal(calls[1].hurt,1)
-  await frame(30,'windup')
-  assert.equal(calls.length,2)
+  assert.deepEqual(calls[2].history,[0,0,1,0,0,0])
+  assert.equal(calls[2].hurt,1)
+  await frame(27,'windup')
+  assert.equal(calls.length,3)
   b.toyol.intercepts++
-  await frame(31,'windup')
-  assert.equal(calls[2].intercepts,2)
+  await frame(28,'windup')
+  assert.equal(calls[3].intercepts,2)
   b.hp=b.maxHp*.5
   b.toyol.intercepts++
   await frame(32,'windup')
-  assert.equal(calls.length,3)
-  await frame(40,'windup')
-  assert.equal(calls[3].intercepts,3)
-  assert.equal(calls[3].phase,1)
+  assert.equal(calls.length,4)
+  await frame(33,'windup')
+  assert.equal(calls[4].intercepts,3)
+  assert.equal(calls[4].phase,1)
 })
 
 test('未命中的组合不记闪现和普通招式的伤害，换局清空执行和命中',async()=>{

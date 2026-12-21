@@ -316,7 +316,7 @@ function bossPrompt(o) {
     choices:dragonChoices.map((move,id)=>({id,招式:dragonNames[move],执行:o.history[2*id],命中:o.history[2*id+1]})),
   }
   if(o.stage===3)return {
-    追击轮次:o.cycle,失衡中预选下轮:o.planning,狂暴:o.rage,飞头距躯体米数:o.bodyGap,搭档距灯米数:o.lampGap===99?null:o.lampGap,
+    追击轮次:o.cycle,预选下轮:o.planning,狂暴:o.rage,飞头距躯体米数:o.bodyGap,搭档距灯米数:o.lampGap===99?null:o.lampGap,
     两人间距米:o.pairGap===99?null:o.pairGap,近期招式:o.recent?.map(m=>hauntNames[m]),
     月印目标:{距离米数:o.gap,移动米数:o.travel,闪避:o.dodges,命中:o.hits,受击:o.hurt,首领起手:o.attacks},
     choices:stiltMoves.map((move,id)=>({id,招式:hauntNames[move],效果:bossMoves[move],

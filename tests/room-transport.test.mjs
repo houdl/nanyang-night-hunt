@@ -62,7 +62,7 @@ test('双席异步选招期间每份战况和用量只编码一次，保留所�
   assert.ok(frames.some(f=>f.state.events.some(e=>e.type==='hit')))
   assert.ok(usages.some(p=>p.meter.boss.pending===2))
   assert.equal(usages.at(-1).meter.boss.pending,0)
-  assert.equal(usages.at(-1).meter.boss.calls,2)
+  assert.equal(usages.at(-1).meter.boss.calls,3)
   assert.equal(usages.at(-1).meter.pet.calls,2)
   assert.deepEqual(frames.at(-1).state.agentUsage,usages.at(-1).meter)
 })

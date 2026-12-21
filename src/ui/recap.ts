@@ -1,6 +1,6 @@
 import type { Battle, Player } from '../game/combat.ts'
 import type { Seat } from '../game/duo.ts'
-import type { AgentUsage } from '../game/agentUsage.ts'
+import type { AgentUsage, UsageBucket } from '../game/agentUsage.ts'
 import { agentSummary } from '../game/agentSummary.ts'
 import { combatStats } from '../game/combatStats.ts'
 import { remainingPercent, reviewFacts, reviewText } from '../game/review.ts'
@@ -68,6 +68,24 @@ export function stageReview(state:Battle,seat:Seat) {
   }
 }
 
+// 首领选招与跨关决策共用计量。旧快照没有失败明细，无法还原尝试次数。
+export function bossUsageLine(part:UsageBucket,crossing:boolean) {
+  const d=part.decisions
+  if(!d)return ''
+  const attempts=part.calls+part.cache+d.off+d.limit+d.noReply+d.waiting
+  const notes=[]
+  if(d.invalid)notes.push('无有效建议 '+d.invalid+' 次')
+  if(d.unmetered)notes.push('未返回用量 '+d.unmetered+' 次')
+  const labels=['首领决策尝试 '+attempts+' 次'+(crossing?'（含跨关）':''),
+    '模型调用 '+part.calls+' 次'+(notes.length?'（其中'+notes.join('，')+'）':'')]
+  if(part.cache)labels.push('缓存命中 '+part.cache+' 次')
+  if(d.limit)labels.push('限流 '+d.limit+' 次')
+  if(d.off)labels.push('模型停用 '+d.off+' 次')
+  if(d.noReply)labels.push('无模型回执 '+d.noReply+' 次')
+  if(d.waiting)labels.push('等待回执 '+d.waiting+' 次')
+  return labels.join('　')
+}
+
 // 本关贡献使用房间原始席位，灵宠指令使用已经翻转为本机视角的玩家。
 export function createRecap(root:HTMLElement,partySeat?:Seat) {
   const seat=partySeat??0
@@ -75,6 +93,7 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
   const curtain=get('curtain'),detail=get('recap-detail'),history=get('agent-history') as HTMLDetailsElement
   const hit=get('review-hit'),note=get('result-note'),record=get('record')
   const lessons=get('pet-lessons'),usage=get('usage-report')
+  const bossUsage=root.ownerDocument.createElement('div')
   const bar=curtain.querySelector<HTMLElement>('.damage-bar')!
   const put=(id:string,value:number|string)=>{get(id).textContent=String(value)}
 
@@ -106,9 +125,14 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
     const parts=entries.flatMap(([name,p])=>{
       if(!p || !(p.calls || p.cache || p.partial || p.pending))return []
       const tokens=p.unknown ? p.total?'≥'+p.total:'—' : p.total
-      return [name+' '+tokens+' tokens'+(p.cache?'（缓存 '+p.cache+' 次）':'')]
+      return [name+' '+tokens+' tokens'+(p.cache && !p.decisions?'（缓存 '+p.cache+' 次）':'')]
     })
     put('recap-usage',(model?'复盘模型 '+model+'　':'')+parts.join('　'))
+    const line=bossUsageLine(meter.boss,!!(state.pursuit || state.aid))
+    if(line) {
+      bossUsage.textContent=scope+'　'+line
+      get('recap-usage').append(bossUsage)
+    }
     put('recap-rate',cost==='—' || (!calls && !partial && !pending) ? '' :
       '按 MiniMax M3.1 Flash 公开价估算，每百万输入 ¥1、输出 ¥4。未计缓存折扣，实际费用以网关账单为准。')
   }

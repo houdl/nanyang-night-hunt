@@ -1,6 +1,6 @@
 import { dragonSeat, type DragonMove } from './lake.ts'
 import { nextMarked } from './stilts.ts'
-import type { HauntMove } from './haunt.ts'
+import { ritualDue, type HauntMove } from './haunt.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
 import type { ModelCall } from './agentUsage.ts'
 import { bossLabel } from './battleLog.ts'
@@ -42,7 +42,20 @@ export type BossObservation = {
   {stage:1,phase:0|1|2,misses:number,retreats:number,intercepts:number,team?:TeamView}
 )
 type Plan = ModelCall<BossObservation>
+type Selection = {
+  at:number, id:0|1|2, line:TrackedChoice['line'], data:BossObservation,
+  target?:ReturnType<typeof huntTarget>, hunter?:0|1
+}
+const maxAge=14
 const cap = (n:number)=>Math.min(99,Math.max(0,Math.round(n)))
+
+// 每只首领单独计时。巨龙等实际转阶段，小鬼保留两次教学扑击。
+function interval(s:Battle,b:Boss) {
+  if(b.enraged)return AGENT_CONFIG.bossRageInterval
+  const pressure=s.lake ? s.lake.phase==='dive' :
+    s.alley || s.stilts ? b.hp<=b.maxHp*AGENT_CONFIG.bossPressureRatio : toyolEmpowered(b)
+  return pressure ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
+}
 
 function sample(p:Player) {
   return {x:p.x,z:p.z,dodge:p.dodgeCd,q:p.counterCd,e:p.dashCd,casts:0,travel:0,side:0,approach:0,dodges:0,hits:0,hurt:0}
@@ -56,9 +69,10 @@ function windowStats(s:Battle,b:Boss) {
 
 function tracker(s:Battle,b:Boss) {
   return {
-    stats:windowStats(s,b), requests:0, pending:undefined as AbortController|undefined,
-    phase:0, intercepts:0, lastLakeRequest:-Infinity, stiltCycle:0, stiltTarget:-1, selectedMove:undefined as number|undefined,
+    stats:windowStats(s,b), lastRequest:-Infinity, pending:undefined as AbortController|undefined,
+    lakeCycle:s.lake?.cycle, stiltCycle:0, stiltTarget:-1, selectedMove:undefined as number|undefined,
     history:[0,0,0,0,0,0], step:0, active:false, hit:false,
+    next:undefined as Selection|undefined,
     decision:undefined as TrackedChoice|undefined,
   }
 }
@@ -141,12 +155,48 @@ function record(s:Battle,b:Boss,id:0|1,t:Tracker) {
   if(b.action!=='windup' && b.action!=='pounce') t.active=false
 }
 
-// 合体失衡时为下一轮预选。只允许同一轮、同一位月印目标使用这份建议。
+// 点灯且本轮第二招起手后即可观察下一轮的月印目标。换人或换轮时旧建议无效。
 function huntTarget(s:Battle) {
   const h=s.stilts
   if(!h)return
-  if(h.phase==='exposed')return {cycle:h.cycle+1,marked:nextMarked(s)}
+  if(h.phase!=='hunt' || (h.light && h.casts>=2))return {cycle:h.cycle+1,marked:nextMarked(s)}
   if(h.phase==='hunt' && !h.light)return {cycle:h.cycle,marked:h.marked}
+}
+
+// 下一次战术和正在执行的决策分开保存，直到当前动作收完才交接伤害归属。
+function stillValid(s:Battle,pick:Selection) {
+  if(s.time-pick.at>maxAge)return false
+  if(pick.data.stage===4) {
+    // 龙招依据两名猎人的局势选起手。轮流追击不使建议失效，瞄准仍在起手时重新判断。
+    return s.lake?.cycle===pick.data.cycle && !!(pick.hunter ? s.partner?.hp : s.player.hp)
+  }
+  if(pick.data.stage===3) {
+    const target=huntTarget(s)
+    return target && target.cycle===pick.target?.cycle && target.marked===pick.target.marked
+  }
+  return true
+}
+
+function promote(s:Battle,b:Boss,t:Tracker) {
+  const pick=t.next
+  if(!pick)return
+  const {id,line,data}=pick
+  if(!stillValid(s,pick)) { t.next=undefined; return }
+  if(data.stage===4) {
+    const lake=s.lake!
+    if(lake.executing!==undefined || lake.tactic!==undefined)return
+    lake.tactic=id
+    const {gap,pairGap,heals,petHits}=data
+    lake.intel={gap,pairGap,heals,petHits}
+  } else if(data.stage===3) {
+    const h=s.stilts!
+    if((h.light && h.phase!=='exposed') || h.executing!==undefined || h.tactic!==undefined || ritualDue(s))return
+    h.tactic=id
+  } else {
+    if(b.frenzy || b.oilCounter || t.active || !queueBossPlan(s,b,id))return
+  }
+  t.decision={line,id,plan:b.plan}
+  t.next=undefined
 }
 
 // 每场模拟独享观察器。每只首领分别跟踪两个席位，换目标时不会把两人的坐标差当成走位。
@@ -162,6 +212,8 @@ export function bossDirector(plan:Plan) {
   async function ask(s:Battle,b:Boss,t:Tracker,data:BossObservation) {
     const now=s.time, target=huntTarget(s)
     const hunter=data.stage===4 ? dragonSeat(s) : undefined
+    t.lastRequest=now
+    t.stats=windowStats(s,b)
     const call=t.pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
     const finish=()=>{
@@ -172,27 +224,14 @@ export function bossDirector(plan:Plan) {
     try {
       let cached=false
       const choice=await plan(data,call.signal,receipt=>{cached=receipt.source==='cache'})
-      if(call.signal.aborted || s.time-now>14 || s.status!=='playing' || !regular(s,b) ||
+      if(call.signal.aborted || s.time-now>maxAge || s.status!=='playing' || !b.hp || !regular(s,b) ||
         (choice!==0 && choice!==1 && choice!==2))return
       const line=recordBossChoice(s,bossLabel(s,b),data,choice,cached)
-      if(data.stage===4) {
-        const lake=s.lake
-        if(lake && lake.cycle===data.cycle &&
-          dragonSeat(s)===hunter && lake.tactic===undefined) {
-          lake.tactic=choice
-          t.decision={line,id:choice}
-          const {gap,pairGap,heals,petHits}=data
-          lake.intel={gap,pairGap,heals,petHits}
-        }
-      } else if(s.stilts) {
-        // 灯已燃起或月印易主后，丢弃对上一次追击的建议。
-        const current=huntTarget(s)
-        if(current && target && current.cycle===target.cycle && current.marked===target.marked &&
-          s.stilts.tactic===undefined) {
-          s.stilts.tactic=choice
-          t.decision={line,id:choice}
-        }
-      } else if(queueBossPlan(s,b,choice))t.decision={line,id:choice,plan:b.plan}
+      const pick={at:now,id:choice,line,data,target,hunter} satisfies Selection
+      if(!stillValid(s,pick))return
+      // 忙碌时只留最新一条建议。模型慢或未返回时继续沿用本地轮换。
+      t.next=pick
+      promote(s,b,t)
     } catch {
       // 服务不可用时继续原有招式轮换。
     } finally {
@@ -214,26 +253,26 @@ export function bossDirector(plan:Plan) {
     }
     record(s,b,id,t)
     const {stats}=t
-    if(t.pending && s.time-stats.start>14)t.pending.abort()
+    if(t.pending && s.time-t.lastRequest>maxAge) {
+      t.pending.abort()
+      return
+    }
+    promote(s,b,t)
+    const due=!t.pending && s.time-t.lastRequest+1e-9>=interval(s,b)
     const lake=s.lake
     if(lake) {
-      if(t.phase!==lake.cycle) {
+      if(t.lakeCycle!==lake.cycle) {
         t.pending?.abort()
-        t.phase=lake.cycle
+        t.lakeCycle=lake.cycle
         t.stats=windowStats(s,b)
         return
       }
-      const interval=b.enraged ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
-      if(t.requests>=4 || t.pending || lake.tactic!==undefined || lake.executing!==undefined ||
-        s.time-stats.start<.8 || s.time-t.lastLakeRequest<interval)return
+      if(!due || lake.tactic!==undefined || s.time-stats.start<.8)return
       const seat=dragonSeat(s)
       const p=seat===0?s.player:s.partner
       const v=stats.seats[seat]
       if(!p?.hp || !v)return
       const mate=seat===0?s.partner:s.player
-      t.requests++
-      t.lastLakeRequest=s.time
-      t.stats=windowStats(s,b)
       void ask(s,b,t,{
         stage:4,cycle:cap(lake.cycle),broken:lake.broken.length,recent:lake.seen.slice(-2),
         partner:mate?.hp ? mate.job : null,partnerGap:mate?.hp ? cap(Math.hypot(mate.x-b.x,mate.z-b.z)) : 99,
@@ -258,18 +297,13 @@ export function bossDirector(plan:Plan) {
         t.stats=windowStats(s,b)
         return
       }
-      const gapTime=b.enraged ? AGENT_CONFIG.urgentInterval : AGENT_CONFIG.normalInterval
-      if(t.pending || t.requests>=4 || h.tactic!==undefined || h.executing!==undefined ||
-        s.time-stats.start<(t.phase===cycle ? gapTime : .55))return
+      if(!due || h.tactic!==undefined || s.time-stats.start<.55)return
       const p=marked===0 ? s.player : s.partner
       const mate=marked===0 ? s.partner : s.player
       const v=stats.seats[marked]
       if(!p?.hp || !v)return
-      t.requests++
-      t.phase=cycle
-      t.stats=windowStats(s,b)
       void ask(s,b,t,{
-        stage:3,planning:h.phase==='exposed',cycle:cap(cycle),job:p.job,gap:cap(Math.hypot(p.x-b.x,p.z-b.z)),
+        stage:3,planning:cycle!==h.cycle,cycle:cap(cycle),job:p.job,gap:cap(Math.hypot(p.x-b.x,p.z-b.z)),
         recent:h.seen.slice(-2),pairGap:mate?.hp ? cap(Math.hypot(mate.x-p.x,mate.z-p.z)) : 99,
         bodyGap:cap(Math.hypot(h.body.x-b.x,h.body.z-b.z)),
         lampGap:mate?.hp ? cap(Math.hypot(h.lamp.x-mate.x,h.lamp.z-mate.z)) : 99,
@@ -278,20 +312,15 @@ export function bossDirector(plan:Plan) {
       })
       return
     }
-    if(t.pending || t.requests>=(s.alley ? 2 : 4) || s.time-stats.start<(t.requests ? 9 : 2))return
-    if(b.frenzy || b.oilCounter || (b.plan && (b.plan.step<2 || t.active)))return
-
-    // 前两次沿用原节奏。此后只在上次采样后强化、狂暴或新触发截击时再问。
-    // 等待中的多个变化合并为一次，截击期间的建议排在本地反制动作之后。
+    if(!due || s.time-stats.start<2)return
     const phase=b.enraged ? 2 : toyolEmpowered(b) ? 1 : 0
     const intercepts=b.toyol?.intercepts??0
-    if(t.requests>=2 && phase<=t.phase && intercepts<=t.intercepts)return
-
     const seat=b.targetSeat??0
     const p=seat===0 ? s.player : s.partner
     const v=stats.seats[seat]
     const attacks=stats.attacks
-    if(!p?.hp || !v || !(attacks || v.hits || v.hurt || stats.slips))return
+    if(!p?.hp || !v)return
+    if(t.lastRequest===-Infinity && !(attacks || v.hits || v.hurt || stats.slips))return
     const team=teamView(s,id)
     const travel=cap(v.travel)
     const data:BossObservation={
@@ -304,10 +333,6 @@ export function bossDirector(plan:Plan) {
       travel, dodges:cap(v.dodges), hits:cap(v.hits),
       attacks:cap(attacks), hurt:cap(v.hurt), history:t.history.map(cap),
     }
-    t.requests++
-    t.phase=phase
-    t.intercepts=intercepts
-    t.stats=windowStats(s,b)
     void ask(s,b,t,data)
   }
 

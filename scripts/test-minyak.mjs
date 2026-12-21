@@ -36,7 +36,7 @@ async function run(job,mate,mode,order,tactic) {
   const queue=[]
   const reply=choice=>new Promise(resolve=>queue.push({at:s.time+3,resolve,choice}))
   let requests=0,hits=0,oil=false,frenzy=0,linked=false,cooperated=false
-  const director=order && bossDirector(()=>reply(order[requests++]))
+  const director=order && bossDirector(()=>reply(order[requests++ % order.length]))
   const companion=tactic!==undefined && allyDirector(1,()=>reply(tactic))
   const pets=companion ? [s.player,s.partner].map((p,seat)=>
     petDirector(seat,petLedger(p.job,p.job),()=>reply(order[seat]))) : []
@@ -80,7 +80,7 @@ for(const duo of [false,true]) for(const mode of modes) for(const plans of [[nul
     地面留油:count(r=>r.oil),狂暴起手:count(r=>r.frenzy>0),三段起手:count(r=>r.frenzy===3),
   })
 }
-console.log('覆盖 4 种携 AI 搭配与 16 种双人组合。仅模拟首领两次选招的 9 种回答顺序，延迟 3 秒，每局上限 95 秒。')
+console.log('覆盖 4 种携 AI 搭配与 16 种双人组合。按 9 种双招回答顺序循环模拟首领选招，延迟 3 秒，每局上限 95 秒。')
 console.table(report)
 
 const team=[]

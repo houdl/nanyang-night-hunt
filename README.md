@@ -103,6 +103,7 @@ npm run dev
 | `npm run build` | 检查 TypeScript 类型，生成网页和离线预览 |
 | `npm run test:performance` | 构建后复核[首屏体积与离线包](docs/02-architecture.md#加载与性能验收) |
 | `npm run bench:rooms -- 100` | 本机模拟 100 个双人房间，比较广播编码次数和服务器单步耗时，不调用外部模型 |
+| `npm run bench:boss` | 离线模拟四关首领在不同回复延迟下的[常规选招](docs/11-pets.md#首领多久选一次招)，对照请求、收到的建议和实际起手次数 |
 | `npm run preview` | 在本机预览构建产物 |
 | `npm start` | 用 Node 启动已构建的网页、双人房间和战术接口，默认监听 `0.0.0.0:3000` |
 
