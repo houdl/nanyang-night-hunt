@@ -1,6 +1,6 @@
 import type { BattleInput } from '../game/combat'
 
-type Skill = Exclude<keyof BattleInput, 'x' | 'z'>
+type Skill = 'attack' | 'dodge' | 'counter' | 'dash' | 'interact'
 const skills: Record<string, Skill> = {
   KeyJ: 'attack', Space: 'dodge', KeyQ: 'counter', KeyE: 'dash',
 }
@@ -8,7 +8,8 @@ const moveKeys = ['KeyA', 'KeyD', 'KeyW', 'KeyS']
 const turnKeys = ['ArrowLeft', 'ArrowRight']
 
 // 按键和触摸共用一次性技能队列，避免低帧率下漏掉快速点击。
-export function controls(root: HTMLElement, pause: () => void, interactable=false, onPress?:(skill:Skill)=>void) {
+export function controls(root: HTMLElement, pause: () => void, interactable=false,
+  onPress?:(skill:Skill)=>void, onMove?:()=>void) {
   const bindings: Record<string, Skill> = interactable ? { ...skills, KeyF:'interact' } : skills
   const abort = new AbortController()
   const opts = { signal: abort.signal }
@@ -43,11 +44,14 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
     }
     if (!enabled() || !(bindings[e.code] || moveKeys.includes(e.code) || turnKeys.includes(e.code))) return
     e.preventDefault()
-    if (e.repeat) return
+    if (e.repeat || (moveKeys.includes(e.code) && keys.has(e.code))) return
     keys.add(e.code)
     if (bindings[e.code]) press(bindings[e.code])
+    else if (moveKeys.includes(e.code)) onMove?.()
   }, opts)
-  window.addEventListener('keyup', e => keys.delete(e.code), opts)
+  window.addEventListener('keyup', e => {
+    if (keys.delete(e.code) && moveKeys.includes(e.code)) onMove?.()
+  }, opts)
   field.addEventListener('contextmenu', e => e.preventDefault(), opts)
   // Mac 触控板左右双指滑动，保留浏览器的捏合缩放。
   field.addEventListener('wheel', e => {
@@ -92,9 +96,12 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
     const z = e.clientY - box.top - box.height/2
     const radius = box.width * .36
     const scale = Math.max(radius, Math.hypot(x,z))
+    const moving = !!(sx || sz)
     sx = x/scale
     sz = z/scale
     knob.style.transform = `translate(${sx*radius}px,${sz*radius}px)`
+    // 摇杆可能从正中心起拖。只在开始和停下时抢发，滑动期间按正常帧率采样。
+    if (moving !== !!(sx || sz)) onMove?.()
   }
   stick.addEventListener('pointerdown', e => {
     if (joy !== undefined || !enabled()) return
@@ -108,17 +115,22 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
     if (orbit?.id === e.pointerId) orbit = undefined
     if (joy === e.pointerId) {
       joy = undefined
+      const moving = sx || sz
       sx = sz = 0
       knob.style.transform = ''
+      if (moving) onMove?.()
     }
   }, opts)
 
-  function read(queueAttack = false): BattleInput {
+  function direction() {
     const x = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + sx
     const z = Number(keys.has('KeyS')) - Number(keys.has('KeyW')) + sz
     const c = Math.cos(yaw), s = Math.sin(yaw)
+    return {x: x*c + z*s, z: z*c - x*s}
+  }
+  function read(queueAttack = false): BattleInput {
     const input = {
-      x: x*c + z*s, z: z*c - x*s,
+      ...direction(),
       attack: attacks.size > 0 || keys.has('KeyJ') || pending.has('attack'),
       dodge: pending.has('dodge'), counter: pending.has('counter'), dash: pending.has('dash'),
       ...(interactable ? {interact:pending.has('interact')} : {}),
@@ -157,7 +169,7 @@ export function controls(root: HTMLElement, pause: () => void, interactable=fals
     yaw += direction * Math.min(dt*1.64, turn*(1-Math.exp(-dt*7)))
   }
   return {
-    read, reset, turn, frameMelee,
+    read, direction, reset, turn, frameMelee,
     get pending() { return pending.size > 0 },
     get yaw() { return yaw },
     recenter() { yaw = manualTime = 0 },

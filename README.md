@@ -110,6 +110,10 @@ npm run dev
 
 **断网演示** 可在构建后直接双击 `dist/standalone.html` 试玩单人模式。该文件内嵌脚本、样式和图标，无需启动服务。请勿直接双击源码目录的 `index.html`。构建产物不会提交到仓库。
 
+## 独立 Ubuntu 服务器试跑
+
+已有 SSH 权限时可在 Mac 上执行[独立部署与双人测速](docs/15-ubuntu.md)。脚本使用当前提交的 Dockerfile，构建成功后单独传送本机 `.env` 中的三项模型配置。可与原有 Coolify 站点并行测试。
+
 ## 部署到 Coolify
 
 使用仓库根目录的 [Dockerfile](Dockerfile)。网页、`/coop` WebSocket 和 `/api/*` 共用一个端口。房间保存在进程内存里，运行 **1 个实例**，重启或重新部署会结束当前对局。无需数据库或持久卷。

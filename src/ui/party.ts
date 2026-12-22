@@ -18,7 +18,7 @@ type Packet =
   | {type:'host', origin:string|null}
   | ({type:'seat'} & Ticket)
   | ({type:'room'} & Room)
-  | {type:'frame', round:number, state:Battle, tactics?:Party['tactics']}
+  | {type:'frame', round:number, state:Battle, ack?:[number,number], tactics?:Party['tactics']}
   | {type:'hint', round:number, id:number, choice?:number}
   | {type:'usage', round:number, meter:AgentUsage}
   | {type:'closed'|'error', message:string}
@@ -232,7 +232,10 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
         get rttMs() { return party === this && this.online ? connection.rttMs : undefined },
         send(type,input) {
           if (!party?.online) return
-          connection.send({type,round:party.room.round,...(input?{seq:++seq,input}:{})})
+          const round=party.room.round
+          if (type==='input' && input) {
+            if (connection.send({type,round,seq:seq+1,input})) return ++seq
+          } else connection.send({type,round})
         },
       }
       party.online = true
@@ -245,7 +248,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     if (msg.type!=='frame' || !party || msg.round!==party.room.round) return
     if(msg.tactics)party.tactics=msg.tactics
     const state = fromMySeat(msg.state,party.seat)
-    if (inBattle) return party.update?.(state)
+    if (inBattle) return party.update?.(state,msg.ack?.[party.seat])
     dialog.close()
     try {
       inBattle = true

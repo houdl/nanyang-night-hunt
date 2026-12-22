@@ -1,25 +1,109 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { controls } from '../src/ui/controls.ts'
+import { duoInput } from '../src/ui/duoInput.ts'
+import { duoTiming } from '../src/ui/duoTiming.ts'
 import { createBattle, stepBattle } from '../src/game/combat.ts'
 
 // 最小化模拟浏览器事件，键盘输入直接接入实际战斗循环。
-function setup(t,alley=false) {
+function setup(t,alley=false,onMove,onPress) {
   globalThis.window = new EventTarget()
   const field = new EventTarget()
   const hud = { inert: false }
-  const stick = Object.assign(new EventTarget(), { querySelector: () => ({ style: {} }) })
+  const stick = Object.assign(new EventTarget(), {
+    querySelector: () => ({ style: {} }), setPointerCapture(){},
+    getBoundingClientRect: () => ({width:100,height:100,left:0,top:0}),
+  })
   const root = Object.assign(new EventTarget(), {
     querySelector: selector => ({ canvas: field, '#stick': stick, '#hud': hud })[selector],
     querySelectorAll: () => [],
   })
-  const pad = controls(root, () => { hud.inert = !hud.inert; pad.reset() }, alley)
+  const pad = controls(root, () => { hud.inert = !hud.inert; pad.reset() }, alley,onPress,onMove)
   t.after(() => { pad.dispose(); delete globalThis.window })
   const key = (code, type='keydown', extra={}) => window.dispatchEvent(
     Object.assign(new Event(type, {cancelable:true}), {code, ...extra}))
   const tap = code => { key(code); key(code,'keyup') }
-  return {pad, key, tap, field}
+  return {pad, key, tap, field, stick, root}
 }
+
+test('预测读取当前世界方向不会吃掉技能，变向只在真实的按下和松开时通知',t=>{
+  const changes=[]
+  const {pad,key,tap}=setup(t,true,()=>changes.push(pad.direction()))
+  key('ArrowLeft')
+  pad.turn(.2)
+  key('ArrowLeft','keyup')
+  key('KeyW')
+  key('KeyW','keydown',{repeat:true})
+  key('KeyD')
+  key('KeyW','keyup')
+  key('KeyW','keyup')
+  tap('Space')
+  tap('KeyF')
+  const before=pad.direction()
+  assert.deepEqual(before,changes[2])
+  assert.ok(before.x>0 && before.z<0 && pad.pending)
+  const {x,z,dodge,interact}=pad.read()
+  assert.deepEqual({x,z},before)
+  assert.ok(dodge && interact && !pad.pending)
+  key('KeyD','keyup')
+  assert.equal(changes.length,4)
+  assert.equal(Math.hypot(changes[3].x,changes[3].z),0)
+})
+
+test('摇杆从中心起拖、松开时立即通知，连续滑动和其他手指松开不抢发',t=>{
+  const changes=[]
+  const {pad,root,stick}=setup(t,false,()=>changes.push(pad.direction()))
+  const touch=(type,x,pointerId=1)=>(type==='lostpointercapture'?root:stick).dispatchEvent(
+    Object.assign(new Event(type),{pointerId,clientX:x,clientY:50}))
+  touch('pointerdown',50)
+  touch('pointermove',68)
+  for(let x=69;x<=86;x++)touch('pointermove',x)
+  touch('lostpointercapture',86,2)
+  assert.equal(pad.direction().x,1)
+  touch('lostpointercapture',86)
+  touch('pointerdown',14)
+  touch('lostpointercapture',14)
+  assert.deepEqual(changes.map(d=>d.x),[.5,0,-1,0])
+})
+
+test('两次绘制之间起步、方向闪避、松手均立即送达，后续不重复发技能',t=>{
+  let now=0
+  const sent=[]
+  const {pad,key,tap}=setup(t,false,()=>sender.flush(now,true,true),()=>sender.flush(now,true))
+  const sender=duoInput(duoTiming(),pad,input=>sent.push([now,input.x,input.dodge]))
+  sender.flush(now,true)
+  now=1
+  key('KeyD')
+  now=2
+  tap('Space')
+  now=3
+  key('KeyD','keyup')
+  assert.deepEqual(sent,[[1,1,false],[2,1,true],[3,0,false]])
+  for(let i=1;i<=60;i++)sender.flush(now=i*1000/60,true)
+  assert.equal(sent.length,30)
+  assert.ok(sent.slice(3).every(([,x,dodge])=>!x&&!dodge))
+})
+
+test('极短时间反复变向只保留最新方向，暂停与断线清空待发送状态',()=>{
+  const sent=[]
+  let x=0
+  const sender=duoInput(duoTiming(),{pending:false,read:()=>({x})},input=>sent.push(input.x))
+  for(let ms=0;ms<1000;ms++) {
+    x=ms%2?1:-1
+    sender.flush(ms,true,true)
+    assert.ok(sent.length<=Math.floor(ms*.03)+2)
+  }
+  x=0
+  sender.flush(1000,true,true)
+  assert.equal(sent.at(-1),0)
+  const count=sent.length
+  sender.flush(1001,false,true)
+  sender.flush(9000,true)
+  assert.equal(sent.length,count)
+  x=-1
+  sender.flush(9001,true,true)
+  assert.equal(sent.at(-1),-1)
+})
 
 test('第二关 F 拉绳只触发一次，暂停清除待处理的操作', t => {
   const {pad,key,tap} = setup(t,true)

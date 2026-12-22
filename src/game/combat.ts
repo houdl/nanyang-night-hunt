@@ -102,6 +102,7 @@ export type Shade = Point & {
 }
 export type BattleInput = Point & {
   attack: boolean, dodge: boolean, counter: boolean, dash: boolean
+  dodgeDirection?: Point
   interact?: boolean
 }
 export type Strike = 'light' | 'heavy'
@@ -483,7 +484,8 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
   const target = aim(state,p)
   const facing = heading(p,dragonHidden(state)?mirrorTarget(state,p):target)
   if (input.dodge && !p.dodgeCd) {
-    p.yaw = moving ? Math.atan2(input.x, input.z) : facing + Math.PI / 2
+    const {x,z} = input.dodgeDirection ?? input
+    p.yaw = x || z ? Math.atan2(x,z) : facing + Math.PI / 2
     p.dodgeCd = RULES.dodgeCd
     pose(p, 'dodge', RULES.dodgeTime)
     return
@@ -544,6 +546,11 @@ function moveSpeed(p:Player,b:Boss) {
   return RULES.speed*(p.job==='pendekar' ? 1 : p.job==='ranger' ? .82 : .7)
 }
 
+function walk(state:Battle,p:Player,b:Boss,input:Point,dt:number) {
+  const speed=moveSpeed(p,b)*(inOil(state,p) ? ALLEY.oilSpeed : 1)
+  move(p,Math.atan2(input.x,input.z),Math.min(1,Math.hypot(input.x,input.z))*speed*dt)
+}
+
 function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) {
   const b = aim(state, p)
   const previous = p.progress
@@ -553,11 +560,7 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
     return
   }
   if (p.action === 'hurt') return
-  if (p.action === 'run' || p.action === 'attack') {
-    const strength = boundByThread(state,p)?0:Math.min(1, Math.hypot(input.x, input.z))
-    const speed = moveSpeed(p,b) * (inOil(state,p) ? ALLEY.oilSpeed : 1)
-    move(p, Math.atan2(input.x, input.z), strength * speed * dt)
-  }
+  if ((p.action === 'run' || p.action === 'attack') && !boundByThread(state,p)) walk(state,p,b,input,dt)
   const anchor=p.action==='attack'?hauntFocus(state,p):undefined
   const focus=anchor ?? (dragonHidden(state)?mirrorTarget(state,p):b)
   p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p,focus)
@@ -1915,12 +1918,50 @@ function separate(a: Point, b: Point, split = false) {
   return overlap > 1e-6
 }
 
-function resolvePositions(state: Battle, enemies: Boss[]) {
-  const { player, partner } = state
+function blocksPlayer(state:Battle,b:Boss) {
   // 分身不能通过碰撞暴露真身，悬空投影和发光龙鳞也不阻挡玩家。
   const airborne=!!state.stilts?.cast || dragonHidden(state) || state.lake?.move==='doom' || state.lake?.move==='coil'
+  return !airborne && b.hp && (state.lake || b.action !== 'pounce' || (isAreaSkill(b.skill) && b.skill !== 'slam'))
+}
+
+// 只推进本人的显示副本。碰到其他实体时不移动对方，也不执行战斗结算。
+export function previewMovement(state:Battle,p:Player,input:Point,dodge:boolean,dt:number) {
+  const b=p.targetBoss===1 && state.twin ? state.twin : state.boss
+  const moving=!!(input.x || input.z)
+  const yaw=Math.atan2(input.x,input.z)
+  if(dodge && !p.dodgeCd && p.action!=='dodge') {
+    p.yaw=moving ? yaw : heading(p,dragonHidden(state)?mirrorTarget(state,p):b)+Math.PI/2
+    pose(p,'dodge',RULES.dodgeTime)
+    p.dodgeCd=RULES.dodgeCd
+  }
+  if(p.action==='dodge') {
+    const before=p.progress
+    const step=Math.min(dt,(1-before)*p.duration)
+    advance(p,step)
+    move(p,p.yaw,RULES.dodgeDistance*(p.progress-before))
+    if(p.progress<1 || dt<=step)return
+    dt-=step
+    pose(p,'idle')
+  }
+  if(p.action!=='attack') {
+    p.action=moving?'run':'idle'
+    if(moving)p.yaw=yaw
+  }
+  if(!moving || !dt)return
+  walk(state,p,b,input,dt)
+  const stopAt=(other:Point)=>{
+    const overlap=RULES.playerSpacing-distance(p,other)
+    if(overlap>0)move(p,heading(other,p),overlap)
+  }
+  if(blocksPlayer(state,state.boss))stopAt(state.boss)
+  if(state.twin && blocksPlayer(state,state.twin))stopAt(state.twin)
+  if(state.partner?.hp)stopAt(state.partner)
+}
+
+function resolvePositions(state: Battle, enemies: Boss[]) {
+  const { player, partner } = state
   // 四人挤在一起时，推开一对可能又撞上另一对；只在有重叠时继续修正。
-  const solid = airborne ? [] : enemies.filter(b => b.hp && (state.lake || b.action !== 'pounce' || (isAreaSkill(b.skill) && b.skill !== 'slam')))
+  const solid = enemies.filter(b => blocksPlayer(state,b))
   for (let pass = 0; pass < (state.twin ? 6 : 1); pass++) {
     let moved = false
     for (let i = 0; i < solid.length; i++) {

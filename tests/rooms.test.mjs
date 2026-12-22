@@ -49,6 +49,78 @@ function session(orderPet, planner) {
 const framesOf = peer => peer.packets.filter(m => m.type === 'frame')
 const eventsOf = peer => framesOf(peer).flatMap(m => m.state.events)
 
+test('输入回执按房主、队友排列，断线前未消费的包不能获得确认，重连席位重新计数',()=>{
+  const {a,b,ready,peer,tick}=session()
+  ready()
+  const ack=()=>a.last('frame').ack
+  assert.deepEqual(ack(),[-1,-1])
+  a.input(4,{x:-1})
+  a.input(5,{})
+  a.input(6,{x:NaN})
+  b.input(17,{x:1})
+  b.input(16,{})
+  tick(3)
+  assert.deepEqual(ack(),[5,17])
+  assert.deepEqual(b.last('frame').ack,ack())
+  const {code,token}=b.seat
+  a.input(7,{x:1})
+  b.input(18,{attack:true})
+  b.disconnect()
+  assert.deepEqual(ack(),[5,17])
+  const back=peer()
+  back.command('resume',{code,token})
+  assert.deepEqual(ack(),[5,-1])
+  back.input(0,{x:1})
+  tick(3)
+  assert.deepEqual(ack(),[5,0])
+  assert.deepEqual(back.last('frame').ack,ack())
+  a.input(8,{x:-1})
+  tick(3)
+  assert.deepEqual(ack(),[8,0])
+})
+
+test('破阵慢动作连续发出同一模拟步时，回执只确认实际消费的序号',()=>{
+  const {a,b,ready,tick}=session()
+  ready()
+  let repeated=0
+  for(let seq=0;seq<18;seq++) {
+    const before=a.last('frame')
+    a.input(seq,{dash:seq===0})
+    b.input(seq+100,{})
+    tick(3)
+    const after=a.last('frame')
+    if(after.state.time===before.state.time) {
+      repeated++
+      assert.deepEqual(after.ack,before.ack)
+    } else assert.deepEqual(after.ack,[seq,seq+100])
+  }
+  assert.ok(repeated>0)
+})
+
+test('同一步松开或反向不改变闪避朝向，冷却中仍按最新方向移动',()=>{
+  const {a,b,ready,tick}=session()
+  ready()
+  const start=a.state.player.x
+  a.input(0,{x:-1,dodge:true,dodgeDirection:{x:1,z:0}})
+  a.input(1,{})
+  b.input(0,{x:1,dodge:true})
+  b.input(1,{x:-1})
+  tick(3)
+  assert.equal(a.state.player.action,'dodge')
+  assert.equal(a.state.player.yaw,-Math.PI/2)
+  assert.equal(b.state.partner.yaw,Math.PI/2)
+  assert.ok(a.state.player.x<start)
+  assert.deepEqual(a.last('frame').ack,[1,1])
+  tick(24)
+  const {player}=a.state
+  assert.ok(player.dodgeCd>0)
+  a.input(2,{x:-1,dodge:true})
+  a.input(3,{x:1})
+  tick(3)
+  assert.equal(a.state.player.action,'run')
+  assert.ok(a.state.player.x>player.x)
+})
+
 test('房间同步灵宠生命，断线重连保留受击状态，输入无法改写血量',()=>{
   const {a,b,ready,tick,peer}=session()
   ready({profession:'ranger'},{profession:'ranger'})
@@ -668,6 +740,7 @@ test('战败及时结算，只在双方同意后开启独立新一轮并跳过�
   assert.equal(a.room.phase, 'ready')
   assert.deepEqual(a.room.retry,[false,false])
   assert.equal(a.state.time, 0)
+  assert.deepEqual(a.last('frame').ack,[-1,-1])
   assert.equal(a.state.boss.hp, a.state.boss.maxHp)
   assert.equal(a.state.twin.hp, a.state.twin.maxHp)
   assert.deepEqual(a.state,b.state)

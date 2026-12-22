@@ -64,7 +64,8 @@ function snapshot(room) {
   const tactics=room.state.status==='playing' ? liveTactics(room.state,room.tactics) : undefined
   // 每个事件只随一份快照下发。即使慢动作期间没有模拟步，也不重复发送上帧的事件。
   broadcast(room, {
-    type: 'frame', round: room.round, state: { ...room.state, events: room.events },
+    type: 'frame', round: room.round, ack: room.seats.map(seat => seat.ack),
+    state: { ...room.state, events: room.events },
     ...(tactics && tactics!==room.tactics ? { tactics } : {}),
   })
   room.tactics=tactics
@@ -86,6 +87,10 @@ function queueInput(seat, { seq, input }, time, stage) {
   const length = Math.max(1, Math.hypot(x, z))
   seat.input.x = x / length
   seat.input.z = z / length
+  // 只从第一份按下闪避的有效包取方向。后续包仍可改变走位，不能改写这次闪避。
+  if (input.dodge && !seat.input.dodge) {
+    seat.input.dodgeDirection = { x:seat.input.x, z:seat.input.z }
+  }
   // 同一模拟步可能先收到按下再收到松开，短按仍须消费一次。
   for (const key of keys) seat.input[key] ||= input[key]
   const interact = stage!==1 && input.interact
@@ -157,7 +162,7 @@ function begin(room, time, nextStage=false) {
   room.events = []
   room.slowTicks = room.credit = room.ticks = 0
   for (const seat of room.seats) {
-    seat.seq = -1
+    seat.seq = seat.ack = -1
     seat.ready = seat.retry = seat.next = false
     clearInput(seat)
   }
@@ -182,9 +187,12 @@ function advance(room, time) {
     for (let i=0;i<2;i++) {
       const seat=seats[i]
       if (!seat.peer) continue
+      // 只确认实际推进过模拟的输入。慢动作空帧及断线清空的输入不能提前确认。
+      if (seat.inputAt !== -Infinity) seat.ack = seat.seq
       const input=inputs[i], action=(i===0 ? state.player : state.partner).action
       input.attack=seat.heldAttack || (input.attack && (action==='dash' || action==='castQ' || action==='castE'))
       input.dodge=input.counter=input.dash=input.interact=false
+      input.dodgeDirection=undefined
     }
     trackTour(state)
     if(room.pursuitDirector)room.pursuitDirector.observe(state)
@@ -271,7 +279,7 @@ export function createRooms({ now = Date.now, planner, orderPet=planner?.order, 
     seat.allyDirector?.suspend()
     seat.peer = peer
     seat.token = token()
-    seat.seq = -1
+    seat.seq = seat.ack = -1
     clearInput(seat)
     members.set(peer, { room, seat })
     room.activity = time

@@ -26,8 +26,8 @@ export type Party = {
   hint: (encounter:Encounter,signal:AbortSignal)=>Promise<number|undefined>
   usage?: (value:AgentUsage)=>void
   tactics?: import('./liveTactics').LiveTactics
-  send: (type: 'ready' | 'start' | 'retry' | 'next' | 'input', input?: BattleInput) => void
-  update?: (frame?: Battle) => void
+  send: (type: 'ready' | 'start' | 'retry' | 'next' | 'input', input?: BattleInput) => number | undefined
+  update?: (frame?: Battle, ack?: number) => void
   ended?: (reason: string) => void
 }
 

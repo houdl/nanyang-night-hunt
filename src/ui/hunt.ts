@@ -4,6 +4,7 @@ import { KITS, bosses, companionFor, createAlleyBattle, createStiltBattle, creat
 import type { Battle, BattleEvent, Player } from '../game/combat'
 import { duoTiming } from './duoTiming'
 import { duoInput } from './duoInput'
+import { movementPrediction } from './movementPrediction'
 import { performanceHud } from './performanceHud'
 import { comboDisplay } from './hitChain'
 import type { Party } from '../game/duo'
@@ -138,7 +139,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     flushInput()
     const key=actionButton(skill)
     if(!key.hidden && !reduced)key.animate([{opacity:.55},{opacity:1}],{duration:130})
-  })
+  },party ? ()=>flushInput(true) : undefined)
   const skills=actionList(job,kit)
   const pauseSkills=byId('pause-skills')
   for (const {action,key,name,tip,icon,cost,cd} of skills) {
@@ -208,12 +209,16 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const lead = actionButton(tips.melee?'dash':'attack')
   let phase: 'intro'|'ready'|'active'|'ending'|'settled' = reduced || (party && party.room.phase!=='intro') ? 'ready' : 'intro'
   const timing=duoTiming()
-  const inputs=party && duoInput(timing,controller,input=>party.send('input',input))
-  function flushInput() {
+  const prediction=party && movementPrediction()
+  const inputs=party && duoInput(timing,controller,input=>{
+    const seq=party.send('input',input)
+    if(seq!==undefined)prediction?.sent(seq,input,performance.now())
+  })
+  function flushInput(moved=false) {
     if(!party || !inputs)return
     const enabled=!paused && !closed && online() && state.player.hp>0 &&
       (party.room.phase==='ready'||party.room.phase==='active')
-    inputs.flush(performance.now(),enabled)
+    inputs.flush(performance.now(),enabled,moved)
   }
   let round=party?.room.round, closed='', disconnected=false
   const sync=byId('sync-status')
@@ -679,6 +684,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     sound.menu(true)
     cancelAnimationFrame(frame)
     dialog(true)
+    prediction?.reset()
     if (party && online()) party.send('input',controller.read())
   }
   function restart(next: Battle) {
@@ -690,6 +696,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if(!party)startTourStage(next,state)
     state=next
     timing.reset()
+    prediction?.reset()
+    prediction?.receive(next,-1,performance.now())
     if(party)timing.receive(next,performance.now())
     best=null
     slowUntil=lag=elapsed=until=reachUntil=0
@@ -714,6 +722,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if (!party && !paused && phase==='active') togglePause()
     else {
       controller.reset()
+      inputs?.reset()
+      prediction?.reset()
       if (party && online()) party.send('input',controller.read())
     }
   }
@@ -790,6 +800,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     // 断线和恢复时都清掉积攒的按键，重连首包直接回到服务器的位置。
     if (!online() || disconnected) {
       combo.reset()
+      prediction?.reset()
       controller.reset()
       timing.reset()
       inputs?.reset()
@@ -828,7 +839,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if(finale)root.classList.add('finale')
     if(finishing)root.classList.add('finishing')
   }
-  function receive(next?:Battle) {
+  function receive(next?:Battle,ack?:number) {
     if (!party) return
     if (!next) { updateParty(); return }
     if (duo && ((stage===1 && next.alley) || (alley && next.stilts) || (stilts && next.lake))) {
@@ -844,7 +855,9 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       return
     }
     monitor.packet()
-    timing.receive(next,performance.now())
+    const receivedAt=performance.now()
+    timing.receive(next,receivedAt)
+    if(!paused && online())prediction?.receive(next,ack,receivedAt)
     state=next
     trackProgress()
     meter=next.agentUsage??meter
@@ -920,14 +933,17 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         enterEnding()
       }
     }
+    let visual=party ? timing.visual(state,now) : state
+    if(prediction && online() && (party?.room.phase==='ready'||party?.room.phase==='active')) {
+      visual=prediction.visual(visual,controller.direction(),now,elapsed<slowUntil)
+    }
     if (phase==='active' && (!party || online())) {
-      const actor=state.player.hp ? state.player : state.partner ?? state.player
-      const partner=state.player.hp && state.partner?.hp ? state.partner : undefined
-      const target=bosses(state)[actor.targetBoss ?? 0]
+      const actor=visual.player.hp ? visual.player : visual.partner ?? visual.player
+      const partner=visual.player.hp && visual.partner?.hp ? visual.partner : undefined
+      const target=bosses(visual)[actor.targetBoss ?? 0]
       const mate=partner && {x:partner.x-target.x,z:partner.z-target.z}
       if(state.lake?.move!=='mirror')controller.frameMelee(actor.x-target.x,actor.z-target.z,dt,mate)
     }
-    const visual=party ? timing.visual(state,now) : state
     arena.draw(visual,controller.yaw,elapsed,dt,phase)
     combo.draw(state.time)
     monitor.frame(now,!!party && party.room.phase==='active' && online())
@@ -948,7 +964,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   if (party) {
     party.update=receive
     party.ended=endParty
-    receive(state)
+    receive(state,-1)
   }
   loop(last)
   if(linked && stage===1)warmNext(stage)
