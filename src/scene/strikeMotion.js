@@ -82,16 +82,17 @@ export function bossReaction(model,reduced) {
     const m=node.material
     if (m?.emissive && !m.transparent && !surfaces.has(m)) surfaces.set(m,m.emissive.clone())
   })
-  let started=-Infinity, power=0, flash=false
+  let started=-Infinity, power=0, flash=false, deflection=0
   function restore() {
     if (!flash) return
     for (const [material,original] of surfaces) material.emissive.copy(original)
     flash=false
   }
-  function strike(impact,angle,time) {
+  function strike(impact,angle,time,liftJaw=false) {
     if (reduced || (time===started && power>=strength[impact])) return
     started=time
     power=strength[impact]
+    deflection=liftJaw ? .22 : model.head ? .082 : .14
     axis.set(Math.cos(angle),0,-Math.sin(angle))
   }
   function apply(time,alive) {
@@ -109,7 +110,7 @@ export function bossReaction(model,reduced) {
     }
     if (alive) {
       const recoil=power*smoothstep(age,0,.043)*(1-smoothstep(age,.043,.245))
-      pivot.rotateOnWorldAxis(axis, recoil*(model.head ? .082 : .14))
+      pivot.rotateOnWorldAxis(axis, recoil*deflection)
     }
   }
   function reset() { restore(); started=-Infinity }

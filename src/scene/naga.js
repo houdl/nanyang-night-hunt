@@ -4,6 +4,7 @@ import { nagaEffects } from './nagaEffects.js'
 import { coilPose, nagaMyth } from './nagaMyth.js'
 import { createNagaHead, carve, gold, teal, emerald, deep, mint, coral } from './nagaHead.js'
 import { revealHunters } from './apparitionEffects.js'
+import { RULES } from '../game/rules.ts'
 export { createNagaHead, revealHunters }
 
 const {sin,cos,PI}=Math
@@ -173,6 +174,19 @@ export function createNaga(root,reduced=false,seat=0) {
   const reveal=revealHunters(actor)
   const myth=nagaMyth(root,head,revealHunters,reduced)
   const effects=nagaEffects(root,head,reduced,seat)
+  const scale=root.getObjectByName('nagaWeakScale'),projection=root.getObjectByName('nagaProjection')
+  const edge=new T.Vector3()
+  // 在下颌的局部空间取迎向猎人的金色边缘，随张嘴、侧转和受击一起移动。
+  function jawPoint(player,out) {
+    const yaw=Math.atan2(player.x-actor.position.x,player.z-actor.position.z)-head.rotation.y
+    const angle=Math.atan2(sin(yaw)/.802,cos(yaw)/1.084)
+    return jaw.localToWorld(out.set(.76*sin(angle),-.33,.782+1.02*cos(angle)))
+  }
+  function bladeTarget(player,out) {
+    if(scale.visible)return out.copy(scale.position)
+    if(projection.visible)return out.copy(projection.position)
+    return jawPoint(player,out)
+  }
   let hp=0,lastHit=-10,death
   function update(b,time,state,pose) {
     const combined=state.status==='won' && state.lake.combined
@@ -199,6 +213,12 @@ export function createNaga(root,reduced=false,seat=0) {
     const recoil=combined?smoothstep(age,0,.51)*(1-smoothstep(age,.54,1.26)):0
     const rest=combined?.62:0
     const breath=move==='breath'
+    // 剑客接近时压低下颌。逆鳞、分身、腾空及合击各有独立目标和演出。
+    const range=p=>p?.hp && p.job==='pendekar'?Math.hypot(p.x-b.x,p.z-b.z):Infinity
+    const near=range(state.partner)<range(state.player)?state.partner:state.player
+    const gap=range(near)
+    const close=pose || combined || coil || mirror || move==='doom' ? 0 :
+      (1-smoothstep(gap,RULES.attackRange,4.6))*(1-smoothstep(age,.04,.55))
     const roar=pose ? sin(pose.descent*PI) : Math.max(breath && releasing ? 1 : launch,charge*.83,rest,recoil)
     const aim=move?(releasing?1-smoothstep(p,.45,1):smoothstep(wind,0,.47)):0
     const turn=clamp(Math.atan2(b.targetX-b.x,b.targetZ-b.z),-1.06,1.06)
@@ -225,10 +245,24 @@ export function createNaga(root,reduced=false,seat=0) {
     head.position.z*=1-mirror
     head.position.y-=.47*mirror
     head.scale.setScalar(1-.17*mirror)
-    head.rotation.set(.029+.057*sin(t*1.3)-.13*charge-.11*hit-.49*recoil+.58*fall+
-      (breath?.32:0)+.61*hover+.21*mirror+(coil?.amount??0)*.28,target,
+    if(close)head.position.y=lerp(head.position.y,(breath?3.36:2.94)+.06*cos(t*1.82)+.22*roar,close)
+    const pitch=.029+.057*sin(t*1.3)-.13*charge+(breath?.32:0)
+    head.rotation.set(lerp(pitch,breath?.30:.12,close)-.11*hit*(1-close)-.49*recoil+.58*fall+
+      .61*hover+.21*mirror+(coil?.amount??0)*.28,target,
       .075*sin(2*t)+.079*hit-.71*fall,'YXZ')
     jaw.rotation.x=.137+.061*cos(t*2.54)+(breath||pose||hover ? .359 : .194)*roar+.109*hit
+    // 刀抬得越高，水平伸出的距离越短。用颈部前探或后收来补偿，避免踏影后穿脸。
+    // 龙息保留原本的扇形瞄准线，猎人穿过中心时逐渐松开跟随。
+    if(close && !breath){
+      head.position.x=lerp(head.position.x,-.94*sin(target),close)
+      head.position.z=lerp(head.position.z,-.94*cos(target),close)
+      jawPoint(near,edge)
+      const reach=clamp(1.32-.4*(edge.y-1.65),1,1.35)
+      const step=clamp(Math.hypot(near.x-edge.x,near.z-edge.z)-reach,-.82,.59)
+      const shift=close*step/Math.max(gap,1)
+      head.position.x+=(near.x-b.x)*shift
+      head.position.z+=(near.z-b.z)*shift
+    }
     whiskers.forEach((w,i)=>w.rotation.set(.139*sin(t*3.2+i)-.28*roar,.19*sin(t*2.5+i),.111*sin(t*2.2+i)))
     eyes.color.setHex(b.enraged?0xff502b:0xffdf4f).multiplyScalar(1.37+roar)
     gaze.material.uniforms.power.value=(.36+.44*roar)*(1-fall)
@@ -248,5 +282,5 @@ export function createNaga(root,reduced=false,seat=0) {
     myth(state,move,t,roar,coil)
     effects(state,time,pose)
   }
-  return {actor,update,head}
+  return {actor,update,head,bladeTarget}
 }

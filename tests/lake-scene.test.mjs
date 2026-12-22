@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PerspectiveCamera,Scene,Vector3 } from 'three'
+import { Line3,Matrix4,PerspectiveCamera,Scene,Triangle,Vector3 } from 'three'
 import { appearance,defaultCharacter } from '../src/game/character.ts'
-import { createLakeBattle,LAKE,allyInput,stepDuoBattle } from '../src/game/combat.ts'
+import { createLakeBattle,LAKE,allyInput,stepBattle,stepDuoBattle } from '../src/game/combat.ts'
 import { coilRadius,trackDragonCast } from '../src/game/lake.ts'
 import { fromMySeat } from '../src/game/duo.ts'
 import { createBattleView } from '../src/scene/arena.js'
@@ -12,11 +12,11 @@ import { preloadStage } from '../src/scene/stageAssets.js'
 
 await preloadStage(4)
 
-function setup(t,reduced=false) {
+function setup(t,reduced=false,solo=false) {
   const scene=new Scene(),camera=new PerspectiveCamera(52,16/9,.08,140)
   const look=appearance(defaultCharacter)
-  const view=createBattleView(scene,camera,look,look,reduced,false,0,false,true)
-  const state=createLakeBattle()
+  const view=createBattleView(scene,camera,look,solo?undefined:look,reduced,false,0,false,true)
+  const state=solo?createLakeBattle('pendekar',null):createLakeBattle()
   function draw(time,phase='active',yaw=0){
     view.update(state,yaw,time,1/60,phase)
     scene.updateMatrixWorld()
@@ -25,6 +25,84 @@ function setup(t,reduced=false) {
   t.after(()=>disposeModel(scene))
   return {state,camera,view,draw,get:name=>scene.getObjectByName(name)}
 }
+
+// 从渲染缓冲读取真正画出来的刀光和闪光，避免只测数值上已扣血。
+function contact(get,trail='swordTrail') {
+  const points=get(trail).geometry.attributes.position
+  const blade=new Line3(new Vector3().fromBufferAttribute(points,0),new Vector3().fromBufferAttribute(points,1))
+  const m=new Matrix4()
+  get('impactRays').getMatrixAt(0,m)
+  const hit=new Vector3().setFromMatrixPosition(m)
+  const jaw=get('nagaJaw').children[0],tri=new Triangle(),near=new Vector3()
+  const local=jaw.worldToLocal(hit.clone())
+  const positions=jaw.geometry.attributes.position
+  let gap=Infinity
+  for(let i=0;i<positions.count;i+=3) {
+    tri.setFromAttributeAndIndices(positions,i,i+1,i+2)
+    gap=Math.min(gap,tri.closestPointToPoint(local,near).distanceTo(local))
+  }
+  return {hit,gap,miss:blade.closestPointToPoint(hit,true,near).distanceTo(hit)}
+}
+
+test('剑客在追击停止距离及射程边缘连斩，三刀的火花均贴着刀光和龙颚',t=>{
+  const {state:s,view,draw,get}=setup(t,false,true)
+  for(const [dx,dz] of [[0,2.2],[0,2.45],[2.45,0],[-2.2,0],[0,-2.2],[0,1.25],[0,2.46]]){
+    view.reset()
+    Object.assign(s,createLakeBattle('pendekar',null))
+    Object.assign(s.boss,{action:'recover',duration:4})
+    Object.assign(s.player,{x:s.boss.x+dx,z:s.boss.z+dz})
+    const hits=[]
+    for(let i=1;i<=80 && hits.length<3;i++){
+      stepBattle(s,{attack:true,x:0,z:0,counter:false,dash:false,dodge:false},1/60)
+      for(const e of s.events)view.event(e,s,i/60)
+      draw(i/60)
+      if(!s.events.some(e=>e.type==='hit' && e.impact))continue
+      const {gap,miss}=contact(get)
+      hits.push(s.player.combo)
+      assert.ok(gap<.08 && miss<.20,JSON.stringify({dx,dz,hits,gap,miss}))
+    }
+    const distance=Math.hypot(dx,dz)
+    assert.deepEqual(hits,distance<=2.45?[1,2,3]:[])
+    if(distance>2.45)assert.equal(get('impactRays').visible,false)
+  }
+})
+
+test('队友持剑与本机踏影使用各自的命中姿势，重试不保留待画的火花',t=>{
+  const {state:s,view,draw,get}=setup(t)
+  const hit={type:'hit',target:'boss',impact:'heavy',amount:24}
+  for(const seat of [0,1]){
+    view.reset()
+    const [p,other]=seat?[s.partner,s.player]:[s.player,s.partner]
+    Object.assign(other,{x:4,z:4,action:'idle'})
+    Object.assign(p,{x:0,z:s.boss.z+(seat?2.2:1.25),yaw:Math.PI,action:seat?'attack':'dash',combo:3,progress:.49})
+    const before=structuredClone(s)
+    view.event({...hit,seat},s,1)
+    draw(1)
+    const {gap,miss}=contact(get,seat?'partnerTrail':'swordTrail')
+    assert.ok(gap<.08 && miss<.22,JSON.stringify({seat,gap,miss}))
+    assert.deepEqual(s,before)
+    const tilt=get('nagaSkull').rotation.x
+    draw(1.044)
+    assert.ok(get('nagaSkull').rotation.x<tilt-.1)
+    view.event({...hit,seat},s,2)
+    view.reset()
+    draw(0)
+    assert.equal(get('impactRays').visible,false)
+  }
+})
+
+test('盘龙和灭世的剑击打在逆鳞及地面龙珠投影，不能飞到远处的龙头',t=>{
+  const {state:s,view,draw,get}=setup(t,false,true)
+  for(const [move,name] of [['coil','nagaWeakScale'],['doom','nagaProjection']]){
+    Object.assign(s.lake,{move,phase:'rage',goal:100,meter:12,coilAngle:1.3})
+    Object.assign(s.boss,{action:'windup',progress:.57})
+    trackDragonCast(s,11)
+    Object.assign(s.player,{x:s.boss.x,z:s.boss.z+1.7,yaw:Math.PI,action:'attack',combo:1,progress:.4})
+    view.event({type:'hit',target:'boss',impact:'light',amount:10},s,1)
+    draw(1)
+    assert.ok(contact(get).hit.distanceTo(get(name).position)<1e-5)
+  }
+})
 
 test('巨龙从湖底登场，颈背、下颌与龙须独立动画。固定批次数，特效和圆台高度分离',t=>{
   const {draw,get}=setup(t)

@@ -322,6 +322,26 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
   const renderShades = !alley && !stilts && !lake && shadeActors(scene,reduced,createShade)
   const sword = (appearance.job ?? 'pendekar')==='pendekar' ? team : null
   const allySword = (partnerOutfit?.job ?? 'pendekar')==='pendekar' ? other : null
+  // 命中事件先于这一帧的骨骼更新到达。等龙和剑一起摆好姿势再点亮火花。
+  const bladeHits=[]
+  const contact=new T.Vector3()
+  function drawHunter(model,player,time,pose,seat) {
+    model.hero.position.set(player.x,0,player.z)
+    model.hero.rotation.y=player.yaw
+    if(pose && player.hp)return model.update({...player,action:'draw',progress:pose.draw},time)
+    let height
+    const hit=bladeHits[seat]
+    if(lake && player.job==='pendekar'){
+      const cutting=player.action==='attack'||player.action==='counter'||player.action==='dash'
+      if(cutting || hit)height=enemies[0].bladeTarget(player,contact).y
+      if(hit){
+        // 低帧率下也显示判定瞬间的刀锋；只改变绘制姿势，不回退战斗进度。
+        if(cutting)player={...player,progress:.4}
+        fx.strike(contact,player.job,hit.impact,undefined,hit.angle)
+      }
+    }
+    model.update(seat ? player : strikes.pose(player,time),time,height)
+  }
   const magic = enchantments(scene,sword,allySword,reduced,enemies,alley)
   const spells = (!sword || (other && !allySword)) && createProfessionEffects(scene,team,other,reduced,jumpHeight)
   let previousTime=0,departedAt,finaleAt
@@ -427,10 +447,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(departed)departedAt??=time
     else departedAt=undefined
     const vanish=departed ? T.MathUtils.smoothstep(time-departedAt,0,.55) : 0
-    team.hero.position.set(p.x,0,p.z)
-    team.hero.rotation.y=p.yaw
     const idle=phase==='ready' || state.shades.length>0
-    team.update(pose && p.hp ? {...p,action:'draw',progress:pose.draw} : strikes.pose(p,time),time)
     if (pose && (alley || stilts || lake)) pose.altitude=0
     const live=[]
     for(const enemy of enemies){
@@ -470,12 +487,10 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
         else oil.reset()
       }
     }
+    drawHunter(team,p,time,pose,0)
     if (other) other.hero.visible=!!ally
-    if (ally) {
-      other.hero.position.set(ally.x,0,ally.z)
-      other.hero.rotation.y=ally.yaw
-      other.update(pose && ally.hp ? {...ally,action:'draw',progress:pose.draw} : ally,time)
-    }
+    if (ally) drawHunter(other,ally,time,pose,1)
+    bladeHits.length=0
     // 自己倒地后跟随存活的同伴，双方都倒地则保留本机视角。
     const survivor=ally?.hp>0 ? ally : null
     const focus=p.hp<=0 && survivor ? survivor : p
@@ -614,8 +629,10 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       const height=stilts ? 1.85 : lake ? 2.22 : .98+jumpHeight(boss,enemy.oil)
       if(e.impact && actor) {
         const angle=Math.atan2(-dx,-dz)
-        enemy.reaction.strike(e.impact,angle,time)
-        fx.strike({...point,y:height},actor.job,e.impact,spellColor[ability],angle)
+        const melee=lake && actor.job==='pendekar'
+        enemy.reaction.strike(e.impact,angle,time,melee)
+        if(melee)bladeHits[seat]={impact:e.impact,angle}
+        else fx.strike({...point,y:height},actor.job,e.impact,spellColor[ability],angle)
       } else if(ability || e.petMove) {
         fx.burst({...point,y:height},'spell',e.petMove ? jade : spellColor[ability])
       } else fx.burst(point,'cut')
@@ -627,6 +644,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
     if(type==='guard')fx.burst(actor,type)
   }
   function reset(){
+    bladeHits.length=0
     distance=previousTime=0
     departedAt=finaleAt=undefined
     strikes.reset()

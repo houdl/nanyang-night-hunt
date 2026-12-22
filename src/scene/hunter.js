@@ -12,7 +12,7 @@ export function rig(anchors, size) {
   const joints = makeBones(model, anchors)
   const bones = Object.values(joints)
   let fellAt, hp, lastHit = -Infinity
-  function pose(state, time, animate) {
+  function pose(state, time, animate, targetHeight) {
     const dead = state.action === 'dead'
     fellAt = dead ? (fellAt ?? time) : undefined
     const fall = dead ? T.MathUtils.smoothstep(time - fellAt, 0, .54) : 0
@@ -21,7 +21,7 @@ export function rig(anchors, size) {
     hp = state.hp
     const recoil = 1 - T.MathUtils.smoothstep(time - lastHit, 0, .19)
     for (const joint of bones) joint.rotation.set(0, 0, 0, 'XYZ')
-    animate(joints, state, time, fall, recoil)
+    animate(joints, state, time, fall, recoil, targetHeight)
     actor.updateMatrixWorld(true)
   }
   return { actor, model, joints, pose }
@@ -249,8 +249,10 @@ function castPose(j, job, { action, combo, charged, progress: t }) {
   j.head.rotation.y = -.86*j.body.rotation.y+.014
 }
 
-function animateHero(job, j, state, time, fall) {
+function animateHero(job, j, state, time, fall, recoil, targetHeight) {
   const { action, progress: t } = state
+  // 平斩的刃尖约高 1.2 米。跟随目标高度分配上身、肩肘和手腕的仰角，双脚仍落地。
+  const lift=targetHeight===undefined?0:T.MathUtils.clamp(targetHeight-1.2,-.3,.99)
   const breath = .022 * sin(time*3)
   j.hips.position.y = 1.25
   j.body.position.y = .27 + (.012+.53*breath)*(1-fall)
@@ -307,7 +309,11 @@ function animateHero(job, j, state, time, fall) {
     j.shinR.rotation.x = .17*strike+.79*windup+.51*recover
     const yaw = overhead ? 1.48 : 1.48+.93*swing
     const roll = overhead ? .89+1.21*swing : .86+.42*swing
-    aimBlade(j, .79+(yaw-.79)*weight, .24+(roll-.24)*weight)
+    const raise=lift*strike
+    j.body.rotation.x-=.19*raise
+    j.armR.rotation.x-=.6*raise
+    j.head.rotation.x-=.09*raise
+    aimBlade(j, .79+(yaw-.79)*weight, .24+(roll-.24)*weight-.65*raise)
   } else if (action === 'guard') {
     j.body.rotation.set(.14, .24, -.036)
     j.head.rotation.y = -.2
@@ -329,7 +335,9 @@ function animateHero(job, j, state, time, fall) {
     j.shinL.rotation.x = 1.23
     j.thighR.rotation.x = .65
     j.shinR.rotation.x = .22
-    aimBlade(j, 1.02, .38)
+    j.body.rotation.x-=.18*lift
+    j.armR.rotation.x-=.55*lift
+    aimBlade(j, 1.02, .38-.65*lift)
   } else if (action === 'dodge') {
     const tuck = sin(t*PI), angle = 2*PI*smooth(t,.05,.99)
     // 围绕收膝后的重心翻滚，越过肩部时把髋部抬高。
@@ -390,8 +398,8 @@ export function createSwordsman(appearance, battle = true) {
   return {
     hero: playerRig.actor,
     bladeTip, bladeBase,
-    update(player, time) {
-      playerRig.pose(player, time, animate)
+    update(player, time, targetHeight) {
+      playerRig.pose(player, time, animate, targetHeight)
     },
   }
 }
