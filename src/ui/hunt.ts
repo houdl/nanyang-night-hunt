@@ -1,6 +1,7 @@
+import { localBattle } from '../game/localBattle'
 import type { GameAudio } from '../audio/gameAudio'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope } from '../game/alley'
-import { KITS, bosses, companionFor, createAlleyBattle, createStiltBattle, createLakeBattle, createBattle, inSkillArea, isAreaSkill, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
+import { KITS, bosses, companionFor, inSkillArea, isAreaSkill, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
 import type { Battle, BattleEvent, Player } from '../game/combat'
 import { duoTiming } from './duoTiming'
 import { duoInput } from './duoInput'
@@ -8,11 +9,11 @@ import { movementPrediction } from './movementPrediction'
 import { performanceHud } from './performanceHud'
 import { comboDisplay } from './hitChain'
 import type { Party } from '../game/duo'
-import { cleared, previousStage, markCleared, recordWin, type Stage } from '../game/progress'
+import { cleared, previousStage, markCleared, recordWin, type LocalMode, type Stage } from '../game/progress'
 import { agentUsage, carryUsage, metered, requestChoice } from '../game/agentUsage'
 import { requestReview, type ReviewFacts } from '../game/review'
 import { bossDirector, type BossObservation } from '../game/bossDirector'
-import { createPursuitAlley, createPursuitBattle, isMinyak } from '../game/combat'
+import { createPursuitAlley, isMinyak } from '../game/combat'
 import { pursuitDirector, requestPursuitOrder } from '../game/pursuitDirector'
 import { dragonPhaseNames } from '../game/bossTactics'
 import { bossLabel, hauntFeedback } from '../game/battleLog'
@@ -51,10 +52,13 @@ function blocksRetreat(enemy:Battle['boss']) {
   return enemy.skill==='blink' && (enemy.toyol?.response==='retreat' || enemy.toyol?.ambush?.step===1)
 }
 
-export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, duo?: CoOp, stage:Stage=1, pursuit:boolean|Battle=false, prior?:Battle) {
+export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean) => void, group: CoOp|LocalMode='solo', stage:Stage=1, pursuit:boolean|Battle=false, prior?:Battle) {
+  const duo=typeof group==='object' ? group : undefined
+  const mode=typeof group==='string' ? group : 'solo'
   const party = duo?.party
   const alley=stage===2, stilts=stage===3, lake=stage===4
-  const hasPartner=stage!==1
+  const hasPartner=!!party || mode==='ai'
+  const interactable=stage!==1
   const linked=!!pursuit || !!duo?.first.pursuit
   const previousId=previousStage(stage)
   const practice=previousId!==undefined && !linked && !cleared(previousId)
@@ -62,10 +66,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const touch = matchMedia('(pointer:coarse)').matches
   const tips=guide(job,kit,touch)
   const companion=getProfession(companionFor(job))
-  const fresh=()=>typeof pursuit==='object' ? structuredClone(pursuit) :
-    lake ? createLakeBattle(job,companion.id) :
-    stilts ? createStiltBattle(job,companion.id) :
-    alley ? createAlleyBattle(job,companion.id) : linked ? createPursuitBattle(job) : createBattle({opening:true,job})
+  const fresh=()=>localBattle(job,mode,stage,pursuit)
   const allyOutfit=duo?.ally ?? (hasPartner ? appearance({
     ...defaultCharacter, profession:companion.id, weapon:1,
     cloth:palettes.cloth[companion.cloth][1]===outfit.cloth ? getProfession(job).cloth : companion.cloth,
@@ -101,6 +102,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   if (allyOutfit) {
     byId('ally').hidden=false
     byId('ally-kind').textContent=party?'队友':'AI'
+    byId('battle-code').textContent=practice?'演练 · 不记战绩':'AI 协战'
     byId('ally-name').textContent=getProfession(allyOutfit.job).name
   }
   if (alley) {
@@ -108,7 +110,6 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('stage-no').textContent='贰'
     byId('stage-name').textContent='雨后巷道'
     byId('result-place').textContent='第二关　·　雨后巷道'+(practice?'　·　演练':'')
-    byId('battle-code').textContent=practice ? '演练 · 不记战绩' : '双人讨伐'
     pull.hidden=false
   }
   if(stilts || lake) {
@@ -116,9 +117,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('stage-no').textContent=lake?'肆':'叁'
     byId('stage-name').textContent=lake?'珍尼湖':'高脚屋'
     byId('result-place').textContent=(lake?'终章　·　珍尼湖':'第三关　·　高脚屋')+(practice?'　·　演练':'')
-    byId('battle-code').textContent=practice ? '演练 · 不记战绩' : '双人讨伐'
-    pull.setAttribute('aria-label',lake?'双灵合击':'点亮引魂灯')
-    byId('ally-order').setAttribute('aria-label','双人分工')
+    pull.setAttribute('aria-label',lake?(hasPartner?'双灵合击':'灵宠合击'):'点亮引魂灯')
+    if(party)byId('ally-order').setAttribute('aria-label','双人分工')
   }
   if(linked) {
     root.classList.add('pursuit')
@@ -129,12 +129,13 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   if(alley)nextStage.textContent='前往高脚屋　↵'
   if(stilts)nextStage.textContent='前往珍尼湖　↵'
+  if(practice && !allyOutfit)byId('stage-name').append(' · 演练')
   document.title = '南洋夜狩 · '+byId('stage-name').textContent
   document.body.classList.add('playing')
   field.focus({preventScroll:true})
   const actionButton=(action:string)=>root.querySelector<HTMLButtonElement>('[data-action='+action+']')!
   const monitor=performanceHud(root,party,arena.renderScale,hasPartner)
-  const controller = controls(root,togglePause,hasPartner,skill=>{
+  const controller = controls(root,togglePause,interactable,skill=>{
     // 输入当场反馈，角色动作、命中和扣血仍然以战斗状态为准。
     flushInput()
     const key=actionButton(skill)
@@ -155,7 +156,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   field.setAttribute('aria-label',[byId('stage-name').textContent, getProfession(job).name,
     'WASD 移动','左右方向键转镜头','空格闪避','F3 或 I 显示运行性能', ...skills.map(s=>s.key+' '+s.name),
-    ...(alley?['F 拉绳铺沙']:stilts?[touch?'点亮引魂灯，长按普攻斩断血丝':'F 点灯，按住 J 斩断血丝']:lake?['最终狂暴时可继续攻击或'+(touch?'点按双灵合击':'按 F 发动双灵合击')]:[])].join('，'))
+    ...(alley?['F 拉绳铺沙']:stilts?[touch?'点亮引魂灯，长按普攻斩断血丝':'F 点灯，按住 J 斩断血丝']:lake?['最终狂暴时可继续攻击或'+(touch?'点按合击':'按 F 发动合击')]:[])].join('，'))
   const buttons = [
     {button:actionButton('dodge'),duration:RULES.dodgeCd,cost:0,cd:'dodgeCd'},
     {button:actionButton('counter'),duration:kit.qCd,cost:kit.qCost,cd:'counterCd'},
@@ -295,10 +296,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const allyCue=byId('ally-cue'), allyTokens=byId('ally-tokens')
   const mechanism=lake?lakeHud:stilts?stiltHud:undefined
   const updateRoles=mechanism?.(root,arena,!!party,touch)
-  const oilPenalty='油污 · 步速 −'+Math.round((1-ALLEY.oilSpeed)*100)+'%\n'
-  function alleyHud(ready:boolean,assist?:string) {
-    const {player:p,boss:b,alley:a}=state
-    if(!a) return
+  function updateAlly() {
     const advice=allyOrder(state,meter.ally,!party || (allowsAI() && party.online && !party.room.connected[1-party.seat]))
     allyBox.classList.toggle('managed',!!advice)
     if(advice) {
@@ -308,6 +306,11 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       set(allyCue,advice.cue)
       set(allyTokens,advice.tokens)
     }
+  }
+  const oilPenalty='油污 · 步速 −'+Math.round((1-ALLEY.oilSpeed)*100)+'%\n'
+  function alleyHud(ready:boolean,assist?:string) {
+    const {player:p,boss:b,alley:a}=state
+    if(!a) return
     const wind=b.action==='windup', weak=b.action==='stunned'
     const aimed=b.targetSeat===0, locked=b.action==='pounce' || b.skill==='return' || b.progress>=ALLEY.lockAt
     const oil=p.hp>0 && inOil(state,p)
@@ -385,6 +388,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       assist=agents.render(state,meter,tip,party?.tactics)
       if (state.partner) {
         const mate=state.partner
+        if(!updateRoles)updateAlly()
         life(mate,allyHp,allyShield)
         byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
       }
@@ -400,7 +404,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         if(button.dataset.cd!==cdText)button.dataset.cd=cdText
         button.classList.toggle('empty',p.energy<cost)
       }
-    } else if(!hasPartner)return
+    } else if(!mechanism && !alley)return
     if(updateRoles) return updateRoles(state,meter.ally,phase,attackHint(p,b),assist)
     if(alley) return alleyHud(phase==='ready',assist)
     const loading = b.action==='windup'
@@ -417,7 +421,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const cutoff=areas.some(enemy=>blocksRetreat(enemy) && !enemy.targetSeat)
     const orbit=foes.some(enemy=>enemy.action==='windup' && enemy.toyol?.predictedOrbit && !enemy.targetSeat)
     let text=''
-    if (party && !p.hp) text='你已倒地　·　正在观战'
+    if (state.partner && !p.hp) text='你已倒地　·　正在观战'
     else if (ready) text=tips.melee ? tips.opening+'，'+tips.hold : tips.opening
     else if (formation) text=tips.melee ? tips.opening+'　·　'+tips.dodge : tips.opening
     else if (danger?.toyol?.response==='ambushPair') text='双鬼合击，分开跑出眼纹圈'
@@ -443,7 +447,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     else if (b.action==='guard') text=guardHint(b,p) || attackHint(p,b)
     else if (areas.length) text=areas[0].skill==='curse'?'避开外环，内圈可以进攻':'避开预警区，等它出手再反击'
     else if (pursuitCue) text=pursuitCue
-    else if (party && loading && b.targetSeat===1) text='小鬼瞄准队友，趁机攻击'
+    else if (state.partner && loading && b.targetSeat===1) text='小鬼瞄准队友，趁机攻击'
     else if (loading && b.attacks===1) {
       if (state.shattered===3 && b.progress<.42) text=tips.hold+'，命中回能'
       else text=defend(p)
@@ -476,7 +480,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       if(!reduced) burst.animate([{opacity:0},{opacity:1,offset:.2},{opacity:1,offset:.7},{opacity:0}],{duration:450})
     }
     if(lake && (type==='dragonPhase' || type==='rage' || type==='finalRage' || (type==='finish' && combinedVictory(state)))) {
-      burst.textContent=type==='finish'?'双灵弑龙':dragonPhaseNames[state.lake!.phase]
+      burst.textContent=type==='finish'?(hasPartner?'双灵弑龙':'灵宠弑龙'):dragonPhaseNames[state.lake!.phase]
       burst.hidden=false
       slowUntil=elapsed
       if(!reduced) burst.animate([{opacity:0,transform:'scale(1.2)'},{opacity:1,offset:.25},{opacity:0}],{duration:450})
@@ -589,7 +593,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       if (['Enter','NumpadEnter','Space','Escape'].includes(e.code)) {
         e.preventDefault()
         skip()
-      } else if (['KeyW','KeyA','KeyS','KeyD','KeyE','KeyJ','KeyQ'].includes(e.code) || (hasPartner && e.code==='KeyF')) {
+      } else if (['KeyW','KeyA','KeyS','KeyD','KeyE','KeyJ','KeyQ'].includes(e.code) || (interactable && e.code==='KeyF')) {
         // 直接出招可以打断演出，仍把这一次输入传给控制器。
         skip()
       }
@@ -623,7 +627,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     retry.classList.toggle('primary',nextStage.hidden)
     if(!isPause && win && !practice && (!linked || alley)) markCleared(stage)
     byId('result').textContent=isPause?(party?'协战菜单':'暂歇片刻'):
-      win ? lake ? (combinedVictory(state)?'双灵弑龙':'巨龙伏诛') : linked && alley ? '联战胜利' : '讨伐成功' : '讨伐失败'
+      win ? lake ? (combinedVictory(state)?(hasPartner?'双灵弑龙':'灵宠弑龙'):'巨龙伏诛') : linked && alley ? '联战胜利' : '讨伐成功' : '讨伐失败'
     pauseSkills.hidden=!isPause
     byId('result-note').textContent=isPause ? tips.hold+'，命中回复能量。':
       win ? '已解锁第二关 · 雨后巷道。':
@@ -639,16 +643,17 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         win ? (practice?'演练完成。通关村口夜市后可记录第二关战绩。':'油鬼仔已伏诛，雨声渐歇。') : '开场'+tips.sand+'，等它滑倒，'+tips.hold+'。'
     }
     if(stilts && !closed) {
-      byId('result-note').textContent=isPause ? '月印者引开飞头，搭档靠近引魂灯'+(touch?'点按灯架':'按 F 点灯')+'。普攻断血丝，闪避两次甩掉寄生，背对飞头避开凝视。合体后集火。'+(party?'协战仍在继续。':'') :
+      const light=hasPartner?'月印者引开飞头，搭档靠近引魂灯':'引开飞头，灯架解锁后返回灯旁'
+      byId('result-note').textContent=isPause ? light+(touch?'点按灯架':'按 F 点灯')+'。普攻断血丝，闪避两次甩掉寄生，背对飞头避开凝视。合体后集火。'+(party?'协战仍在继续。':'') :
         win ? (practice?'演练完成。通关雨后巷道后可记录第三关战绩。':'引魂灯重燃，飞头降已伏诛。') :
-        '月印者引开飞头，搭档点灯。黑夜留在灯下，血祭时普攻躯体打断回血。'
+        light+'点灯。天黑留在灯下，血祭时普攻躯体打断回血。'
     }
     if(lake && !closed) {
       const command=touch?'点按合击':'按 F 合击'
-      const response=party?'可先后响应，期间照常攻击和闪避。协战仍在继续。':'你发起合击后，AI 会自动响应。'
-      byId('result-note').textContent=isPause ? '找缺口，辨倒影，联手打断灭世。最终狂暴时可继续攻击或'+command+'。'+response :
+      const response=!hasPartner?'灵宠会与你一起出击。':party?'可先后响应，期间照常攻击和闪避。协战仍在继续。':'你发起合击后，AI 会自动响应。'
+      byId('result-note').textContent=isPause ? '找缺口，辨倒影，打断灭世。最终狂暴时可继续攻击或'+command+'。'+response :
         win ? (practice?'演练完成。通关高脚屋后可记录终章战绩。':'巨浪平息，珍尼湖重归宁静。') :
-        '雷链要拉开七米。击碎龙鳞，靠近有倒影的真龙攻击，灭世时两人都要命中投影。'
+        (hasPartner?'雷链要拉开七米。':'')+'击碎龙鳞，靠近有倒影的真龙攻击，灭世时'+(hasPartner?'两人都要':'')+'命中投影。'
       if(win)byId('record').textContent=best?'终章个人最佳　'+best.toFixed(1)+' 秒':''
     }
     if(linked && !closed) {
@@ -744,16 +749,16 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   function pursue() {
     if(transferring)return
     transferring=true
-    const entry=createPursuitAlley(state)
+    const entry=mode==='ai'?createPursuitAlley(state):createPursuitAlley(state,null)
     entry.agentUsage=carryUsage(meter)
     dispose()
-    void enterHunt(outfit,sound,leave,undefined,2,entry,state)
+    void enterHunt(outfit,sound,leave,mode,2,entry,state)
   }
   nextStage.onclick=()=>{
     if(party) party.send('next')
     else if(alley || stilts) {
       dispose()
-      void enterHunt(outfit,sound,leave,undefined,alley?3:4,false,state)
+      void enterHunt(outfit,sound,leave,mode,alley?3:4,false,state)
     }
     else if(linked) pursue()
     else { dispose(); leave(true) }
@@ -929,7 +934,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       for(const event of state.events) react(event)
       if (state.status!=='playing') {
         allyBrain?.suspend()
-        if (state.status==='won' && !practice && !linked) best=recordWin(state.time,stage)
+        if (state.status==='won' && !practice && !linked) best=recordWin(state.time,stage,mode)
         enterEnding()
       }
     }

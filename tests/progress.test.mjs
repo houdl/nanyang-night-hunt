@@ -74,3 +74,18 @@ test('禁用存储时读取和结算不抛出异常', t => {
   markCleared(1)
   assert.equal(cleared(1),true)
 })
+
+test('独行和带 AI 分开计时，旧的夜市独行与后续关卡 AI 纪录仍可读',t=>{
+  const bag=new Map([[stageKey,'45'],['nanyang-night-hunt.minyak.v1','39']])
+  withStore(t,{getItem:k=>bag.get(k),setItem:(k,v)=>bag.set(k,v)})
+  assert.equal(readBest(1,'solo'),45)
+  assert.equal(readBest(1,'ai'),null)
+  assert.equal(readBest(2,'solo'),null)
+  assert.equal(readBest(2,'ai'),39)
+  for(const stage of [1,2,3,4]){
+    assert.equal(recordWin(26,stage,'ai'),26)
+    assert.equal(recordWin(31,stage,'solo'),31)
+    assert.equal(readBest(stage,'ai'),26)
+    assert.equal(readBest(stage,'solo'),31)
+  }
+})

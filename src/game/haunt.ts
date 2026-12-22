@@ -32,7 +32,7 @@ type Effects={
   pose:<T extends Player|Boss>(who:T,action:T['action'],duration?:number)=>void
 }
 const gap=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z)
-const actor=(s:Battle,seat:Seat)=>seat?s.partner!:s.player
+const actor=(s:Battle,seat:Seat)=>seat?s.partner:s.player
 const other=(seat:Seat):Seat=>seat?0:1
 const angle=(a:Point,b:Point)=>Math.atan2(b.x-a.x,b.z-a.z)
 function approach(a:Point,to:Point,d:number) {
@@ -84,19 +84,19 @@ export function beginHaunt(s:Battle,fx:Effects) {
   const h=s.stilts!,b=s.boss
   const move=selectHaunt(s)
   const target=h.marked
-  const p=actor(s,target)
+  const p=actor(s,target)!,mate=actor(s,other(target))
   const c:HauntCast={move,target,hits:0,goal:0,origin:{x:b.x,z:b.z}}
   if(move==='thread'||move==='leech')c.goal=2
   if(move==='gaze')c.goal=HAUNT.stoneTime
-  if(move==='walker')c.walker={...h.body,yaw:angle(h.body,actor(s,other(target)))}
+  if(move==='walker')c.walker={...h.body,yaw:angle(h.body,mate??p)}
   if(move==='ritual'){
     h.sacrificed=true
-    c.goal=s.player.hp && s.partner!.hp?4:2
+    c.goal=p.hp && mate?.hp?4:2
   }
   if(move==='wisps'){
     c.goal=3
     c.fires=Array.from({length:3},(_,i)=>{
-      const seat=i===1 && actor(s,other(target)).hp?other(target):target
+      const seat=i===1 && mate?.hp?other(target):target
       const a=angle({x:0,z:0},p)+Math.PI*(.69+.62*i)
       return {id:i,seat,x:Math.sin(a)*9.6,z:Math.cos(a)*9.6}
     })
@@ -123,7 +123,7 @@ export function hauntFocus(s:Battle,p:Player) {
   if(c.move==='ritual')return s.stilts!.body
   if(c.move!=='thread')return
   const trapped=actor(s,c.target)
-  if(trapped!==p || !actor(s,other(c.target)).hp)return trapped
+  if(trapped!==p || !actor(s,other(c.target))?.hp)return trapped
 }
 
 export function hitHaunt(s:Battle,p:Player,point:Point,fx:Effects) {
@@ -160,9 +160,9 @@ function drain(s:Battle,p:Player,c:HauntCast,amount:number,fx:Effects) {
 function chaseFires(s:Battle,c:HauntCast,dt:number,fx:Effects){
   const b=s.boss,h=s.stilts!
   c.fires=c.fires!.filter(f=>{
-    if(!actor(s,f.seat).hp)f.seat=other(f.seat)
+    if(!actor(s,f.seat)?.hp)f.seat=other(f.seat)
     const p=actor(s,f.seat)
-    if(!p.hp || s.status!=='playing')return false
+    if(!p?.hp || s.status!=='playing')return false
     approach(f,p,(3.8+f.id*.42)*dt)
     if(gap(f,b)<=HAUNT.reflectRadius || gap(f,h.body)<=HAUNT.reflectRadius) {
       c.hits++
@@ -183,7 +183,7 @@ function chaseFires(s:Battle,c:HauntCast,dt:number,fx:Effects){
 // 由战斗时钟推进，所有计数和移动实体都在快照中。回放和恢复不依赖渲染帧率。
 export function stepHaunt(s:Battle,dt:number,fx:Effects) {
   const h=s.stilts!,b=s.boss,c=h.cast!
-  const p=actor(s,c.target),mate=actor(s,other(c.target))
+  const p=actor(s,c.target)!,mate=actor(s,other(c.target))
   const move=c.move,spec=hauntAttacks[move]
   const end=(success:boolean)=>{
     fx.emit(s,p,{type:success?'hauntBreak':'hauntFail',hauntMove:move,target:'boss',x:b.x,z:b.z},b)
@@ -253,11 +253,11 @@ export function stepHaunt(s:Battle,dt:number,fx:Effects) {
       b.x=c.origin.x*Math.cos(theta)-c.origin.z*Math.sin(theta)
       b.z=c.origin.z*Math.cos(theta)+c.origin.x*Math.sin(theta)
       b.yaw=angle(b,p)
-      if(pulse(.75,.75))for(const who of [p,mate])if(gap(who,h.lamp)>HAUNT.lightRadius)hit(who)
+      if(pulse(.75,.75))for(const who of [p,mate])if(who && gap(who,h.lamp)>HAUNT.lightRadius)hit(who)
       break
     }
     case 'walker': {
-      const w=c.walker!,victim=mate.hp?mate:p
+      const w=c.walker!,victim=mate?.hp?mate:p
       const remaining=b.duration-age
       const home=remaining<.45
       const goal=home?h.body:victim
@@ -277,7 +277,7 @@ export function stepHaunt(s:Battle,dt:number,fx:Effects) {
       if(!c.fires!.length && s.status==='playing')return end(!c.hurt)
       break
     case 'ritual':
-      if(!mate.hp || !p.hp)c.goal=2
+      if(!mate?.hp || !p.hp)c.goal=2
       if(c.hits>=c.goal)return end(true)
       if(done)drain(s,p,c,HAUNT.ritualHeal,fx)
       break

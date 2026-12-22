@@ -38,6 +38,7 @@ export function assistTask(s:Battle,seat:Seat):AssistTask|undefined {
     // 失衡快结束时预告下轮交换分工，不会提前激活灯架。
     const change=h.phase==='exposed'
     if(change) {
+      if(!s.player.hp || !s.partner?.hp)return // 下轮仅剩一人，不会交换月印。
       const left=s.boss.duration*(1-s.boss.progress)
       if(left>1.2 || s.time+left+STILTS.chaseTime+windup>=g.until)return
     } else if(h.phase!=='hunt' || h.light)return

@@ -1,3 +1,4 @@
+import { marketTarget } from './marketAlly.ts'
 import { allyInput, canLakeInteract, type AllyTactic, type Battle, type BattleInput, type Player } from './combat.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
 import { inAidArea } from './aid.ts'
@@ -7,6 +8,7 @@ import type { Profession } from './character'
 import type { ModelCall } from './agentUsage'
 import type { HauntMove } from './haunt.ts'
 
+export const marketAllyTactics=['牵制','集火','支援'] as const
 export const allyTactics=['守绳','集火','支援'] as const
 export const lakeAllyTactics=['游走','集火','支援'] as const
 export const stiltAllyTactics=['引魂','集火','支援'] as const
@@ -19,6 +21,7 @@ export type AllyObservation={
   job:Profession, mate:Profession, hp:number, allyHp:number, gap:number, mateGap:number,
   hits:number, hurt:number, weak:boolean, rage:boolean, targeted:boolean
 } & (
+  {stage:1, twin:boolean, move:'idle'|'pounce'|'curse'|'blink'|'slam'|'claws'|'slide'} |
   {stage:2, aid?:AllyAid, ropeCd:number, slips:number, sand:boolean, move:'idle'|'slide'|'rush'|'return'|'spin'|'jets'} |
   {stage:4, cycle:number, broken:number, phase:'hunt'|'dive'|'rage'|'finish'} |
   {stage:3, aid?:AllyAid, cycle:number, lampGap:number, phase:'hunt'|'return'|'exposed', move:HauntMove|'idle', aimed:boolean, lit:boolean}
@@ -34,6 +37,7 @@ const emptyReviews=():AllyReviews=>({total:0,used:0,orders:[]})
 // 只保留发问时已经观察到的战况，不把异步返回时的新状态当成选招依据。
 function reviewObservation(o:AllyObservation) {
   const team='自身生命 '+o.hp+'%，搭档 '+o.allyHp+'%，相距约 '+o.mateGap+' 米 · '
+  if(o.stage===1)return team+(o.move==='slide'?'油鬼仔助战':o.weak?'小鬼露出破绽':o.twin?'双鬼夹击':'只剩一只小鬼')
   if(o.stage===4)return team+{hunt:'巨龙追猎',dive:'巨龙盘旋',rage:'巨龙狂暴',finish:'最终狂暴'}[o.phase]
   if(o.aid?.danger)return team+'身处援军攻击范围'
   if(o.aid?.mateDanger)return team+'搭档正受援军威胁'
@@ -49,6 +53,7 @@ function reviewObservation(o:AllyObservation) {
 const cap=(n:number)=>Math.min(99,Math.round(n))
 const hp=(p:Player)=>Math.ceil(100*p.hp/p.maxHp)
 const lowHp=(p:Player)=>p.hp/p.maxHp<=AGENT_CONFIG.urgentHpRatio
+const twinsAlive=(s:Battle)=>!!(s.twin?.hp && s.boss.hp && !s.pursuit?.assistUntil)
 const counters=()=>({hits:0,hurt:0,slips:0})
 
 // 用相对席位描述分工。预警锁定起手位置，实际处于危险区的可能是另一人。
@@ -96,6 +101,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   async function ask(s:Battle,p:Player,mate:Player,data:AllyObservation) {
     if(!plan)return
     const now=s.time, guest=s.aid?.guest
+    const target=data.stage===1?marketTarget(s,p):s.boss
     lastRequest=now
     const call=pending=new AbortController()
     const timer=setTimeout(()=>call.abort(),13500)
@@ -108,9 +114,10 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       let cached=false
       const choice=await plan(data,call.signal,r=>{cached=r.source==='cache'})
       if(call.signal.aborted || s!==battle || actor!==p || s.status!=='playing' ||
-        !s.boss.hp || !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
+        !target.hp || !p.hp || !mate.hp || s.time-now>14 || (choice!==0 && choice!==1 && choice!==2))return
       if(guest!==s.aid?.guest || guest && s.time>=guest.until)return
-      if(data.stage!==4 && data.aid?.follow &&
+      if(data.stage===1 && (data.twin!==twinsAlive(s) || (data.move==='slide')!==!!s.pursuit?.assistUntil))return
+      if((data.stage===2 || data.stage===3) && data.aid?.follow &&
         (!guest?.cast?.follow || guest.cast.resolved || guest.cast.hitAt<=s.time))return
       if(data.stage===3 && (s.stilts?.cycle!==data.cycle || s.stilts.phase!==data.phase))return
       if(data.stage===4 && (s.lake?.cycle!==data.cycle || s.lake.phase!==data.phase))return
@@ -130,8 +137,10 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   function input(s:Battle,mateInput?:BattleInput) {
     if(battle!==s) { reset(); battle=s }
     const p=seat===0?s.player:s.partner, mate=seat===0?s.partner:s.player
-    const {alley,stilts,lake,boss:b}=s
-    if((!alley && !stilts && !lake) || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
+    const {alley,stilts,lake}=s
+    const market=!alley && !stilts && !lake
+    const b=market && p ? marketTarget(s,p):s.boss
+    if(s.shades.length || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
       if(actor)suspend()
       return allyInput(s,seat)
     }
@@ -172,6 +181,9 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
         lampGap:cap(Math.hypot(stilts.lamp.x-p.x,stilts.lamp.z-p.z)),targeted:stilts.marked===seat})
       else if(alley)void ask(s,p,mate,{...common,...aidObservation(s,seat,p,mate),stage:2,ropeCd:Math.ceil(alley.cooldown),
         slips:cap(stats.slips),sand:alley.sand>0,move})
+      else void ask(s,p,mate,{...common,stage:1,twin:twinsAlive(s),
+        move:s.pursuit?.assistUntil?'slide':move==='idle'?'idle':
+          skill==='blink'||skill==='curse'||skill==='claws'||skill==='slam'?skill:'pounce'})
       stats=counters()
     }
     const order=p.allyTactic

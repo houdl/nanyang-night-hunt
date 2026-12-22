@@ -6,6 +6,7 @@ import {allyDirector} from '../src/game/allyDirector.ts'
 import {createAlleyBattle, createDuoBattle} from '../src/game/combat.ts'
 import {fromMySeat} from '../src/game/duo.ts'
 import {allyOrder, allyTokens} from '../src/ui/allyHud.ts'
+import {teamReview} from '../src/game/teamReview.ts'
 
 test('本地守绳等待模型，缓存选出的集火先等时机，真正执行后更新，不重复计费',async()=>{
   const s=createAlleyBattle('ranger','bomoh'),usage=agentUsage().ally
@@ -35,7 +36,7 @@ test('本地守绳等待模型，缓存选出的集火先等时机，真正执�
   assert.doesNotMatch(read().task,/集火/)
 })
 
-test('仅第二关托管显示，客机按自己的队友读模型指令，真人重连不显示旧指令',()=>{
+test('客机按自己的队友读模型指令，真人重连不显示旧指令',()=>{
   const s=createAlleyBattle(),meter=agentUsage()
   s.player.allyTactic={choice:2,source:'model',active:true,until:4}
   recordUsage(meter.ally,{source:'model',total:60})
@@ -51,6 +52,20 @@ test('仅第二关托管显示，客机按自己的队友读模型指令，真�
   assert.equal(read(),undefined)
   recordUsage(meter.ally,{source:'model'})
   assert.equal(allyTokens(meter.ally),'≥60 tokens')
+})
+
+test('夜市 AI 队友战术与结算一致，区分双鬼牵制与援军到场，独行时不显示',()=>{
+  const s=createDuoBattle('ranger','bomoh'),usage=agentUsage().ally
+  const read=()=>allyOrder(s,usage,true)
+  s.partner.allyTactic={choice:0,source:'model',active:true,until:4}
+  s.partner.allyReviews={total:1,used:1,orders:[{time:2,choice:0,source:'model',observation:'双鬼',action:'walk'}]}
+  assert.match(read().task,/牵制.*执行中/)
+  assert.match(read().cue,/双鬼/)
+  assert.equal(teamReview(s).ally.latest.tactic,'牵制')
+  s.twin.kind='minyak'
+  assert.doesNotMatch(read().cue,/双鬼|巷心|守绳/)
+  delete s.partner
+  assert.equal(read(),undefined)
 })
 
 test('队友战术不能盖过油浪和回冲预警，离开危险区即可恢复配合建议',()=>{

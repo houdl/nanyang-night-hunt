@@ -18,7 +18,16 @@ export function inviteOrigin(origin, binding, interfaces = networkInterfaces) {
 }
 
 // 同一 HTTP 端口提供网页与游戏连接。其他 upgrade 事件由 Vite 热更新等服务处理。
-export function attachCoop(http, funnelHost, planner, origins) {
+export function attachCoop(http, funnelHost, planner, origins, { enabled = false } = {}) {
+  // 营地只开放独行和本地 AI 队友。生产、开发、预览均拒绝旧链接与重连，
+  // 不创建房间、心跳或模拟时钟，保留底层协议供独立回归测试。
+  if (!enabled) {
+    function rejectRoom(request, socket) {
+      if (request.url === '/coop') socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+    }
+    http.on('upgrade', rejectRoom)
+    return () => http.off('upgrade', rejectRoom)
+  }
   const rooms = createRooms({planner, encode:JSON.stringify})
   const sockets = new WebSocketServer({
     noServer:true, maxPayload:2048,

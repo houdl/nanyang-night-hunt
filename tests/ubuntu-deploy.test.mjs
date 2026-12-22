@@ -39,7 +39,7 @@ esac`)
   return {...result, log:readFileSync(join(dir,'log'),'utf8')}
 }
 
-test('切到 80 复用远端镜像和配置，联机校验使用不带默认端口的地址', t => {
+test('切到 80 复用远端镜像和配置，游戏校验使用不带默认端口的地址', t => {
   const {status,stderr,stdout,log} = deploy(t,{port:80})
   assert.equal(status,0,stderr)
   assert.match(log,/NIGHT_HUNT_PUBLIC_ORIGIN=http:\/\/192\.0\.2\.10 -p 0\.0\.0\.0:80:3000 sha256:existing/)

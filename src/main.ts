@@ -1,15 +1,14 @@
 import { gameAudio } from './audio/gameAudio'
 import { enterHunt, warmHunt } from './ui/expedition'
-import { setupParty } from './ui/party'
-import { cleared, type Stage } from './game/progress'
+import { setupSortie } from './ui/sortie'
+import { cleared, type Stage, type LocalMode } from './game/progress'
 import { setupRoute } from './ui/route'
 import { actionList, symbols } from './ui/skills'
-import { KITS, PURSUIT } from './game/rules'
+import { KITS } from './game/rules'
 import { petJournal } from './ui/petJournal'
 import { appearance, getProfession, palettes, professions, restore, saveKey } from './game/character'
 import type { Appearance, Profession } from './game/character'
 import { drawLake } from './scene/lake.js'
-import { readInvitation } from './game/duo'
 import { afterLoadingFrame, showLoading } from './ui/loading'
 
 const el = (id: string) => document.getElementById(id)!
@@ -131,46 +130,36 @@ const audio = gameAudio(sound)
 
 const depart = el('depart') as HTMLButtonElement
 depart.onpointerenter = () => warmHunt(1)
-depart.onclick = () => launch(1)
+depart.onclick = () => sortie.open(1,true)
 let launching=false
 // 营地和地图从第一关出发都包含跨关事件，只有明确选择单关计时才关闭。
-async function launch(stage:Stage,pursuit=stage===1,back=depart) {
+async function launch(stage:Stage,pursuit:boolean,mode:LocalMode) {
   if(launching || camp.hidden || camp.inert)return
   launching=true
   try {
     await enterHunt(appearance(character), audio, map => {
       refresh()
       if(map) route.show()
-      else back.focus({preventScroll:true})
-    }, undefined, stage,pursuit)
+      else depart.focus({preventScroll:true})
+    }, mode, stage,pursuit)
   } finally {
     launching=false
   }
 }
 
-const invitation=readInvitation(new URLSearchParams(location.search))
-const coop = setupParty(character,selectJob,(party,first) => {
-  const members = party.room.characters
-  void enterHunt(appearance(members[party.seat]!), audio, () => {
-    coop.exit()
-    refresh()
-  }, {party, first, ally:appearance(members[1-party.seat]!)},party.room.stage)
-})
-const route=setupRoute(character,launch,coop.inviteTo)
-
+const sortie=setupSortie(character,launch)
+const route=setupRoute(character,sortie.open)
 const pursuitOpen=el('pursuit-open') as HTMLButtonElement
-const pursuitMenu=el('pursuit-menu') as HTMLDialogElement
-el('pursuit-times').textContent=`单人 ${PURSUIT.soloAt} 秒、双人 ${PURSUIT.duoAt} 秒后，最后一只小鬼可求援。油鬼仔最多助战 ${PURSUIT.assistance} 秒，伤势带入雨巷。`
-pursuitOpen.onclick=()=>pursuitMenu.showModal()
-el('pursuit-back').onclick=()=>pursuitMenu.close()
-el('pursuit-solo').onclick=()=>{ pursuitMenu.close(); launch(1,true,pursuitOpen) }
-el('pursuit-duo').onclick=()=>{ pursuitMenu.close(); coop.inviteTo(1,true) }
-pursuitMenu.onkeydown=e=>{
-  if(e.code==='KeyT' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat) {
-    e.preventDefault()
-    el('pursuit-duo').click()
-  }
+pursuitOpen.onclick=()=>sortie.open(1,true,undefined,true)
+
+// 旧链接只回到营地，不恢复旧席位，也不把房间号留在分享地址中。
+const landing=new URL(location.href)
+if(landing.searchParams.has('room')) {
+  for(const name of ['room','stage','pursuit'])landing.searchParams.delete(name)
+  history.replaceState(history.state,'',landing)
+  el('notice').textContent='真人协战已暂停，可独自出战或携 AI 队友。'
 }
+try { sessionStorage.removeItem('nanyang-night-hunt.party.v1') } catch { /* 浏览器禁用了存储。 */ }
 
 // 营地可从键盘直接出发。Tab 聚焦的换装按钮仍由 Enter 正常激活。
 window.addEventListener('keydown', e => {
@@ -181,7 +170,7 @@ window.addEventListener('keydown', e => {
     sound.click()
     return
   }
-  if (camp.hidden || coop.dialog.open || journal.dialog.open || pursuitMenu.open) return
+  if (camp.hidden || sortie.dialog.open || journal.dialog.open) return
   if (e.code==='KeyL' && !e.repeat) {
     e.preventDefault()
     pursuitOpen.click()
@@ -190,11 +179,6 @@ window.addEventListener('keydown', e => {
   if (e.code==='KeyG' && !e.repeat) {
     e.preventDefault()
     route.trigger.click()
-    return
-  }
-  if (e.code === 'KeyT' && !e.repeat) {
-    e.preventDefault()
-    coop.open.click()
     return
   }
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
@@ -214,7 +198,7 @@ window.addEventListener('keydown', e => {
     depart.click()
   }
 })
-// 选角、换色、地图和邀请无需等待 Three.js。慢网下也可直接出发。
+// 选角、换色、地图和出战无需等待 Three.js。慢网下也可直接出发。
 campReady.step('正在绘制湖景')
 const scenery=new ResizeObserver(()=>drawLake(lake))
 scenery.observe(lake)
@@ -240,14 +224,14 @@ async function loadPortrait() {
     viewer=preview(canvas)
     if (!viewer) {
       el('fallback').hidden=false
-      depart.disabled=coop.open.disabled=route.trigger.disabled=pursuitOpen.disabled=true
+      depart.disabled=route.trigger.disabled=pursuitOpen.disabled=true
       return
     }
     viewer.update(appearance(character))
     rotate.hidden=false
     performance.mark('portrait-ready')
     const prepare=()=>{
-      if(!camp.hidden && !camp.inert && !coop.dialog.open)warmHunt(invitation?.stage??1)
+      if(!camp.hidden && !camp.inert)warmHunt(1)
     }
     if(window.requestIdleCallback)window.requestIdleCallback(prepare,{timeout:1600})
     else setTimeout(prepare,250)

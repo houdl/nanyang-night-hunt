@@ -165,10 +165,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg>
           夜狩地图 <kbd>G</kbd>
         </button>
-        <button id="coop" type="button" aria-keyshortcuts="T" aria-haspopup="dialog" aria-controls="party">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.6"/><path d="M2 20a7 7 0 0 1 14 0M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg>
-          双人协战 <kbd>T</kbd>
-        </button>
         <div class="tools">
           <button id="sound" type="button" aria-label="关闭声音" title="关闭声音 · M" aria-keyshortcuts="M" aria-pressed="true">
             <svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="muted" d="m16 10 5 5m-5 0 5-5"/><path class="playing" d="M16 9q3 3 0 6m3-9q6 6 0 12"/></svg>
@@ -193,13 +189,13 @@
         <div id="palettes"></div>
         <div class="camp-actions">
           <button id="save" type="button" aria-label="保存角色" title="保存角色">保存</button>
-          <button id="depart" class="primary" type="button" title="单人联战 · 小鬼可召唤油鬼仔或逃往雨巷"><span>进入第一关</span>
+          <button id="depart" class="primary" type="button" aria-haspopup="dialog" aria-controls="sortie" title="选择独自出战或携 AI 队友"><span>进入第一关</span>
             <svg viewBox="0 0 24 24"><path d="M2 12h19m-7-6 7 6-7 6"/></svg>
           </button>
         </div>
-        <button id="pursuit-open" type="button" aria-haspopup="dialog" aria-controls="pursuit-menu" aria-keyshortcuts="L">
+        <button id="pursuit-open" type="button" aria-haspopup="dialog" aria-controls="sortie" aria-keyshortcuts="L">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7M12 5l7 7-7 7"/></svg>
-          联战选项 <kbd>L</kbd>
+          联战规则 <kbd>L</kbd>
         </button>
         <div class="keyboard-guide"><kbd>1–4</kbd> 选职业 <kbd>Enter</kbd> 确认 <kbd>M</kbd> 声音</div>
         <p id="notice" role="status"></p>
@@ -210,46 +206,24 @@
         <button id="right" aria-label="向右旋转"><svg viewBox="0 0 24 24"><path d="m10 5 7 7-7 7"/></svg></button>
       </div>
     </main>
-    <dialog id="pursuit-menu" aria-labelledby="pursuit-title">
-      <div class="party-kicker">村口夜市　→　雨后巷道</div>
-      <h2 id="pursuit-title">两关联战</h2>
-      <div class="divider"><i></i></div>
-      <p><b>夜市求援</b><span id="pursuit-times"></span></p>
-      <p><b>拦住小鬼</b>小鬼残血逃跑时，3 秒内打出失衡可打断。若它逃脱，追入雨巷击败它才算首关通关。</p>
-      <p><b>追击补给</b>追入雨巷，存活者回复 50% 最大生命。单人获 AI 增援。</p>
-      <p class="pursuit-rule">进入第一关默认联战。单关计时请前往夜狩地图。</p>
-      <button class="primary" id="pursuit-solo" autofocus>单人出发 <kbd>↵</kbd></button>
-      <button id="pursuit-duo" aria-keyshortcuts="T">双人协战 <kbd>T</kbd></button>
-      <button id="pursuit-back">返回营地 <kbd>Esc</kbd></button>
-    </dialog>
-    <dialog id="party" aria-labelledby="party-title">
-      <button id="dismiss" type="button" aria-label="离开房间并返回营地" title="返回营地 · Esc">
-        <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    <dialog id="sortie" aria-labelledby="sortie-title" aria-describedby="sortie-stage">
+      <p id="sortie-stage"></p>
+      <h2 id="sortie-title">选择出战方式</h2>
+      <div class="divider" aria-hidden="true"><i></i></div>
+      <button class="sortie-mode" id="fight-solo" aria-keyshortcuts="1" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg>
+        <span><strong>独自出战</strong><span id="solo-detail"></span></span><kbd>1</kbd>
       </button>
-      <div class="party-kicker">第一关　·　村口夜市</div>
-      <h2 id="party-title">双人协战</h2>
-      <div class="divider"><i></i></div>
-      <section id="party-entry">
-        <p>合力迎战金瞳、紫瞳两只小鬼</p>
-        <div id="party-jobs" role="group" aria-label="选择出战职业"></div>
-        <div id="party-skills" aria-live="polite"></div>
-        <button class="primary" id="create-room" type="button">创建房间 <kbd>↵</kbd></button>
-        <button class="primary" id="join-room" type="button" hidden>加入房间 <kbd>↵</kbd></button>
-      </section>
-      <section id="party-hall" hidden>
-        <div class="party-players">
-          <div><i></i><span>房主</span><strong></strong><b></b></div>
-          <div><i></i><span>队友</span><strong></strong><b></b></div>
-        </div>
-        <div id="invite-info" hidden>
-          <p id="invite-tip"></p>
-          <button class="primary" type="button" id="copy-link">复制邀请链接 <kbd>↵</kbd></button>
-          <input id="invite-link" aria-label="邀请链接" readonly hidden>
-        </div>
-        <button class="primary" id="start-room" type="button" disabled>等待伙伴加入</button>
-      </section>
-      <p id="party-message" role="status"></p>
-      <button type="button" id="exit-room">返回营地</button>
+      <button class="sortie-mode" id="fight-ai" aria-keyshortcuts="2">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg>
+        <span><strong>携 AI 队友</strong><span id="ai-detail"></span></span><kbd>2</kbd>
+      </button>
+      <details id="pursuit-rules">
+        <summary>两关联战规则</summary>
+        <p id="pursuit-times"></p>
+        <p>小鬼残血逃跑时，3 秒内打出失衡可打断。若它逃脱，追入雨巷后存活者回复一半最大生命，击败小鬼即可完成首关。</p>
+      </details>
+      <button id="sortie-back">返回 <kbd>Esc</kbd></button>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

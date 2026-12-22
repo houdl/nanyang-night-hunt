@@ -14,7 +14,7 @@ const origin = 'http://localhost:4173'
 // 只把操作系统的 TCP 连接换成内存字节流，交给真实 HTTP 解析器和 ws 完成升级与收发。
 function service(t, funnelHost) {
   const http = createServer()
-  const dispose = attachCoop(http, funnelHost)
+  const dispose = attachCoop(http, funnelHost, undefined, undefined, { enabled:true })
   t.after(dispose)
   // 模拟时钟的逐帧测试关闭异步压缩，另用真实的协商连接检查压缩效果。
   return async (from = origin, host = 'localhost:4173', address = '127.0.0.1', perMessageDeflate = false) => {
@@ -46,6 +46,20 @@ function service(t, funnelHost) {
     }
   }
 }
+
+test('默认拒绝联机握手，不接管 Vite 热更新连接', () => {
+  const http = createServer()
+  const dispose = attachCoop(http)
+  const replies = []
+  const socket = {end:packet => replies.push(packet)}
+  http.emit('upgrade',{url:'/?token=vite'},socket)
+  assert.deepEqual(replies,[])
+  http.emit('upgrade',{url:'/coop'},socket)
+  assert.equal(replies.length,1)
+  assert.match(replies[0],/^HTTP\/1\.1 403/)
+  dispose()
+  assert.equal(http.listenerCount('upgrade'),0)
+})
 
 test('邀请链接仅在对外监听时使用局域网地址，远程域名保持原样', () => {
   const interfaces = () => ({

@@ -1,4 +1,4 @@
-import { allyTactics, lakeAllyTactics, stiltAllyTactics } from './allyDirector.ts'
+import { allyTactics, lakeAllyTactics, marketAllyTactics, stiltAllyTactics } from './allyDirector.ts'
 import { getProfession } from './character.ts'
 import type { Battle, Player } from './combat.ts'
 import type { Seat } from './duo.ts'
@@ -26,7 +26,7 @@ function petResult(row:PetReview) {
 export function teamReview(s:Battle,seat:Seat=0,coop=false) {
   const timeline:TeamDecision[]=[]
   const pet:Summary={total:0,used:0},ally:Summary={total:0,used:0}
-  const tactics=s.lake?lakeAllyTactics:s.stilts?stiltAllyTactics:allyTactics
+  const tactics=s.lake?lakeAllyTactics:s.stilts?stiltAllyTactics:s.alley?allyTactics:marketAllyTactics
   function add(owner:Player,mate:Player|undefined,mine:boolean) {
     const kind=petFor(owner.job,mate?.job,mine?seat:1-seat)
     for(const row of owner.petReviews??[]) {

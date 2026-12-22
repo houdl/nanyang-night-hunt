@@ -237,7 +237,7 @@ export function nagaRitual(root,beam,reduced,seat) {
       const tint=i===0?jade:gold
       // 等待响应时只保留脚边小印。提前连到龙口会遮住技能预警，还会泄露分身真伪。
       glyphs[i](p,win?2.18+charge*.69:1.06,active?strength:0,tint,t)
-      const type=active?petFor(p.job,(i?s.player:s.partner).job,i?1-seat:seat):undefined
+      const type=active?petFor(p.job,(i?s.player:s.partner)?.job,i?1-seat:seat):undefined
       spirits[i](win && !reduced ? type : undefined,boss,age,beam,mouth)
       if(!win || !active || strength<=0)continue
       source.set(p.x,1.28,p.z)

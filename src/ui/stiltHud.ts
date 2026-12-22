@@ -72,7 +72,8 @@ export function stiltOrders(s:Battle,touch:boolean,attack:string,assist?:string)
   const next=phase==='exposed'?nextStiltOrder(assistTask(s,0)):undefined
   const role=(mine:boolean)=>{
     const actor=mine?p:partner
-    if(!actor?.hp)return '已倒地'
+    if(!actor)return ''
+    if(!actor.hp)return '已倒地'
     if(actor.stoneUntil && actor.stoneUntil>s.time)return '石化中'
     if(phase==='exposed')return (mine?next:nextStiltOrder(assistTask(s,1)))?.role ?? '集火'
     const order=mine?own:other
@@ -90,7 +91,7 @@ export function stiltOrders(s:Battle,touch:boolean,attack:string,assist?:string)
     charging ? '灯已亮，留意反击，靠近躯体' :
     lure ? (open?'保持距离，等搭档点灯':'你有月印 · 远离躯体，再引出 '+distance+' 米') :
     canLight ? (touch?'点按引魂灯，留意反击':'按 F 点亮引魂灯，留意反击') :
-    gap>STILTS.reach ? '靠近金色灯架，'+(touch?'点按引魂灯':'按 F 点灯') :
+    gap>STILTS.reach ? (partner?.hp?'靠近金色灯架，':'飞头已引开，折返灯架')+(touch?'点按引魂灯':'按 F 点灯') :
     open ? '等动作结束再点灯' : '守在灯旁，等搭档引开飞头'
   return {hint,canLight,charging,gap,lure,mine:role(true),mate:role(false),toward:own?.toward,action:own?.action}
 }
@@ -100,7 +101,7 @@ export function stiltHud(root:HTMLElement,arena:View,coop:boolean,touch:boolean)
   const pull=get('pull-rope') as HTMLButtonElement, label=pull.querySelector('span')!
   const task=get('ally-task'),source=get('ally-source'),cue=get('ally-cue'),tokens=get('ally-tokens')
   const hint=get('hint')
-  get('ally').classList.add('managed')
+  if(!get('ally').hidden)get('ally').classList.add('managed')
   function set(el:HTMLElement,value:string) {
     if(el.textContent!==value)el.textContent=value
   }
@@ -116,7 +117,7 @@ export function stiltHud(root:HTMLElement,arena:View,coop:boolean,touch:boolean)
     set(task,'你 · '+order.mine)
     task.classList.toggle('active',order.canLight || phase==='exposed')
     set(source,'第 '+cycle+' 轮')
-    set(cue,(coop?'队友':'AI')+' · '+order.mate)
+    set(cue,partner?(coop?'队友':'AI')+' · '+order.mate:'')
     set(tokens,current && current.source!=='local' ? sources[current.source]+' '+stiltAllyTactics[current.choice]+(current.active?' ✓':' 待命') :
       coop ? '' : usage.pending?'决策中':usage.total?allyTokens(usage):'本地')
     const tone=phase==='exposed'?'exposed':order.canLight?'light':order.lure?'moon':'wait'

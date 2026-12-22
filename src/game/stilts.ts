@@ -20,10 +20,10 @@ export type StiltState = {
   sacrificed?:true
 }
 
-export function stiltOpening(): StiltState {
+export function stiltOpening(hp:number=STILTS.bossHp): StiltState {
   return {
     body: {x:0, z:-2}, lamp: {x:2.6, z:-2}, seen:[], casts:0,
-    phase:'hunt', marked:0, cycle:1, light:0, hpFloor:STILTS.bossHp-STILTS.huntLimit,
+    phase:'hunt', marked:0, cycle:1, light:0, hpFloor:hp-STILTS.huntLimit,
   }
 }
 

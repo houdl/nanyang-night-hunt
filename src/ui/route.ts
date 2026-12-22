@@ -1,6 +1,6 @@
 import type { chart } from '../scene/chart.js'
 import { nightRoute as route } from '../game/nightRoute'
-import { KITS, companionFor } from '../game/rules'
+import { KITS } from '../game/rules'
 import { warmHunt } from './expedition'
 import { getProfession, type Character } from '../game/character'
 import { guide } from './skills'
@@ -8,7 +8,7 @@ import { aidBrief } from './aidBrief'
 import { cleared, previousStage, readBest, type Stage } from '../game/progress'
 import './route.css'
 
-export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolean)=>void, invite:(id:Stage)=>void) {
+export function setupRoute(character:Character, choose:(stage:Stage,pursuit:boolean,depart:()=>void)=>void) {
   const camp=document.querySelector('main')!
   const trigger=document.querySelector<HTMLButtonElement>('#map-open')!
   const dialog=document.createElement('dialog')
@@ -28,14 +28,13 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
       <div class="map-record"><p id="map-status"></p>
         <button id="map-single" title="只挑战夜市，记录个人最佳用时。小鬼不会求援或逃往雨巷。">单关计时</button>
       </div>
-      <button class="primary" id="map-start"></button>
-      <button id="map-invite">双人协战　<kbd>T</kbd></button>
+      <button class="primary" id="map-start" aria-haspopup="dialog" aria-controls="sortie"></button>
     </section>
   </div><p class="map-guide"><kbd>←</kbd> <kbd>→</kbd> 切换关卡<span id="map-depart-hint">　　 <kbd>Enter</kbd> 出发</span></p>`
   dialog.querySelector('img')!.src=camp.querySelector<HTMLImageElement>('.brand img')!.src
   document.body.append(dialog)
   const get=(id:string)=>dialog.querySelector<HTMLElement>('#'+id)!
-  const islands=get('islands'), start=get('map-start'), coop=get('map-invite'), single=get('map-single')
+  const islands=get('islands'), start=get('map-start'), single=get('map-single')
   let index=1, view:ReturnType<typeof chart>|undefined
   const pins=route.map(({name,island:[x,z]},i)=>{
     const pin=document.createElement('button')
@@ -68,16 +67,17 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
     const instructions={
       1:tips.opening+'。联战中小鬼可召来油鬼仔，残血时可逃往雨巷。',
       2:tips.sand+'。引油鬼仔滑过巷心，等它跌倒后，'+tips.pressure+'。',
-      3:(touch?'点按灯架':'按 F 点灯')+'。普攻救队友，背对飞头避开凝视，合体后集火。',
+      3:(touch?'点按灯架':'按 F 点灯')+'。普攻斩断血丝，背对飞头避开凝视，合体后进攻。',
       4:'巨龙剩一成血时进入最终狂暴，可继续攻击或'+(touch?'点按合击。':'按 F 合击。'),
     }
     get('map-brief').firstElementChild!.textContent=brief+instructions[stage]
     get('map-aid').textContent=stage===2 || stage===3 ? aidBrief(stage) : ''
-    get('map-team').textContent=getProfession(job).name+(stage===1?'　·　独行':'　＋　AI '+getProfession(companionFor(job)).name)
-    const best=readBest(stage)
+    get('map-team').textContent='当前职业　·　'+getProfession(job).name
+    const solo=readBest(stage,'solo'), ai=readBest(stage,'ai')
+    const times=[solo && '独行 '+solo.toFixed(1)+' 秒',ai && '携 AI '+ai.toFixed(1)+' 秒'].filter(Boolean)
     get('map-status').textContent=practice?['','首关','第二关','第三关'][gate]+'通关后解锁战绩，现可演练':
-      best?'已通关　·　个人最佳 '+best.toFixed(1)+' 秒':cleared(stage)?'已通关':'已开放'
-    start.textContent=stage===1?'单人联战':practice?'携 AI 伙伴演练':'携 AI 伙伴出发'
+      times.length?'最佳　'+times.join('　'):cleared(stage)?'已通关':'已开放'
+    start.textContent=stage===1?'两关联战':practice?'选择出战方式 · 演练':'选择出战方式'
   }
   function close() {
     view?.dispose()
@@ -105,18 +105,14 @@ export function setupRoute(character:Character, launch:(id:Stage,pursuit?:boolea
   trigger.onclick=show
   get('map-close').onclick=close
   dialog.oncancel=e=>{ e.preventDefault(); close() }
-  start.onclick=()=>{close(); launch(route[index].stage)}
-  single.onclick=()=>{if(route[index].stage===1){close(); launch(1,false)}}
-  coop.onclick=()=>{close(); invite(route[index].stage)}
+  start.onclick=()=>choose(route[index].stage,route[index].stage===1,close)
+  single.onclick=()=>{if(route[index].stage===1)choose(1,false,close)}
   dialog.onkeydown=e=>{
     if(e.altKey||e.metaKey||e.ctrlKey||e.isComposing)return
     if(['ArrowLeft','ArrowRight'].includes(e.code)){
       e.preventDefault()
       select((index+(e.code==='ArrowLeft'?-1:1)+route.length)%route.length)
       pins[index].focus({preventScroll:true})
-    } else if(!e.repeat && e.code==='KeyT'){
-      e.preventDefault()
-      coop.click()
     } else if(!e.repeat && (e.code==='Enter'||e.code==='NumpadEnter') && pins[index]===document.activeElement){
       e.preventDefault()
       start.click()

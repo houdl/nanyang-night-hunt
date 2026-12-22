@@ -183,6 +183,9 @@ test('双宠从自己的三招中选互补招式，同伴、目标、待发招�
   }
   assert.equal(requests.length,10)
   assert.deepEqual(requests.slice(-4).map(r=>r.data.双宠配合.队友战术),[null,'守绳','集火','支援'])
+  assert.deepEqual(await post(api,{...pair,team:{...team,tactic:0}},{},'/api/pet/order'),[200,'{"choice":1}'])
+  assert.equal(requests.at(-1).data.双宠配合.队友战术,'牵制')
+  assert.doesNotMatch(requests.at(-1).task,/守绳/)
 })
 
 test('双宠只接受不同种类及其合法招式，拒绝伪造战术、原始坐标或非完整摘要',async()=>{
@@ -191,7 +194,7 @@ test('双宠只接受不同种类及其合法招式，拒绝伪造战术、原�
   const api=petMiddleware(planner)
   const team={kind:'pendekar',move:'claw',same:false,tactic:null}
   const invalid=[{kind:'ranger',move:'dive'},{kind:'toString',move:null},{kind:'other'},{move:'ram'},
-    {move:['claw']},{move:'constructor'},{same:0},{tactic:0},{x:3},{prompt:'foo'}]
+    {move:['claw']},{move:'constructor'},{same:0},{tactic:3},{x:3},{prompt:'foo'}]
   const missing=Object.keys(team).map(key=>{
     const fields={...team}
     delete fields[key]
@@ -227,7 +230,7 @@ const bossView={stage:1,job:'ranger',gap:3,travel:7,dodges:2,hits:8,attacks:4,hu
 const allyView={stage:2,job:'healer',mate:'ranger',hp:100,allyHp:42,gap:6,mateGap:4,ropeCd:2,hits:3,hurt:1,
   slips:1,sand:false,weak:false,rage:true,targeted:true,move:'return'}
 const allyPath='/api/ally/order'
-test('最长合法摘要均可传送，双宠和首领接口支持组队摘要，双鬼配合仍由房间直传',async()=>{
+test('最长合法摘要均可传送，双宠、双鬼和 AI 队友支持各关战术摘要',async()=>{
   const planner=petPlanner(model,async()=>answer('{"choice":0}'))
   const api=petMiddleware(planner)
   const job='pendekar',history=Array(6).fill(99)
@@ -248,11 +251,14 @@ test('最长合法摘要均可传送，双宠和首领接口支持组队摘要�
   const rescuer={...companion,phase:'hunt',move:'thread',aimed:false,lit:false}
   const toyol={...base,stage:1,phase:2,misses:99,retreats:99,intercepts:99}
   const twins={...toyol,team:{self:1,playerGap:21.9,allyAction:'windup',allyMove:'pounce',allyNext:'pounce'}}
+  const market={stage:1,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,hits:99,hurt:99,
+    twin:false,weak:false,rage:false,targeted:false,move:'pounce'}
   const ally={stage:2,job,mate:job,hp:100,allyHp:100,gap:99,mateGap:99,ropeCd:99,hits:99,hurt:99,slips:99,
     sand:false,weak:false,rage:false,targeted:false,move:'return'}
   assert.ok(Buffer.byteLength(JSON.stringify(pets))>256)
   assert.equal(await planner.boss(twins),0)
   for(const [path,payload] of [['/api/pet/order',pets],['/api/boss/order',oil],['/api/boss/order',toyol],[allyPath,ally],
+    ['/api/boss/order',twins],[allyPath,market],
     ['/api/pet/order',villagePets],['/api/boss/order',head],[allyPath,companion],
     ['/api/boss/order',haunt],[allyPath,rescuer],
     ['/api/pet/order',lakePets],['/api/boss/order',dragon],[allyPath,lakeAlly]]) {
@@ -455,7 +461,7 @@ test('油鬼仔按走位、地面、狂暴及本局战绩选择原有三套连�
   assert.deepEqual(await metered(petMiddleware(petPlanner()),'/api/boss/order',view),[204,'',{source:'off'}])
 })
 
-test('双鬼有各自的配合提示，间距与同伴意图参与缓存，HTTP 不能伪造房间状态',async()=>{
+test('双鬼通过 HTTP 只接收夜市白名单摘要，间距与同伴意图参与缓存',async()=>{
   const requests=[]
   const planner=petPlanner(model,async (_,req)=>{
     const messages=JSON.parse(req.body).messages
@@ -465,12 +471,16 @@ test('双鬼有各自的配合提示，间距与同伴意图参与缓存，HTTP 
   const team={self:0,playerGap:3.2,allyAction:'windup',allyMove:'slam',allyNext:'claws'}
   const base={...bossView,phase:1,misses:0,retreats:0,intercepts:1}
   const order=fields=>planner.boss({...base,team:{...team,...fields}})
+  const api=petMiddleware(planner)
   for(const fields of [{self:2},{playerGap:-1},{playerGap:'4'},{playerGap:23},{allyAction:'dead'},
     {allyAction:'stunned'},{allyAction:'guard'},{allyMove:'spin'},{allyNext:'unexpected'},{raw:'prompt'}]) {
     assert.equal(await order(fields),undefined)
+    assert.deepEqual(await post(api,{...base,team:{...team,...fields}},{},'/api/boss/order'),[400,''])
   }
-  assert.deepEqual(await post(petMiddleware(planner),{...base,team},{},'/api/boss/order'),[400,''])
+  assert.deepEqual(await post(api,{...bossView,team},{},'/api/boss/order'),[400,''])
+  assert.deepEqual(await post(api,{...base,stage:2,team},{},'/api/boss/order'),[400,''])
   assert.equal(requests.length,0)
+  assert.deepEqual(await post(api,{...base,team},{},'/api/boss/order'),[200,'{"choice":1}'])
   for(const fields of [{},{},{self:1},{playerGap:4.9},{allyMove:'curse'},{allyNext:null}]) {
     assert.equal(await order(fields),1)
   }
@@ -486,6 +496,32 @@ test('双鬼有各自的配合提示，间距与同伴意图参与缓存，HTTP 
   await planner.boss(base)
   assert.equal(requests.at(-1).data.双鬼配合,undefined)
   assert.doesNotMatch(requests.at(-1).task,/双鬼|同伴/)
+})
+
+test('夜市 AI 队友按双鬼、独鬼和油鬼仔助战区分战术，不能上送其他关卡机关',async()=>{
+  const requests=[]
+  const api=petMiddleware(petPlanner(model,async(_,req)=>{
+    const messages=JSON.parse(req.body).messages
+    requests.push({task:messages[0].content,data:JSON.parse(messages[1].content)})
+    return answer('{"choice":0}')
+  }))
+  const state={stage:1,job:'healer',mate:'ranger',hp:72,allyHp:40,gap:4,mateGap:6,hits:1,hurt:3,
+    twin:true,weak:false,rage:false,targeted:true,move:'pounce'}
+  const order=fields=>post(api,{...state,...fields},{},allyPath)
+  for(const fields of [{},{},{twin:false},{move:'idle'},{move:'blink'},{move:'curse'},{move:'claws'},
+    {move:'slam'},{move:'slide',twin:false}])assert.deepEqual(await order(fields),[200,'{"choice":0}'])
+  assert.equal(requests.length,8)
+  const {task,data}=requests[0]
+  assert.match(task,/夜市/)
+  assert.doesNotMatch(task,/拉绳|铺沙/)
+  assert.deepEqual(data.choices.map(c=>c.战术),['牵制','集火','支援'])
+  assert.equal(data.双鬼在场,true)
+  assert.equal(requests[1].data.双鬼在场,false)
+  assert.match(requests.at(-1).data.当前招式,/油鬼仔/)
+  for(const change of [{stage:2},{move:'return'},{move:'slide'},{move:'constructor'},{move:['pounce']},
+    {twin:'true'},{twin:undefined},{aid:{}},{sand:true},{prompt:'raw'},{hurt:100}])
+    assert.deepEqual(await order(change),[400,''])
+  assert.equal(requests.length,8)
 })
 
 test('第二关 AI 队友只选战术，分清两人的职业与生命，逐项缓存并合并并发请求',async()=>{

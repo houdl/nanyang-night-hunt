@@ -23,7 +23,7 @@ export function reviewFacts(s:Battle,seat:Seat,player=s.player) {
   const choices:Focus[]=[]
   if(lethal)choices.push('lethal')
   if(frequent && frequent!==lethal && frequentHits>=2)choices.push('frequent')
-  if(row.assists || (stage>=2 && !row.damage))choices.push('partner')
+  if(s.partner && (row.assists || (stage>=2 && !row.damage)))choices.push('partner')
   if(taken || evades || guards)choices.push('defense')
   if(row.pet && !lethal)choices.push('pet')
   choices.push('offense','stage')
@@ -45,7 +45,7 @@ export function reviewText(f:ReviewFacts,focus:Focus) {
   const mechanic=[
     '等小鬼扑空再反击，别在它蓄力时抢攻。',
     '提前铺沙，把油鬼仔的滑行路线引过沙地。',
-    '带月印的人引开飞头，搭档点灯，合体后一起进攻。',
+    '引开飞头后点亮引魂灯，等它合体再进攻。',
     '灭世时集火龙珠，每名存活的猎人都要命中。',
   ][stage-1]
   const cause=focus==='lethal'?f.lethal:focus==='frequent'?f.frequent:null

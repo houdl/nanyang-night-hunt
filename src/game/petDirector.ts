@@ -202,7 +202,7 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:ModelCall<PetObservatio
         kind:kindOfPet(s,mate),
         move:mate.petTarget || (mate.petLife && mate.petLife.action!=='follow') ? null : attack?.move ?? nextPetMove(s,mate).move,
         same:(attack?.bossId ?? mate.targetBoss ?? 0)===(p.targetBoss??0),
-        tactic:(s.alley || s.stilts || s.lake) && tactic && tactic.until>now ? tactic.choice : null,
+        tactic:tactic && tactic.until>now ? tactic.choice : null,
       }
     }
     previous=undefined

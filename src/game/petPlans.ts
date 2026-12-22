@@ -36,30 +36,30 @@ const moves={
   bomoh:{attack:'站稳蓄力打出第三符',control:'先缚阵再引雷',survive:'拉开距离，等缚阵',ward:'用地面法阵绕过盾',
     slide:'等滑倒再落雷',escape:'拉开后用缚阵拖慢它',finish:'趁滑倒蓄力打第三符'},
   ranger:{attack:'第三箭上毒，标记集火',control:'留藤网截住突进',survive:'换方向，再放藤网',ward:'停射，留网等扑击',
-    slide:'在滑行路线上撒网',escape:'后撤撒网拦回滑',finish:'滑倒时标记，全队集火'},
+    slide:'在滑行路线上撒网',escape:'后撤撒网拦回滑',finish:'滑倒时标记弱点再集火'},
   healer:{attack:'毒雾封住敌人脚下',control:'留叶盾防突袭',survive:'退到安全处再回春',ward:'趁开盾为自己补血',
-    slide:'滑行前靠近队友开盾',escape:'离开滑道再放回春雾',finish:'趁滑倒用毒雾封路'},
+    slide:'滑行前用叶盾挡伤害',escape:'离开滑道再放回春雾',finish:'趁滑倒用毒雾封路'},
 } as const
 export function tactics({stage,job,situation}:Encounter) {
   const kit=moves[job]
   if(stage===4) {
     switch(situation) {
-      case 'engage': return ['跟我找浪墙的缺口','拉开七米挣断雷链','巨龙收招时集火龙首']
+      case 'engage': return ['跟我找浪墙的缺口','集中攻击发光的龙鳞','巨龙收招时集火龙首']
       case 'hurt': return ['先避开龙息再回头','逆着水流冲出漩涡','看倒影，贴近真龙出招']
-      case 'rage': return ['继续攻击，也能合击收尾','狂暴后向湖心靠拢','一起攻击打断灭世']
+      case 'rage': return ['继续攻击，也能合击收尾','狂暴后向湖心靠拢','攻击龙珠打断灭世']
     }
   }
   if(stage===3) {
     switch(situation) {
-      case 'engage': return ['带月印就引开飞头','搭档被缠，普攻割断血丝','鬼火追来，引它撞向躯体']
+      case 'engage': return ['带月印就引开飞头','血丝收紧后，普攻两次斩断','鬼火追来，引它撞向躯体']
       case 'hurt': return ['入夜快回灯光里','被寄生就连闪两次','被凝视时背向飞头跑']
-      case 'rage': return ['血祭时用普攻打断回血','躲开行尸，别被夹击','月印换人，及时交换位置']
+      case 'rage': return ['血祭时用普攻打断回血','躲开行尸，别被夹击','点灯后回到躯体旁反击']
     }
   }
   if(stage===2) {
     switch(situation) {
       case 'engage': return [kit.slide,'引它滑过巷心沙地','红线锁定后再侧移']
-      case 'hurt': return [kit.escape,'先躲回滑，再靠近队友','退到沙地另一侧']
+      case 'hurt': return [kit.escape,'先躲回滑，再找机会反击','退到沙地另一侧']
       case 'rage': return [kit.finish,'留闪避应对第二段滑行','狂暴滑行更快，提前铺沙']
     }
   }

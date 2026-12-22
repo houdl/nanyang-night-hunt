@@ -43,7 +43,7 @@ export function petJournal(button:HTMLButtonElement) {
           <section id="journal-attacks" role="tabpanel" aria-labelledby="moves-tab">
             <p class="journal-trigger">持续命中首领，灵宠会自动轮换出招。冷却 ${PET_COOLDOWN} 秒，不耗能，优先拾球。</p>
             <div id="journal-moves"></div>
-            <p class="journal-note">每次出击命中获得 1 点经验，多段命中只计一次。AI 和经验可调整出招顺序。单人用本机经验，联机用房间经验。</p>
+            <p class="journal-note">每次出击命中获得 1 点经验，多段命中只计一次。AI 和经验可调整出招顺序。你的灵宠经验保存在此浏览器。</p>
           </section>
           <section id="journal-tactics" role="tabpanel" aria-labelledby="lessons-tab">
             <div id="journal-track"></div>
@@ -111,9 +111,14 @@ export function petJournal(button:HTMLButtonElement) {
     const kind=petFor(job,job,guest?1:0)
     const rows=memories.list(kind,job)
     const total=rows.filter(row=>row.text).length
-    get('#journal-owner').textContent=getProfession(job).name+'　·　'+(guest?'同职协战':'灵宠成长')
+    get('#journal-owner').textContent=getProfession(job).name+'　·　'+(guest?'历史记录':'灵宠成长')
     get('#journal-title').textContent=petSpecies[kind]+'「'+petNames[kind]+'」'
-    get('#journal-switch').textContent=guest?'‹ 查看默认灵宠':'查看同职协战灵宠 ›'
+    // 曾同职协战的玩家仍可查阅旧记录，当前 AI 队友始终使用互补职业。
+    const alternate=petFor(job,job,1)
+    const toggle=get('#journal-switch')
+    toggle.hidden=!guest && !memories.list(alternate,job).some(row=>row.text) &&
+      !Object.values(petReport(alternate,job)).some(row=>row.casts)
+    toggle.textContent=guest?'‹ 查看当前灵宠':'查看旧灵宠记录 ›'
     get('.journal-head strong').textContent=total+'/'+rows.length
     renderMoves(kind)
     const track=get('#journal-track')
@@ -139,7 +144,7 @@ export function petJournal(button:HTMLButtonElement) {
       list.append(line)
     }
     get('#journal-note').textContent=guest
-      ? '两人选择同一职业时，队友携带这只灵宠。战术按你的职业学习。'
+      ? '这是该职业过去的协战记录，当前灵宠单独记录经验和战术。'
       : total ? '已学战术在相同战况下立即提示，离线也能使用。'
               : '出战时，灵宠会从 AI 建议中学习。遇到相同战况就能直接提醒你。'
     if(portraitKind!==kind){

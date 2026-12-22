@@ -177,15 +177,16 @@ export function battleLog() {
     const t=foes[id]
     if(s.lake) {
       const {move,executing}=s.lake
+      const finisher=s.partner?'双灵合击':'灵宠合击'
       for(const e of events) {
         if(e.type==='dragonPhase')add(boss,s.time,'翻江倒海','盘龙','击碎发光龙鳞，留意真身的倒影')
         if(e.type==='collapse')add(boss,s.time,'湖岸崩塌','碎裂','已碎裂 '+s.lake.broken.length+' 处，向湖心移动')
-        if(e.type==='rage')add(boss,s.time,'天怒龙威','狂暴','风暴收缩，一起打断灭世')
-        if(e.type==='finalRage')add(boss,s.time,'最终狂暴','追击加速','可以继续攻击，或发动双灵合击')
+        if(e.type==='rage')add(boss,s.time,'天怒龙威','狂暴','风暴收缩，攻击龙珠打断灭世')
+        if(e.type==='finalRage')add(boss,s.time,'最终狂暴','追击加速','可以继续攻击，或发动'+finisher)
         if(e.type==='won' && !s.lake.combined)add(boss,s.time,'珍尼湖巨龙','击败','巨龙生命耗尽')
         if(e.type==='resonate')add(boss,s.time,'龙魂共鸣','响应',players[e.seat??0]+'已发起合击')
         if(e.flood && e.type==='hit')add(boss,s.time,'湖水侵袭','−'+e.amount,players[e.seat??0]+'滞留险地')
-        if(e.type==='finish')add(boss,s.time,'双灵合击','终结','猎人与灵宠合力击败巨龙')
+        if(e.type==='finish')add(boss,s.time,finisher,'终结','猎人与灵宠合力击败巨龙')
       }
       if(move && !t.cast) {
         const ai=executing!==undefined

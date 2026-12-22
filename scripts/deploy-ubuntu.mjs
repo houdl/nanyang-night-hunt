@@ -159,7 +159,7 @@ exit 1
   }
   console.log('从本机检查',origin)
   const check = spawnSync(process.execPath,['scripts/check-coop.mjs',origin],{cwd,stdio:'inherit'})
-  if (check.status !== 0) throw new Error('远端容器已启动，外部联机检查失败。请核实 TCP '+port+' 的来源限制及本机依赖。')
+  if (check.status !== 0) throw new Error('远端容器已启动，外部游戏检查失败。请核实部署版本、TCP '+port+' 的来源限制及本机依赖。')
   console.log('游戏地址',origin)
 }
 

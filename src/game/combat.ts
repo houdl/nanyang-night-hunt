@@ -2,6 +2,7 @@ import { RULES } from './rules.ts'
 import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
 import { hitCause, type HitCause } from './combatStats.ts'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope, placeOil } from './alley.ts'
+import { marketAlly } from './marketAlly.ts'
 import { focusOpening, supportInput } from './teamSupport.ts'
 import { assistTask } from './teamplay.ts'
 import { AID, aidOpening, dismissAid, inAidArea, reflectAid, updateAid, type AidState } from './aid.ts'
@@ -206,24 +207,36 @@ export function createDuoBattle(job:Profession='pendekar', partnerJob:Profession
   return state
 }
 
-export function createAlleyBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
-  const state = pair(false, ALLEY.bossHp, job, partner)
+// 第二关起，明确传 null 表示独行。保留双人默认值，避免改变已有房间和回放的开局。
+function stageBattle(hp:number, job:Profession, partner:Profession|null):Battle {
+  if(partner!==null)return pair(false,hp,job,partner)
+  const state=createBattle({job})
+  // 少一名猎人和一只灵宠，保留全部机制，缩短需要独自持续输出的时间。
+  state.boss.hp=state.boss.maxHp=Math.round(hp*.6)
+  state.boss.targetSeat=0
+  return state
+}
+
+export function createAlleyBattle(job:Profession='pendekar', partner:Profession|null='pendekar'): Battle {
+  const state = stageBattle(ALLEY.bossHp, job, partner)
+  // 独行也从绳索旁开局，第一轮滑行前可以直接铺沙。
+  if(!state.partner)state.player.x=-RULES.playerSpacing
   state.aid=aidOpening(2)
   state.alley = { sand: 0, cooldown: 0, ropeX: 0, hits: 0 }
   pose(state.boss, 'chase', .35)
   return state
 }
 
-export function createStiltBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
-  const state=pair(false,STILTS.bossHp,job,partner)
-  const stilts=stiltOpening()
+export function createStiltBattle(job:Profession='pendekar', partner:Profession|null='pendekar'): Battle {
+  const state=stageBattle(STILTS.bossHp,job,partner)
+  const stilts=stiltOpening(state.boss.hp)
   Object.assign(state.boss,stilts.body,{kind:'penanggal', targetSeat:stilts.marked})
   pose(state.boss,'chase',STILTS.chaseTime)
   return {...state,stilts,aid:aidOpening(3)}
 }
 
-export function createLakeBattle(job:Profession='pendekar', partner:Profession='pendekar'): Battle {
-  const state=pair(false,LAKE.bossHp,job,partner)
+export function createLakeBattle(job:Profession='pendekar', partner:Profession|null='pendekar'): Battle {
+  const state=stageBattle(LAKE.bossHp,job,partner)
   state.boss.kind='naga'
   pose(state.boss,'chase',.56)
   return {...state,lake:lakeOpening(ARENA_RADIUS)}
@@ -243,12 +256,12 @@ function reinforcement():Boss {
 }
 
 // 转场是一次纯转换。重新挑战使用这个开局的副本，不能在上次结束的状态上再加补给。
-export function createPursuitAlley(first:Battle):Battle {
+export function createPursuitAlley(first:Battle, partner:Profession|null=first.partner?.job??companionFor(first.player.job)):Battle {
   const run=first.pursuit
   if(!run || first.alley || (first.status!=='won' && first.status!=='escaped'))
     throw new Error('联战首关尚未结束')
   const escaped=first.status==='escaped'
-  const s=createAlleyBattle(first.player.job,first.partner?.job??companionFor(first.player.job))
+  const s=createAlleyBattle(first.player.job,partner)
   s.boss.kind='minyak'
   s.boss.hp-=run.wounds
   s.pursuit={wounds:run.wounds,firstTime:first.time,escaped,log:run.log.map(line=>({...line}))}
@@ -268,7 +281,8 @@ export function createPursuitAlley(first:Battle):Battle {
   pose(ghost,'recover',3.5)
   s.twin=ghost
   s.twinOrb=null
-  for(const p of [s.player,s.partner!]) {
+  for(const p of [s.player,s.partner]) {
+    if(!p)continue
     const prior=p===s.player ? first.player : first.partner
     if(!prior)continue
     p.hp=prior.hp ? Math.min(p.maxHp,prior.hp+p.maxHp*PURSUIT.heal) : 0
@@ -276,7 +290,7 @@ export function createPursuitAlley(first:Battle):Battle {
     else aim(s,p)
   }
   s.boss.targetSeat=s.player.hp ? 0 : 1
-  ghost.targetSeat=s.partner!.hp ? 1 : 0
+  ghost.targetSeat=s.partner?.hp ? 1 : 0
   pursuitLog(s,'追入雨巷','补给','存活者回复 50% 最大生命 · 小鬼剩余 '+ghost.hp)
   return s
 }
@@ -1083,7 +1097,7 @@ function resolveChallenge(state:Battle) {
   const move=h.move!
   const goal=dragonGoal(state)
   if(goal)h.goal=goal
-  const pair=state.player.hp && state.partner!.hp
+  const pair=state.player.hp && state.partner?.hp
   const broken=move==='storm' ? !pair || distance(state.player,state.partner!)>=LAKE.linkDistance :
     h.meter!>=goal! && (!pair || !h.contributed || h.contributed.every(Boolean))
   if(!broken && b.progress<1)return
@@ -1096,7 +1110,7 @@ function resolveChallenge(state:Battle) {
   } else {
     const damage=spec.damage+(b.enraged?2:0)
     // 雷链两端同时结算。先锁定名单，防止第一席倒地后第二席被误判为独自生还。
-    const affected=[state.player,state.partner!].filter(p=>p.hp && lakeDanger(state,p))
+    const affected=[state.player,state.partner].filter((p):p is Player=>!!p?.hp && lakeDanger(state,p))
     for(const p of affected) {
       // 雷链与灭世针对整队，格挡和滚动无法替代分离或打断。护盾可以吸收伤害。
       if(move==='coil')applyDragonHit(state,p,damage)
@@ -1133,8 +1147,8 @@ function dragonCurrent(state:Battle,dt:number) {
     hits[index]=state.time+(spell==='wave'?b.duration:LAKE.pulse)
     return true
   }
-  for(const [i,p] of [state.player,state.partner!].entries()) {
-    if(!p.hp)continue
+  for(const [i,p] of [state.player,state.partner].entries()) {
+    if(!p?.hp)continue
     if(p.petLife?.hp && contact(p.petLife,i+2))hitPet(state,p,b,damage,emit)
     if(contact(p,i))applyDragonHit(state,p,damage)
     if(state.status!=='playing')return
@@ -2123,7 +2137,7 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
     tactic={choice:1,source:'local',active:false,until:state.time}
   if(state.lake)return lakeAlly(state,seat,p,keys,tactic)
   if(state.stilts)return stiltAlly(state,seat,p,keys,tactic,task)
-  if (!alley) return keys
+  if (!alley) return marketAlly(state,seat,p,keys,tactic)
   const walk = (x: number, z: number) => {
     const scale = Math.max(1, Math.hypot(x-p.x,z-p.z))
     keys.x = (x-p.x)/scale

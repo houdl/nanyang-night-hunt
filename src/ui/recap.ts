@@ -64,7 +64,7 @@ export function stageReview(state:Battle,seat:Seat) {
   return {
     stats,won,grade,remaining,split,assists,teammate,threat,
     warning:threat && (stats.lethal?'致命一击':'最常受击')+'　'+threat.boss+' · '+threat.move,
-    rating:won?'胜利获得 A。有伤害或机关协作时，承伤不超过最大生命的一半为 A+，零承伤为 S。':
+    rating:won?'胜利获得 A。有伤害或操作过机关时，承伤不超过最大生命的一半为 A+，零承伤为 S。':
       '按首领剩余生命评级。10% 以内为 B+，30% 以内为 B，60% 以内为 C，其余为 D。',
   }
 }

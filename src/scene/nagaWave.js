@@ -170,7 +170,7 @@ export function nagaWave(scene,reduced,clock,noise,level) {
   shadow.renderOrder=-4
   scene.add(body,spray,shadow)
   return (state,pose)=>{
-    const {boss:b,lake:h}=state
+    const {boss:b,lake:h,player,partner=player}=state
     const burst=pose && pose.descent>.135 && pose.descent<1
     const impact=!pose && state.status==='playing' && b.action==='pounce' &&
       (h.move==='mirror'||h.move==='doom'||h.move==='coil')
@@ -178,7 +178,8 @@ export function nagaWave(scene,reduced,clock,noise,level) {
     if(burst)uniforms.origin.value.set(0,-14.7)
     if(impact)uniforms.origin.value.set(b.x,b.z)
     const age=burst?(pose.descent-.135)/.865:impact?b.progress:-1
-    uniforms.hunters.value.set(state.player.x,state.player.z,state.partner.x,state.partner.z)
+    // 着色器取两个遮罩的并集，独行时复用同一猎人的位置。
+    uniforms.hunters.value.set(player.x,player.z,partner.x,partner.z)
     uniforms.power.value=burst?1:h.success?.53:h.move==='doom'?.93:.69
     uniforms.eruption.value=age
     body.visible=spray.visible=!reduced && age>=0 && age<1

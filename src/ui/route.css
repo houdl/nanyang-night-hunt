@@ -1,6 +1,5 @@
 #map-open { pointer-events:auto; margin-left:auto; display:flex; align-items:center; height:40px; gap:9px; margin-right:22px; color:var(--gold); font:600 16px var(--serif); letter-spacing:.09em }
-#map-open:hover,#map-close:hover,#map-invite:hover { color:white }
-#map-open + #coop { margin-left:0 }
+#map-open:hover,#map-close:hover { color:white }
 #map-open kbd { font-size:11px }
 #route { width:100vw; height:100svh; max-width:none; max-height:none; border:0; margin:0; padding:0; color:#fff0cc; background:radial-gradient(ellipse at 28% 52%,#104353,#071f2c 49%,#03121d 85%); overflow:auto }
 #route::backdrop { background:#051621 }
@@ -10,7 +9,7 @@
 .route-top img { width:clamp(34px,3vw,55px) }
 .route-top h2 { font-size:clamp(24px,2.1vw,40px); letter-spacing:.16em; line-height:1.1 }
 .route-top small { font-size:10px; letter-spacing:.18em }
-#map-close,#map-invite { color:var(--gold); font:600 16px var(--serif); letter-spacing:.15em; padding:11px }
+#map-close { color:var(--gold); font:600 16px var(--serif); letter-spacing:.15em; padding:11px }
 #route kbd { font:12px system-ui; letter-spacing:0 }
 .map-layout { gap:3vw; min-height:100%; padding:116px 6vw 74px 2vw }
 #islands { position:relative; flex:1; aspect-ratio:1.6; background:radial-gradient(ellipse,#15454d44 15%,transparent 70%) }
@@ -36,8 +35,7 @@
 #map-status { color:#88e4d6; font-size:14px }
 #map-single { flex:none; color:var(--gold); font-size:14px; min-height:40px; text-decoration:underline; text-underline-offset:4px }
 #map-single:hover { color:white }
-#map-invite { margin-top:10px; width:100%; padding:14px; border:1px solid #e9c47860; background:#17384677 }
-#map-start { font-size:clamp(17px,1.42vw,24px) }
+#map-start { font-size:clamp(16px,1.42vw,24px); letter-spacing:.12em }
 .map-guide { position:absolute; bottom:6%; width:62%; text-align:center; color:#a9bdc0; font-size:13px }
 @media (max-width:920px) {
   #map-open { margin-right:10px; font-size:13px; gap:4px; letter-spacing:0 }
@@ -50,7 +48,6 @@
 @media(max-width:650px) {
   #map-open { position:absolute; top:55px; right:0; height:34px; margin-right:0; background:#0a2634dc; border:1px solid #efc78066; padding:0 8px }
   #map-open svg { width:17px }
-  #map-open + #coop { margin-left:auto }
   .map-layout { flex-direction:column; padding:94px 0 34px; gap:26px; justify-content:center }
   #islands { flex:none; width:100% }
   #islands button { transform:translate(-50%,-15px); gap:5px }
@@ -83,5 +80,5 @@
   .map-record { min-height:32px }
   #map-single,#map-status { font-size:13px }
   #map-single { min-height:32px }
-  #map-invite,#map-start { font-size:15px; letter-spacing:.04em; padding:2px; margin:0; min-height:44px }
+  #map-start { grid-column:1/-1; font-size:15px; letter-spacing:.04em; padding:2px; margin:0; min-height:44px }
 }

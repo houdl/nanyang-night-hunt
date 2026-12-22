@@ -317,11 +317,11 @@ test('每个懒加载模块与样式均校验完整性，失败、被改写和�
   assert.deepEqual(requests.map(r => r.url), [origin + path])
 })
 
-test('Coolify 代理下 HTTP 和 WebSocket 都只允许配置的同源请求，邀请保留 HTTPS', async t => {
+test('Coolify 代理下 AI 接口允许配置的同源请求，真人联机即使同源也被拒绝', async t => {
   const { post, connect } = service(t, { COOLIFY_URL: origin })
   const headers = { host, origin, 'x-forwarded-proto': 'https', 'x-forwarded-host': host }
   assert.equal((await post(headers)).status, 204)
-  assert.deepEqual(await connect(headers), { type: 'host', origin })
+  await assert.rejects(connect(headers), /403/)
   for (const change of [
     { origin: 'https://other.example.com' },
     { host: 'other.example.com' },

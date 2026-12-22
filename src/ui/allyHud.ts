@@ -1,4 +1,4 @@
-import { allyTactics } from '../game/allyDirector.ts'
+import { allyTactics, marketAllyTactics } from '../game/allyDirector.ts'
 import type { UsageBucket } from '../game/agentUsage.ts'
 import { ALLEY, inSkillArea, isAreaSkill, sandProtects, type Battle } from '../game/combat.ts'
 import { assistTask } from '../game/teamplay.ts'
@@ -15,11 +15,20 @@ export function allyTokens(usage:UsageBucket) {
 // 客机的队友始终在 1 席。重连后只认当前控制权，不延用上个快照里的托管指令。
 export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
   const {player:p,partner:mate,boss:b}=state
-  if(!automated || !state.alley || !mate?.hp || !p.hp || state.status!=='playing')return
+  if(!automated || state.stilts || state.lake || !mate?.hp || !p.hp || state.status!=='playing')return
   const order=mate.allyTactic && mate.allyTactic.until>state.time ? mate.allyTactic : undefined
-  const task=order?allyTactics[order.choice]+(order.active?' · 执行中':' · 等时机'):'观察中'
+  if(!state.alley && !order)return
+  const tactics=state.alley?allyTactics:marketAllyTactics
+  const task=order?tactics[order.choice]+(order.active?' · 执行中':' · 等时机'):'观察中'
   let source=order?sources[order.source]:''
   if(usage.pending)source+=(source?' · ':'')+'等待模型'
+  const status={task,source,tokens:allyTokens(usage),active:!!order?.active}
+  if(!state.alley && order) {
+    const pair=b.hp && state.twin?.hp && b.kind!=='minyak' && state.twin.kind!=='minyak'
+    const cue=mate.job==='healer' && mate.action==='castQ'?'靠近队友的回春雾':
+      order.choice===0?(pair?'分开牵制双鬼':'留意首领预警'):directions[order.choice]
+    return {...status,cue}
+  }
   let cue=order?directions[order.choice]:state.time?'留意首领预警':'开战后选战术'
   const locked=b.action==='windup' && (b.skill==='return' || b.progress>=ALLEY.lockAt)
   const duty=assistTask(state,0)
@@ -33,5 +42,5 @@ export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
   else if(duty?.kind==='cover')cue='AI 守绳，留意血咒'
   else if(mate.job==='healer' && mate.action==='castQ')cue='靠近队友的回春雾'
   else if(focusOpening(state,0))cue='跟上队友，一起集火'
-  return {task,source,cue,tokens:allyTokens(usage),active:!!order?.active}
+  return {...status,cue}
 }

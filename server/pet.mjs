@@ -5,7 +5,7 @@ import { reviewKey, reviewPrompt, validReview } from './review.mjs'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
 import { petMoves, petSkills } from '../src/game/petCombat.ts'
-import { allyTactics, stiltAllyTactics, lakeAllyTactics } from '../src/game/allyDirector.ts'
+import { allyTactics, marketAllyTactics, stiltAllyTactics, lakeAllyTactics } from '../src/game/allyDirector.ts'
 import { bossTactics, hauntNames, KEEP_FOLLOW, stiltMoves, stiltPairs, dragonNames, dragonPhaseNames, dragonChoices, pairRange, skillNames, twinNames } from '../src/game/bossTactics.ts'
 import { ALLEY, ARENA_RADIUS, STILTS } from '../src/game/combat.ts'
 import { LAKE } from '../src/game/lake.ts'
@@ -32,8 +32,8 @@ const bossMetrics=['gap','travel','dodges','hits','attacks','hurt']
 const toyolMetrics=['misses','retreats','intercepts']
 const oilMetrics=['side','approach','slips']
 const oilFlags=['sand','oily','rage']
-const allyMetrics=['gap','mateGap','ropeCd','hits','hurt','slips']
-const allyFlags=['sand','weak','rage','targeted']
+const allyMetrics=['gap','mateGap','hits','hurt']
+const allyFlags=['weak','rage','targeted']
 const pursuitFields=['stage','job','decision','toyolHp','hp','allyHp','gap','playerGap','wounds','hurt','move']
 const aidFields=['stage','job','decision','bossHp','hp','allyHp','gap','playerGap','weak','hurt','move']
 const pursuitKeys=input=>input.stage===1?pursuitFields:aidFields
@@ -54,20 +54,20 @@ const pursuitChoices={
   answer:['拒绝支援','到夜市支援小鬼'],
   escape:['留下死战','逃往雨巷'],
 }
-const allyFields=['stage','job','mate','hp','allyHp',...allyMetrics,...allyFlags,'move']
-const stiltAllyMetrics=['gap','mateGap','hits','hurt','cycle','lampGap']
-const stiltAllyFlags=['weak','rage','targeted']
-const stiltAllyFields=['stage','job','mate','hp','allyHp',...stiltAllyMetrics,...stiltAllyFlags,'phase']
+const commonAllyFields=['stage','job','mate','hp','allyHp',...allyMetrics,...allyFlags]
+const marketAllyFields=[...commonAllyFields,'move','twin']
+const alleyAllyFields=[...commonAllyFields,'move','ropeCd','slips','sand']
+const stiltAllyFields=[...commonAllyFields,'cycle','lampGap','phase']
 const hauntAllyFields=[...stiltAllyFields,'move','aimed','lit']
 const allyAidFields=['plan','target','follow','role','mateRole','ready','danger','mateDanger']
 const allyRoles={rope:'拉绳铺沙',lamp:'点亮引魂灯',lure:'引开飞头',evade:'避开预警',cover:'掩护搭档'}
-const lakeAllyMetrics=['gap','mateGap','hits','hurt','cycle','broken']
-const lakeAllyFields=['stage','job','mate','hp','allyHp',...lakeAllyMetrics,...stiltAllyFlags,'phase']
+const lakeAllyFields=[...commonAllyFields,'cycle','broken','phase']
 const lakePhases=['hunt','dive','rage','finish']
 const lakeBossFields=['cycle','broken','pairGap','casts','rage','radius','heals','petHits']
 const stiltBossFields=['cycle','bodyGap','lampGap','rage','planning']
 const stiltRoles={lure:'引开飞头',light:'点亮引魂灯',strike:'合体集火'}
 const allyMoves=['idle','slide','rush','return','spin','jets']
+const tacticsByStage={1:marketAllyTactics,2:allyTactics,3:stiltAllyTactics,4:lakeAllyTactics}
 const allyGoals=['引导滑行穿过沙地，准备拉绳铺沙','抓住首领破绽，与真人合力进攻','靠近真人，按职业治疗、护盾或拦截']
 const allyChoices=allyTactics.map((name,id)=>({id,战术:name,目标:allyGoals[id]}))
 const orderFields=['stage','job','kind',...metrics,'ward','weak','history']
@@ -102,7 +102,7 @@ function validOrder(input) {
   if(keys!==pairKeys || !team || Object.keys(team).sort().join(',')!=='kind,move,same,tactic')return false
   return team.kind!==kind && professions.some(p=>p.id===team.kind) &&
     (team.move===null || petMoves[team.kind].includes(team.move)) && typeof team.same==='boolean' &&
-    (team.tactic===null || ((stage===2 || stage===3 || stage===4) && allyChoices.some(c=>c.id===team.tactic)))
+    (team.tactic===null || allyChoices.some(c=>c.id===team.tactic))
 }
 const twinActions={chase:'追击',windup:'蓄力',pounce:'出招',guard:'正面格挡',stunned:'失衡',flee:'逃跑',recover:'收招'}
 const twinMove=move=>['pounce','blink','slam','curse','claws'].includes(move)
@@ -116,7 +116,9 @@ function validTeam(team) {
 }
 function validBoss(input) {
   if(!input || !validObservation(input) || !bossMetrics.every(k=>counter(input[k])))return false
-  const keys=Object.keys(input).filter(k=>k!=='eligible').sort().join(',')
+  // 带 AI 伙伴时，夜市双鬼的配合摘要也会从本地战斗通过 HTTP 发来。
+  if(Object.hasOwn(input,'team') && (input.stage!==1 || input.phase===undefined || !validTeam(input.team)))return false
+  const keys=Object.keys(input).filter(k=>k!=='eligible' && k!=='team').sort().join(',')
   if(Object.hasOwn(input,'eligible')) {
     if(keys!==dragonKeys && keys!==hauntBossKeys)return false
     const ids=input.eligible
@@ -153,13 +155,14 @@ function validBoss(input) {
 }
 
 function allyKeys(input) {
+  if(input.stage===1)return marketAllyFields
   if(input.stage===4)return lakeAllyFields
   if(input.stage===3)return Object.hasOwn(input,'move') ? hauntAllyFields : stiltAllyFields
-  return allyFields
+  return alleyAllyFields
 }
 
 function validAllyAid({stage,aid}) {
-  if(!aid || stage===4 || Object.keys(aid).length!==allyAidFields.length ||
+  if(!aid || (stage!==2 && stage!==3) || Object.keys(aid).length!==allyAidFields.length ||
     !allyAidFields.every(k=>Object.hasOwn(aid,k)))return false
   const roles=stage===2 ? [null,'rope','evade','cover'] : [null,'lamp','lure','evade','cover']
   const {plan,target,follow,role,mateRole,ready,danger,mateDanger}=aid
@@ -171,19 +174,22 @@ function validAllyAid({stage,aid}) {
 }
 
 function validAlly(input) {
-  if(!input || ![2,3,4].includes(input.stage))return false
-  const lake=input.stage===4, stilts=input.stage===3
+  if(!input || ![1,2,3,4].includes(input.stage))return false
   const fields=allyKeys(input), aid=Object.hasOwn(input,'aid')
   if(Object.keys(input).length!==fields.length+(aid?1:0) || !fields.every(k=>Object.hasOwn(input,k)) ||
     (aid && !validAllyAid(input)))return false
+  if(![input.job,input.mate].every(job=>professions.some(p=>p.id===job)) ||
+    ![input.hp,input.allyHp].every(n=>Number.isInteger(n) && n>=0 && n<=100) ||
+    !allyMetrics.every(k=>counter(input[k])) || !allyFlags.every(k=>typeof input[k]==='boolean'))return false
+  if(input.stage===1)return typeof input.twin==='boolean' &&
+    (input.move==='idle' || twinMove(input.move) || (!input.twin && input.move==='slide'))
+  if(input.stage===2)return counter(input.ropeCd) && counter(input.slips) &&
+    typeof input.sand==='boolean' && allyMoves.includes(input.move)
+  if(!counter(input.cycle) || !input.cycle)return false
+  if(input.stage===4)return counter(input.broken) && input.broken<=LAKE.sectors && lakePhases[input.cycle-1]===input.phase
   if(fields===hauntAllyFields && (typeof input.lit!=='boolean' || typeof input.aimed!=='boolean' ||
     (input.move==='idle' ? input.aimed : input.phase!=='hunt' || !hauntMove(input.move))))return false
-  return [input.job,input.mate].every(job=>professions.some(p=>p.id===job)) &&
-    [input.hp,input.allyHp].every(n=>Number.isInteger(n) && n>=0 && n<=100) &&
-    (lake?lakeAllyMetrics:stilts?stiltAllyMetrics:allyMetrics).every(k=>counter(input[k])) &&
-    (lake||stilts?stiltAllyFlags:allyFlags).every(k=>typeof input[k]==='boolean') &&
-    (lake ? input.cycle>0 && input.broken<=LAKE.sectors && lakePhases[input.cycle-1]===input.phase :
-      stilts ? input.cycle>0 && ['hunt','return','exposed'].includes(input.phase) : allyMoves.includes(input.move))
+  return counter(input.lampGap) && ['hunt','return','exposed'].includes(input.phase)
 }
 
 function validJoint({stage,decision,move,allyHp,joint:t}) {
@@ -258,6 +264,13 @@ function pursuitPrompt(o) {
 }
 
 function allyPrompt(o) {
+  if(o.stage===1)return {
+    真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
+    自己距首领米数:o.gap,队友距离米数:o.mateGap,自己被锁定:o.targeted,真人命中:o.hits,真人受击:o.hurt,
+    双鬼在场:o.twin,首领露出破绽:o.weak,首领狂暴:o.rage,
+    当前招式:o.move==='idle'?'未出招':o.move==='slide'?'油鬼仔滑行':skillNames[o.move],
+    choices:marketAllyTactics.map((战术,id)=>({id,战术})),
+  }
   if(o.stage===4)return {
     真人职业:professions.find(p=>p.id===o.mate).name,自己生命百分比:o.hp,真人生命百分比:o.allyHp,
     阶段:dragonPhaseNames[o.phase],已碎湖岸:o.broken,收招中:o.weak,
@@ -299,7 +312,7 @@ function orderPrompt(o) {
     ...(o.stage===3 ? {主人分工:stiltRoles[o.stiltRole]} : {}),
     ...(t ? {双宠配合:{
       同伴:petSpecies[t.kind],同伴出招或待发:partner?.name??null,招式效果:partner?.description??null,
-      同一目标:t.same,队友战术:t.tactic===null ? null : (o.stage===4?lakeAllyTactics:o.stage===3?stiltAllyTactics:allyTactics)[t.tactic],
+      同一目标:t.same,队友战术:t.tactic===null ? null : tacticsByStage[o.stage][t.tactic],
     }} : {}),
     最近数秒:{主人移动米数:o.walk,其中横移米数:o.side,首领移动米数:o.chase,
       起始距离:o.near,当前距离:o.far,主人命中:o.strikes,首领起手:o.threats,
@@ -434,10 +447,15 @@ async function choose(model,encounter,send) {
     task='你是南洋夜狩玩家的灵宠战术助手。根据双方走位、近期攻防和各招出击成功记录，选择下一次应优先使用的攻击。快速移动时偏向范围技，开盾避开弹体，遇到破绽重击。'
     if(stage===4)task+='配合搭档灵宠，分身期间等待主人辨认真身，收招时集中攻击。'
     else if(stage===3)task+='配合主人引离飞头或守灯，合体失衡后集中输出。破血丝和打断血祭需要猎人亲自普攻。'
-    else if(encounter.team)task+='结合另一只灵宠的招式与队友战术互补。同一目标时交替打失衡与输出，单体重击和范围技相互配合。目标分开时优先应付自己的目标，有机会用范围技支援。守绳时配合截停，集火时抓破绽，支援时优先牵制。只选自己的招式编号。'
+    else if(encounter.team) {
+      task+='结合另一只灵宠的招式与队友战术互补。同一目标时交替打失衡与输出，单体重击和范围技相互配合。目标分开时优先应付自己的目标，有机会用范围技支援。'
+      task+=stage===1?'牵制时分担双鬼压力，':'守绳时配合截停，'
+      task+='集火时抓破绽，支援时优先牵制。只选自己的招式编号。'
+    }
   } else if(encounter.mate) {
     context=allyPrompt(encounter)
-    task=stage===4 ? '你是珍尼湖的 AI 队友。找浪墙缺口并挣断雷链，优先击鳞、识破真身和协力打断灭世，巨龙收招时集火龙首，搭档危急时支援。只选战术编号。' :
+    task=stage===1 ? '你是村口夜市的 AI 队友。双鬼在场时可牵制一只小鬼，敌人露出破绽时配合集火，真人生命低或频繁受击时优先支援。避让油鬼仔滑行，走位与技能由游戏实时决定。只选战术编号。' :
+      stage===4 ? '你是珍尼湖的 AI 队友。找浪墙缺口并挣断雷链，优先击鳞、识破真身和协力打断灭世，巨龙收招时集火龙首，搭档危急时支援。只选战术编号。' :
       stage===3 ? '你是高脚屋的 AI 队友。有月印则引开飞头，否则尽快点灯。搭档被缠或低血时支援，血祭及合体时集火。游戏实时处理割丝、连闪、背身避视、夜行避险、躲行尸和引鬼火。只选战术编号。' :
       '你是南洋夜狩第二关的 AI 队友。role 是你的职业。根据两人的血量、距离、职业与战况选择下一段战术。真人血量低或频繁受击时优先支援，首领露出破绽时配合集火。首领滑行且场上有沙或即将能铺沙时可守绳，旋刃和油浪无法用沙截停。只选战术编号，走位、闪避、铺沙和技能时机由游戏实时决定。'
     if(encounter.aid) {
@@ -544,9 +562,8 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     return run(id,input,60000,signal,onUsage)
   }
   plan.boss=(input,signal,onUsage)=>{
-    // 协战信息只由房间内的观察器附加。单机 HTTP 接口继续严格校验原有字段。
-    const {team,...base}=input??{}
-    const valid=validBoss(base) && (team===undefined || (base.stage===1 && base.phase!==undefined && validTeam(team)))
+    const team=input?.team
+    const valid=validBoss(input)
     const id=valid && ['boss',input.stage,input.job,
       ...bossMetrics.map(k=>input[k]),...input.history,
       ...(input.phase===undefined ? [] : [input.phase,...toyolMetrics.map(k=>input[k])]),

@@ -22,7 +22,8 @@ export function lakeOrders(state:Battle,touch:boolean,attack:string) {
   const casting=b.action==='windup'
   const role=(seat:0|1)=>{
     const actor=seat===0?p:mate
-    if(!actor?.hp)return '已倒地'
+    if(!actor)return ''
+    if(!actor.hp)return '已倒地'
     if(lakeUnsafe(state,actor) ||
       (cracking!==undefined && Math.hypot(actor.x,actor.z)>LAKE.innerRadius && lakeSector(actor)===cracking))return '撤离'
     if(casting) {
@@ -55,7 +56,8 @@ export function lakeOrders(state:Battle,touch:boolean,attack:string) {
   else if(move==='breath')hint=mine==='避火'?'迎着火线闪过，绕到龙头背后':'跟在火线后方移动'
   else if(phase==='finish'){
     const command=touch?'点按合击':'按 F 合击'
-    hint=ready[0]?'已响应，等待搭档时可继续攻击和闪避':
+    hint=!mate?.hp?'继续攻击或'+(touch?'点按':'按 F 发动')+'灵宠合击':
+      ready[0]?'已响应，等待搭档时可继续攻击和闪避':
       (ready[1]?'队友已响应，':'')+'继续攻击或'+command
   }
   else if(phase==='rage')hint='风暴半径 '+radius.toFixed(1)+' 米 · 向湖心靠拢'
@@ -68,7 +70,7 @@ export function lakeHud(root:HTMLElement,arena:{project:(p:{x:number,z:number},h
   const pull=get('pull-rope') as HTMLButtonElement
   const label=pull.querySelector('span')!
   const hint=get('hint'),task=get('ally-task'),cue=get('ally-cue'),source=get('ally-source'),tokens=get('ally-tokens')
-  get('ally').classList.add('managed')
+  if(!get('ally').hidden)get('ally').classList.add('managed')
   return (s:Battle,usage:UsageBucket,ui:string,attack:string)=>{
     const {phase,ready}=s.lake!
     const order=lakeOrders(s,touch,attack)
@@ -76,7 +78,7 @@ export function lakeHud(root:HTMLElement,arena:{project:(p:{x:number,z:number},h
     if(root.dataset.task!==phase)root.dataset.task=phase
     set(task,'你 · '+order.mine)
     task.classList.toggle('active',order.mine==='攻龙首')
-    set(cue,(coop?'队友':'AI')+' · '+order.other)
+    set(cue,s.partner?(coop?'队友':'AI')+' · '+order.other:'')
     set(source,dragonPhaseNames[phase])
     const t=s.partner?.allyTactic
     set(tokens,coop?'':t && t.source!=='local' && t.until>s.time ?
@@ -94,7 +96,7 @@ export function lakeHud(root:HTMLElement,arena:{project:(p:{x:number,z:number},h
     pull.hidden=!active || !s.player.hp || phase!=='finish'
     if(pull.hidden)return
     pull.disabled=!order.can
-    const text=ready[0]?'已响应':ready[1]?'响应合击':'双灵合击'
+    const text=ready[0]?'已响应':!s.partner?.hp?'灵宠合击':ready[1]?'响应合击':'双灵合击'
     set(label,text)
     if(pull.getAttribute('aria-label')!==text)pull.setAttribute('aria-label',text)
   }
@@ -108,7 +110,7 @@ export function lakeReport(el:HTMLElement,s:Battle,seat:0|1,meter:AgentUsage) {
   const stats=[
     title+'　'+total.toFixed(1)+' 秒',
     ...(times.length>1?[breakdown]:[]),
-    '你的伤害 '+player.damage+'　协作 '+player.assists+' 次　灵宠伤害 '+player.pet+'　经验 +'+player.xp,
+    '你的伤害 '+player.damage+(s.partner?'　协作 ':'　机关操作 ')+player.assists+' 次　灵宠伤害 '+player.pet+'　经验 +'+player.xp,
     '全程模型调用 '+usage.calls+' 次　'+tokens+' tokens',
   ]
   set(el,stats.join('\n'))

@@ -157,7 +157,7 @@ export function nagaTide(root,reduced) {
     body.visible=lane.visible=active
     foam.visible=active && !reduced
     if(!active)return
-    const {boss,lake,player,partner}=state
+    const {boss,lake,player,partner=player}=state
     const x=lake.gapX??0,z=waveZ(boss)
     body.position.set(x,.07,z)
     foam.position.copy(body.position)

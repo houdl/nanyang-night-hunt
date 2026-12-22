@@ -25,7 +25,8 @@ export function warmNext(stage:Stage) {
 }
 
 export async function enterHunt(...args:Parameters<typeof mountHunt>) {
-  const [outfit,sound,leave,duo,stage=1,pursuit,prior]=args
+  const [outfit,sound,leave,group,stage=1,pursuit,prior]=args
+  const duo=typeof group==='object'?group:undefined
   performance.clearMarks('hunt-start')
   performance.clearMarks('hunt-first-frame')
   performance.mark('hunt-start')
@@ -54,7 +55,7 @@ export async function enterHunt(...args:Parameters<typeof mountHunt>) {
       await preloadStage(current)
     }
     if(buffer?.closed)return
-    const room=duo && buffer ? {...duo,first:buffer.take()} : undefined
+    const room=duo && buffer ? {...duo,first:buffer.take()} : group
     mountHunt(outfit,sound,leave,room,current,pursuit,prior)
     performance.mark('hunt-first-frame')
   } catch (error) {

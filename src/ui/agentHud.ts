@@ -224,7 +224,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat,touch=
   function review(meter:AgentUsage,state:Battle,remote?:LiveTactics) {
     const usage=agentSummary(meter,state.player)
     const stats=[label+' '+usage.total+' tokens']
-    if((initial.alley || initial.stilts || initial.lake) && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
+    if(initial.partner && (!coop || meter.ally.last || meter.ally.pending))stats.push('其中 AI 队友 '+allyTokens(meter.ally))
     stats.push('输入 '+usage.input,'输出 '+usage.output)
     if(usage.cache)stats.push('缓存 '+usage.cache+' 次')
     if(usage.pending)stats.push('等待 '+usage.pending+' 项')

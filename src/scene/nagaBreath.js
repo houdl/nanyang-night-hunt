@@ -144,8 +144,9 @@ export function nagaBreath(root,beam,reduced) {
       }
       return
     }
-    u.hunters.value[0].set(state.player.x,1.23,state.player.z)
-    u.hunters.value[1].set(state.partner.x,1.23,state.partner.z)
+    const {player,partner=player}=state
+    u.hunters.value[0].set(player.x,1.23,player.z)
+    u.hunters.value[1].set(partner.x,1.23,partner.z)
     u.clock.value=t
     u.power.value=power*(reduced?.59:.93)
     const dx=end.x-start.x,dz=end.z-start.z,length=Math.hypot(dx,dz)||1

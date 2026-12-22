@@ -44,7 +44,8 @@ export function lakeStrategy(state:Battle) {
   if(executing!==undefined && follow)return {status:'AI 执行中',note:'追击 · '+dragonNames[follow]}
   if(tactic!==undefined)return {status:'AI 已选招',note:sample+'准备'+dragonNames[dragonChoices[tactic]]}
   const {player:p,partner:q}=state
-  const space=p.hp && q?.hp?'猎人间距 '+Math.round(Math.hypot(p.x-q.x,p.z-q.z))+' 米':'剩余 1 人'
+  const space=!q?'距你 '+Math.round(Math.hypot(p.x-state.boss.x,p.z-state.boss.z))+' 米':
+    p.hp && q.hp?'猎人间距 '+Math.round(Math.hypot(p.x-q.x,p.z-q.z))+' 米':'剩余 1 人'
   return {note:space+' · '+(phase==='rage' || phase==='finish'?'半径 '+Math.round(lake.radius)+' 米':dragonPhaseNames[phase])}
 }
 

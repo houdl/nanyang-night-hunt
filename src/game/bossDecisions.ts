@@ -58,7 +58,7 @@ function observation(o:BossObservation) {
     const activity=o.heals?'猎人受到治疗 '+o.heals+' 次':o.petHits?'灵宠命中 '+o.petHits+' 次':'安全圈半径约 '+o.radius+' 米'
     return pair+'，'+activity
   }
-  if(o.stage===3)return gap+'，'+(o.lampGap===99?'搭档已倒地':o.lampGap?'搭档距灯约 '+o.lampGap+' 米':'搭档在灯旁')
+  if(o.stage===3)return gap+'，'+(o.lampGap===99?'飞头距躯体约 '+o.bodyGap+' 米':o.lampGap?'搭档距灯约 '+o.lampGap+' 米':'搭档在灯旁')
   if(o.stage===2) {
     const movement=o.side?'目标侧移约 '+o.side+' 米':'目标几乎没有侧移'
     return movement+'，'+(o.oily?'正踩在油上':o.sand?'地面已铺沙':gap)
