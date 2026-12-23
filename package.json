@@ -15,6 +15,7 @@
     "bench:boss": "node --experimental-strip-types scripts/bench-boss-agents.mjs",
     "test:toyol": "node --experimental-strip-types scripts/test-toyol.mjs",
     "test:minyak": "node --experimental-strip-types scripts/test-minyak.mjs",
+    "test:participation": "node --experimental-strip-types scripts/test-participation.mjs",
     "test:teamplay": "node --experimental-strip-types --test tests/team*.test.mjs && node --experimental-strip-types scripts/test-teamplay.mjs",
     "test:pursuit": "node --experimental-strip-types --test tests/pursuit*.test.mjs tests/aid-*.test.mjs tests/joint-*.test.mjs tests/night-assist.test.mjs",
     "coop": "npm run build && vite preview --host 0.0.0.0 --port 4173"

@@ -67,7 +67,7 @@ function wind(s:Battle) {
   clearPillars(b,1.05)
   r.hitMask=0
   b.targetSeat=s.partner?.hp && (r.cycle%2===0 || !s.player.hp)?1:0
-  enter(s,'windup',(r.strike===3?2.7:1.3)*(b.enraged ? .86 : 1))
+  enter(s,'windup',(r.strike===3?2.35:1.2)*(b.enraged ? .86 : 1))
   aim(s)
 }
 

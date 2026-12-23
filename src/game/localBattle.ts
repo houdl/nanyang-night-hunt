@@ -1,3 +1,4 @@
+import { beginTeamwork } from './challenge.ts'
 import { createAlleyBattle, createBattle, createDuoBattle, createGroveBattle, createRidgeBattle, createLakeBattle, createPursuitBattle, createStiltBattle, type Battle } from './combat.ts'
 import { companionFor } from './rules.ts'
 import type { Profession } from './character'
@@ -5,8 +6,13 @@ import type { Stage, LocalMode } from './progress'
 
 // 关卡决定机关，出战方式决定队伍。重试追击时复用入场状态，避免重复补血或扣除援军伤势。
 export function localBattle(job:Profession, mode:LocalMode, stage:Stage, pursuit:boolean|Battle=false):Battle {
-  if(typeof pursuit==='object')return structuredClone(pursuit)
-  const partner=mode==='ai'?companionFor(job):null
+  const state=typeof pursuit==='object'?structuredClone(pursuit):
+    startStage(job,mode==='ai'?companionFor(job):null,stage,pursuit)
+  if(mode==='ai')state.teamwork=beginTeamwork()
+  return state
+}
+
+function startStage(job:Profession,partner:Profession|null,stage:Stage,pursuit:boolean):Battle {
   switch(stage) {
     case 1:
       if(pursuit)return createPursuitBattle(job,partner??undefined)

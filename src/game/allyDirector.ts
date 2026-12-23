@@ -1,3 +1,4 @@
+import { covering, defendOnly } from './challenge.ts'
 import { marketTarget } from './marketAlly.ts'
 import { allyInput, canLakeInteract, type AllyTactic, type Battle, type BattleInput, type Player } from './combat.ts'
 import { AGENT_CONFIG } from './agentConfig.ts'
@@ -137,6 +138,10 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   function input(s:Battle,mateInput?:BattleInput) {
     if(battle!==s) { reset(); battle=s }
     const p=seat===0?s.player:s.partner, mate=seat===0?s.partner:s.player
+    if(seat===1 && covering(s)) {
+      if(actor)suspend()
+      return defendOnly(allyInput(s,seat))
+    }
     if(s.grove || s.ridge)return allyInput(s,seat)
     const {alley,stilts,lake}=s
     const market=!alley && !stilts && !lake

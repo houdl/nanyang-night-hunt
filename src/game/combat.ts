@@ -1,3 +1,4 @@
+import { beginTeamwork, covering, defendOnly, leadTeam, type Teamwork } from './challenge.ts'
 import { GROVE, startGrove, updateGrove, interruptChant, groveGuarded, groveSkillLocked, nearestSpirit, type GroveState } from './grove.ts'
 import { RIDGE, startRidge, updateRidge, clearPillars, type RidgeState } from './ridge.ts'
 import { wildAlly } from './wildAlly.ts'
@@ -134,6 +135,7 @@ export type BattleEvent = {
   shadeId?: number, x?: number, z?: number
 }
 export type Battle = {
+  teamwork?:Teamwork
   tour?:import('./tour.ts').Tour
   agentUsage?:import('./agentUsage.ts').AgentUsage
   bossReview?:import('./bossDecisions.ts').BossDecision[]
@@ -280,6 +282,7 @@ export function createPursuitAlley(first:Battle, partner:Profession|null=first.p
     throw new Error('联战首关尚未结束')
   const escaped=first.status==='escaped'
   const s=createAlleyBattle(first.player.job,partner)
+  if(first.teamwork && partner)s.teamwork=beginTeamwork()
   s.boss.kind='minyak'
   s.boss.hp-=run.wounds
   s.pursuit={wounds:run.wounds,firstTime:first.time,escaped,log:run.log.map(line=>({...line}))}
@@ -393,6 +396,11 @@ function advanceDragonPhase(state:Battle,p:Player) {
 function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, source?:Ability|PetAttack, strike?:Strike) {
   if(!b.hp || state.status!=='playing')return
   const pet=typeof source==='object' ? source : undefined
+  // 携 AI 时搭档和它的灵宠负责牵制。破招后恢复全额伤害，奖励玩家创造的集火机会。
+  if(state.teamwork && p===state.partner && b.action!=='stunned') {
+    damage*=.75
+    stagger=Math.round(stagger*.75)
+  }
   const markBonus=b.mark>0 ? 1.25 : 1
   damage *= markBonus
   const weak = b.action === 'stunned'
@@ -702,6 +710,8 @@ function endBattle(state: Battle, result: 'won' | 'lost' | 'escaped') {
 }
 
 function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, origin?:Pick<BattleEvent,'flood'|'aid'>) {
+  // 本地领队倒地会立即结算，范围技同帧波及搭档时不能再次判负。
+  if(state.status!=='playing')return
   // 主将的滑行、鬼火会移动，命中时间不能只靠起手预估。按每名猎人的真实受伤时刻二次错峰。
   const joint=state.aid?.guest && (origin?.aid || source===state.boss)
   if(joint && p.jointHit && p.jointHit.aid!==!!origin?.aid && state.time-p.jointHit.at<AID.hitGap-1e-9)return
@@ -719,7 +729,7 @@ function hurtPlayer(state: Battle, p: Player, damage: number, source?: Boss, ori
   emit(state, p, { type: 'hit', target: 'player', amount, cause:hitCause(state,source,origin), ...origin }, source)
   if (p.hp === 0) {
     pose(p, 'dead')
-    if (state.player.hp || state.partner?.hp) return
+    if (state.player.hp || (!state.teamwork && state.partner?.hp)) return
     endBattle(state, 'lost')
     emit(state, p, { type: 'lost', target: 'player' }, source)
   } else if(!origin?.aid)pose(p, 'hurt', .28) // 援军不能用硬直打断点灯、救援和反击。
@@ -752,7 +762,7 @@ function collide(state: Battle, p: Player, b: Boss) {
     pose(b, 'recover', .95)
     return
   }
-  hurtPlayer(state, p, b.enraged ? 20 : b.attacks === 1 ? 8 : 15, b)
+  hurtPlayer(state, p, b.enraged ? 24 : b.attacks === 1 ? 8 : 15, b)
   if (state.status === 'lost') return
   if (p.hp && b.stealing && p.energy) {
     b.stolen = Math.min(p.energy, RULES.stealAmount)
@@ -2063,6 +2073,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if(state.aid?.guest && state.time+1e-9>=state.aid.guest.until)dismissAid(state)
   const enemies = bosses(state)
   advanceAbilityTimers(state,dt,enemies)
+  if(second && covering(state))second=defendOnly(second)
   if (state.alley) updateSand(state, first, second, dt)
   if (state.stilts) updateLamp(state,first,second,dt)
   if(state.lake?.phase==='finish') {
@@ -2078,12 +2089,15 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   // 先读取双方操作并扣费，再依次结算命中，避免同帧破阵奖励改变另一人的施法条件。
   if (player.hp) preparePlayer(state, player, first, dt)
   if (partner?.hp && second) preparePlayer(state, partner, second, dt)
+  const x=player.x,z=player.z
   if (player.hp) updatePlayer(state, player, first, dt)
   if (partner?.hp && second && state.status === 'playing') updatePlayer(state, partner, second, dt)
   if (state.status !== 'playing') return
   stepPetLife(state,enemies,dt,petWorld)
   resolveAbilities(state,enemies,abilityEffects)
   if (state.status!=='playing') return
+  if(state.teamwork)leadTeam(state,(player.action==='run' || player.action==='attack') &&
+    Math.hypot(x-player.x,z-player.z)>dt*.5)
   if(state.grove || state.ridge) {
     const before=state.boss.progress
     advance(state.boss,dt)

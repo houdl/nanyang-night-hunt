@@ -18,6 +18,7 @@
 .sortie-mode svg { width:35px; stroke-width:1.35; flex:none }
 .sortie-mode strong { font:700 21px var(--serif); letter-spacing:.12em }
 .sortie-mode span span { display:block; margin-top:5px; color:#d6e1df; line-height:1.4; font-size:14px }
+#ai-rules { color:var(--gold); font-size:12px; text-wrap:balance }
 .sortie-mode kbd { margin-left:auto }
 #pursuit-rules { color:#c1d6d7; font-size:14px; margin-top:12px }
 #pursuit-rules summary { cursor:pointer; padding:8px; color:var(--gold); letter-spacing:.1em }

@@ -3,7 +3,7 @@ import type { Battle, Player } from './combat.ts'
 // 雨后巷道的两根绳索共用一袋沙。预警宽度为直径，lockAt 是蓄力动作的进度。
 export const ALLEY = {
   ropeX: 2.6, ropeZ: 4, reach: 1.9, sandRadius: 2.45, sandTime: 4, cooldown: 8,
-  bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 3, stunTime: 2,
+  bossHp: 1000, lockAt: .55, slideWidth: 2.4, slideSpeed: 27, slipTime: 2.65, stunTime: 2,
   windup: 1.5, firstWindup: 2.05, rageWindup: 1.1, damage: 24, rageDamage: 30,
   oilDamage: .55, oilStagger: .45, returnSpeed: 32,
   poolRadius: 1.5, poolTime: 5.5, maxPools: 3, oilSpeed: .65,

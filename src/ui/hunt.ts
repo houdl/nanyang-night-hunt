@@ -2,6 +2,7 @@ import { groveGuarded, groveSkillLocked } from '../game/grove'
 import { wildHint } from './wildHud'
 import { nightRoute } from '../game/nightRoute'
 import { localBattle } from '../game/localBattle'
+import { covering } from '../game/challenge'
 import type { GameAudio } from '../audio/gameAudio'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope } from '../game/alley'
 import { KITS, bosses, companionFor, inSkillArea, isAreaSkill, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
@@ -308,6 +309,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const allyCue=byId('ally-cue'), allyTokens=byId('ally-tokens')
   const mechanism=lake?lakeHud:stilts?stiltHud:undefined
   const updateRoles=mechanism?.(root,arena,!!party,touch)
+  if(mode==='ai')byId('ally-order').insertAdjacentHTML('beforeend',
+    '<b id="ally-cover">AI 自保中</b><span id="ally-resume">走位命中或用技能恢复协战</span>')
   function updateAlly() {
     const advice=allyOrder(state,meter.ally,!party || (allowsAI() && party.online && !party.room.connected[1-party.seat]))
     allyBox.classList.toggle('managed',!!advice)
@@ -400,7 +403,10 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       assist=agents.render(state,meter,tip,party?.tactics)
       if (state.partner) {
         const mate=state.partner
-        if(!updateRoles)updateAlly()
+        const defensive=mode==='ai' && phase==='active' && covering(state)
+        allyBox.classList.toggle('covering',defensive)
+        if(defensive)allyBox.classList.add('managed')
+        else if(!updateRoles)updateAlly()
         life(mate,allyHp,allyShield)
         byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
       }
@@ -686,6 +692,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     const woundNote=aidResult(state)
     if(!isPause && !closed && woundNote)byId('result-note').append(woundNote)
     recap.show(state,isPause,petGuide.learned,best)
+    if(mode==='ai' && state.status==='lost' && !state.player.hp)byId('result-note').prepend('你已倒地，协战结束。')
     showLessons()
     curtain.scrollTop=0
     byId(closed?'return':isPause?'resume':!nextStage.hidden?'next-stage':'retry').focus({preventScroll:true})

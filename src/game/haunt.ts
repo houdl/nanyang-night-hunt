@@ -12,7 +12,7 @@ export type HauntCast={
   fires?:(Point & {id:number,seat:Seat})[]
 }
 export const HAUNT={
-  lightRadius:3.5,headRadius:1.45,walkerRadius:1.75,fireRadius:.78,reflectRadius:1.2,
+  lightRadius:3.1,headRadius:1.45,walkerRadius:1.75,fireRadius:.78,reflectRadius:1.2,
   stoneTime:1.1,ritualRatio:.3,ritualHeal:135,drainHeal:9,
 } as const
 export const hauntAttacks={

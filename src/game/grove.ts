@@ -9,7 +9,7 @@ export type GroveState={
 
 export const GROVE={
   bossHp:1080, reach:RULES.attackRange, safeRadius:3.2, innerRadius:1.75,
-  chant:5.2, gather:1.85, burst:.55, exposed:4.2, recover:.85,
+  chant:4.6, gather:1.85, burst:.55, exposed:4.2, recover:.85,
 } as const
 
 // 三个落点相距超过两倍普攻判定半径。每轮轮换朝向和真身，同一局的回放可复现。
@@ -52,7 +52,7 @@ function enter(s:Battle,phase:GroveState['phase']) {
   }
   if(phase==='chant'){
     Object.assign(b,g.sites[g.real])
-    b.duration=b.enraged?4.15:GROVE.chant
+    b.duration=b.enraged?3.7:GROVE.chant
     // 换位时清除上一轮残留的标记，不能指出下一轮的真身。
     b.poison=b.mark=b.slow=0
     delete b.poisonSeat

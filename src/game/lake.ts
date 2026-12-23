@@ -4,7 +4,7 @@ import { dragonChoices, type dragonNames } from './bossTactics.ts'
 
 export const LAKE = {
   bossHp:2340,diveRatio:.7,rageRatio:.4,finishRatio:.1,
-  sectors:12,innerRadius:7.4,minRadius:6.4,shrinkTime:18,floodTime:1,floodDamage:8,
+  sectors:12,innerRadius:7.4,minRadius:6.4,shrinkTime:15,floodTime:1,floodDamage:8,
   waveHalf:.65,gapHalf:1.9,linkDistance:7,mirrorReach:3.2,
   breathHalf:.27,vortexRadius:2.5,pullRadius:8.5,pulse:.65,
 } as const
