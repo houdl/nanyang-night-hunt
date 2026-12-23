@@ -1,6 +1,7 @@
 import { ALLEY, inGuardArc, isMinyak, RULES, timeToImpact, type Battle, type Player } from '../game/combat.ts'
 import { ambushMoves, bossTactics, responseNames, skillNames, dragonChoices, dragonPhaseNames, dragonNames, hauntNames, stiltMoves, toyolEmpowered, toyolPressing } from '../game/bossTactics.ts'
 import { bossLabel } from '../game/battleLog.ts'
+import { wildIntent } from './wildHud.ts'
 import { LAKE } from '../game/lake.ts'
 
 type Boss = Battle['boss']
@@ -17,7 +18,7 @@ function timed(node:HTMLElement, label:string, seconds:number) {
 export function bossPhase(b:Boss,alley:boolean) {
   if(!b.hp)return ''
   if(b.enraged)return '狂暴'
-  if(b.kind==='penanggal'||b.kind==='naga')return ''
+  if(b.kind==='penanggal'||b.kind==='naga'||b.kind==='pontianak'||b.kind==='harimau')return ''
   return !alley && toyolEmpowered(b)?'强化':''
 }
 
@@ -170,11 +171,12 @@ export function alleyIntent(b:Boss) {
 
 export function enemyTitle(s:Battle,b:Boss) {
   const name=bossLabel(s,b)
-  if(s.stilts || s.lake)return name
+  if(s.stilts || s.lake || s.grove || s.ridge)return name
   return name==='油鬼仔' || name==='小鬼' ? name : name+'小鬼'
 }
 
 export function enemyIntent(s:Battle,b:Boss) {
+  if(s.grove || s.ridge)return wildIntent(s)
   if(s.lake) {
     if(!b.hp)return ''
     const {phase,move,follow}=s.lake
@@ -242,7 +244,7 @@ export function enemyBars(root: HTMLElement) {
       const oil=isMinyak(state,b)
       set(bar.name,enemyTitle(state,b))
       bar.en.hidden=multiple
-      if(!multiple)set(bar.en,state.lake?'NAGA TASIK CHINI':state.stilts?'PENANGGAL':oil?'ORANG MINYAK':'TOYOL')
+      if(!multiple)set(bar.en,state.grove?'PONTIANAK':state.ridge?'HARIMAU JADIAN':state.lake?'NAGA TASIK CHINI':state.stilts?'PENANGGAL':oil?'ORANG MINYAK':'TOYOL')
       const dead=!b.hp
       const warning=b.action==='windup' || b.action==='pounce' || b.action==='guard' || b.action==='escape'
       bar.item.classList.toggle('locked',multiple && !dead && index===target)
@@ -260,9 +262,10 @@ export function enemyBars(root: HTMLElement) {
       const haunt=state.stilts?.cast
       const progress=haunt && b.action==='pounce' && haunt.goal>0 &&
         (haunt.move==='thread'||haunt.move==='leech'||haunt.move==='ritual'||haunt.move==='gaze')
-      bar.item.classList.toggle('challenge',!!challenge || !!progress)
+      const timing=(state.grove || state.ridge) && b.action==='windup'
+      bar.item.classList.toggle('challenge',!!challenge || !!progress || !!timing)
       bar.item.classList.toggle('petrifying',haunt?.move==='gaze')
-      const armor=progress?Math.min(1,haunt.hits/haunt.goal):challenge ? lake.move==='storm' && state.partner ?
+      const armor=timing?b.progress:progress?Math.min(1,haunt.hits/haunt.goal):challenge ? lake.move==='storm' && state.partner ?
         Math.min(1,Math.hypot(state.player.x-state.partner.x,state.player.z-state.partner.z)/LAKE.linkDistance) :
         (lake.meter??0)/(lake.goal??1) : b.stagger/b.maxStagger
       bar.stagger.style.transform='scaleX('+(dead?0:armor)+')'

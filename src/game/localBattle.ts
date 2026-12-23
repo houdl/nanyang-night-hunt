@@ -1,4 +1,4 @@
-import { createAlleyBattle, createBattle, createDuoBattle, createLakeBattle, createPursuitBattle, createStiltBattle, type Battle } from './combat.ts'
+import { createAlleyBattle, createBattle, createDuoBattle, createGroveBattle, createRidgeBattle, createLakeBattle, createPursuitBattle, createStiltBattle, type Battle } from './combat.ts'
 import { companionFor } from './rules.ts'
 import type { Profession } from './character'
 import type { Stage, LocalMode } from './progress'
@@ -14,5 +14,7 @@ export function localBattle(job:Profession, mode:LocalMode, stage:Stage, pursuit
     case 2:return createAlleyBattle(job,partner)
     case 3:return createStiltBattle(job,partner)
     case 4:return createLakeBattle(job,partner)
+    case 5:return createGroveBattle(job,partner)
+    case 6:return createRidgeBattle(job,partner)
   }
 }

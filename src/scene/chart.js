@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { nightRoute } from '../game/nightRoute.ts'
+import { mainRoute, nightRoute } from '../game/nightRoute.ts'
 import { disposeModel } from './surfaces.js'
 
 // 斜俯视海图。岛屿、建筑、椰林、灯窗和山脊都写入同一批三角面。
@@ -30,6 +30,33 @@ export function archipelago() {
       const tip=(d,y,shift=0)=>[x+h*d*Math.sin(a+shift),.28+h*(1+y),z+h*d*Math.cos(a+shift)]
       side(tip(0,0),tip(.42,.16,.29),tip(.83,-.07),0x338c74,.74+.35*random(),tip(.42,.23))
       side(tip(0,0),tip(.42,.23),tip(.83,-.07),0x91bf71,.68+.32*random(),tip(.42,.13,-.22))
+    }
+  }
+  function banana(x,z,h) {
+    column(x,.28,z,.08,h,.057,0x899753)
+    // 宽叶沿中脉翻折，叶下垂着绛红蕉花。
+    for(let i=0;i<7;i++){
+      const a=i*2.4, lift=.17+.57*(i%3), reach=1.1-lift*.35
+      const leaf=(t,s,y)=>[x+h*(t*reach*Math.sin(a)+s*Math.cos(a)),.28+h*(1+y+t*lift),z+h*(t*reach*Math.cos(a)-s*Math.sin(a))]
+      const base=leaf(0,0,0),rib=leaf(.56,0,.19),tip=leaf(1,0,-.04)
+      side(base,leaf(.56,.21,.11),tip,0x60be62,.83+.22*random(),rib)
+      side(base,rib,tip,0xbdda5d,.77+.21*random(),leaf(.56,-.21,.09))
+    }
+    column(x+.14,.28+h*.44,z+.24,.015,h*.34,.13,0xfa5182)
+    column(x+.14,.28+h*.78,z+.24,.13,.1,.04,0xffaa72)
+  }
+  function ridge(x,z) {
+    // 月轮朝向固定的海图镜头，山口留出通往石柱的金色小径。
+    const moon=(a,r)=>[x+.46+r*Math.cos(a),1.55+.8*r*Math.sin(a),z-1.04-.6*r*Math.sin(a)]
+    for(let i=0;i<24;i++)side(moon(0,0),moon(i*Math.PI/12,.56),moon((i+1)*Math.PI/12,.56),0xffde95)
+    for(const [offset,h] of [[-.87,1.05],[-.42,1.71],[.94,1.27]]) {
+      column(x+offset,.28,z-.68,.66,h*.78,.22,0x5976a5,1,5)
+      column(x+offset,.28+h*.78,z-.68,.22,h*.22,0,0xc2dfe8,1,5)
+    }
+    side([x+.15,.31,z-.88],[x+.35,.31,z-.88],[x+.19,.31,z+.95],0xffc170,1,[x-.23,.31,z+.95])
+    for(const s of [-1,1]){
+      column(x+s*.92,.28,z+.14,.18,.81,.16,0x9998ad,1,4)
+      column(x+s*.92,1.09,z+.14,.22,.09,.22,0xffc570,1,4)
     }
   }
   function house(x,z,s,roof,lift=0){
@@ -64,7 +91,8 @@ export function archipelago() {
       const a=2.4*i
       const u=x+rx*(.48+.22*random())*Math.sin(a),v=z+rz*.59*Math.cos(a)
       if (v>z && Math.abs(u-x)<1.06) continue
-      if(i%4===0) palm(u,v,.4+random()*.59)
+      if(landmark==='grove' && i%4===0) banana(u,v,.52+.16*random())
+      else if(i%4===0 && landmark!=='ridge') palm(u,v,.4+random()*.59)
       else column(u,.28,v,.26,.33+random()*.46,.07,random()>.5?0x31956a:0x16725b)
     }
     if(landmark==='market' || alley){
@@ -82,7 +110,10 @@ export function archipelago() {
         column(x+i*.67-1,.28+peak*.72,z-.96,.27,.32*peak,0,0xa8c1a2)
       }
       column(x,.285,z+.22,1.55,.018,1.55,0x189eac,.55,16)
-    }
+    } else if(landmark==='grove'){
+      banana(x-.61,z-.63,.98)
+      banana(x+.57,z-.55,.9)
+    } else if(landmark==='ridge')ridge(x,z)
   }
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
@@ -119,11 +150,11 @@ export function chart(canvas, pins) {
   const ring=new T.Mesh(new T.RingGeometry(.74,.78,56),new T.MeshBasicMaterial({color:0xffce77,transparent:true,depthWrite:false}))
   ring.rotation.x=-Math.PI/2
   const steps=16
-  const dots=new T.InstancedMesh(new T.OctahedronGeometry(.044),new T.MeshBasicMaterial({color:0xf4c97b}),(nightRoute.length-1)*(steps-1))
+  const dots=new T.InstancedMesh(new T.OctahedronGeometry(.044),new T.MeshBasicMaterial({color:0xf4c97b}),(mainRoute.length-1)*(steps-1))
   let n=0
-  nightRoute.forEach(({island:[x,z]},i)=>{
+  mainRoute.forEach(({island:[x,z]},i)=>{
     if(!i)return
-    const [a,b]=nightRoute[i-1].island
+    const [a,b]=mainRoute[i-1].island
     for(let k=1;k<steps;k++){
       const f=k/steps
       dots.setMatrixAt(n++,new T.Matrix4().makeTranslation(a+(x-a)*f,.36,b+(z-b)*f+.32+.29*Math.sin(f*Math.PI)))

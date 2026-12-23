@@ -441,7 +441,7 @@ export function bossDirector(plan:Plan) {
     if(battle===s)for(const [b,t] of tracks)updateDecision(s,b,t)
     if(s.status!=='playing')finishBossDecisions(s)
     if(s!==battle || s.status!=='playing')reset()
-    if(s.status!=='playing' || s.shades.length)return
+    if(s.status!=='playing' || s.shades.length || s.grove || s.ridge)return
     battle=s
     // 客串首领只执行跨关动作，不能套用当前场地的连招。撤退或换位时一并取消旧请求。
     for(const [b,t] of tracks) {

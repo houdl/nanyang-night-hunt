@@ -4,6 +4,8 @@ const loaders=[
   ()=>import('./stages/alley.js'),
   ()=>import('./stages/stilts.js'),
   ()=>import('./stages/lake.js'),
+  ()=>import('./stages/grove.js'),
+  ()=>import('./stages/ridge.js'),
 ]
 const stages=new Map()
 

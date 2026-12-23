@@ -447,3 +447,10 @@ kbd { font:600 12px system-ui,sans-serif; padding:2px 6px; border:1px solid #f2c
   .lake #curtain h2 { font-size:32px }
   .lake #curtain p { font-size:13px }
 }
+
+/* 番外的真身和石柱分布在两翼，窄屏把战报留给暂停菜单。 */
+:is(.grove,.ridge) #ally-tokens,
+:is(.grove,.ridge) .agent-total { display:none }
+@media (max-width:610px), (max-height:470px) {
+  #hunt:is(.grove,.ridge) .agent-feed { display:none }
+}

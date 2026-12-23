@@ -1,5 +1,5 @@
 import type { Instrument } from './instruments'
-export type Place = 'camp' | 'market' | 'alley' | 'stilts' | 'lake'
+export type Place = 'camp' | 'market' | 'alley' | 'stilts' | 'lake' | 'grove' | 'ridge'
 export type Section = 'intro' | 'ready' | 'battle' | 'rage' | 'won' | 'lost'
 export type Note = (id:Instrument, pitch:number, level:number, pan?:number, delay?:number, length?:number)=>void
 
@@ -17,10 +17,16 @@ const flute = new Map([
 const market = [[0,7,12,15],[0,7,12,19],[-2,5,10,17],[5,10,17,12]]
 const lake = [[0,7,12,19],[-5,2,10,17],[3,10,15,22],[-2,5,12,17]]
 const stilts = [[0,7,14,19],[-5,2,10,15],[-2,5,12,17],[-7,0,7,14]]
+const grove = [[0,7,12,15],[-5,2,10,14],[-2,5,10,17],[-7,0,7,14]]
+const ridge = [[0,7,12,19],[3,10,15,22],[-2,5,10,17],[0,7,15,19]]
 const alley = [[0,7,15,12],[-5,3,7,10],[5,12,10,17],[-2,5,10,7]]
 
+const scores={market,alley,stilts,lake,grove,ridge}
+const tempo={lake:114,market:108,stilts:100,alley:94,grove:88,ridge:118}
+
 export function stepSeconds(place:Place, section:Section) {
-  const bpm=place==='camp'?72:section==='ready'?78:place==='lake'?114:place==='market'?108:place==='stilts'?100:94
+  const bpm=place==='camp'?72:section==='ready'?78:
+    tempo[place]
   return 30/(bpm+(section==='rage'?22:0))
 }
 
@@ -41,11 +47,27 @@ export function score(place:Place, section:Section, step:number, note:Note) {
   }
 
   const wet=place==='alley', rage=section==='rage'
-  const [bass,mid,upper,reply]=(place==='lake'?lake:place==='stilts'?stilts:wet?alley:market)[bar%4]
+  const [bass,mid,upper,reply]=scores[place][bar%4]
   if (section==='ready') {
     if (beat===0) note('lute',bass,.15,-.25)
     if (beat===3) note('lute',mid,.1,-.14)
     if (beat===5 && bar%2===0) note('bronze',upper,.078,.32)
+    return
+  }
+  if (place==='grove') {
+    if (beat===0) note('lute',bass,.21,-.26)
+    if (beat===2 || beat===5) note('wood',beat===2?upper:mid,.105,beat===2?.44:-.44)
+    if (bar%2===0 && beat===1) note('flute',reply,.098,.12,.02,1.52)
+    if (beat===6 || (rage && beat===3)) note('bronze',upper,.083,-.25)
+    if (beat===4 || (rage && beat===0)) note('drum',-4,.21,0)
+    return
+  }
+  if (place==='ridge') {
+    if (at%16===0) note('gong',bass-12,.14,.07)
+    if (beat===0 || beat===3 || beat===5) note('drum',beat===5?-6:1,beat===5?.32:.23,-.18)
+    if (beat===1 || beat===4 || beat===7) note('lute',beat===7?upper:mid,.143,.21)
+    if (beat===6 || (rage && beat%2)) note('rim',1,.146,.32,.02)
+    if (bar%2===1 && beat===0) note('bronze',reply,.12,-.34)
     return
   }
   if (place==='lake') {

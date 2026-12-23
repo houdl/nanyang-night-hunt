@@ -155,7 +155,7 @@ export function petDirector(seat:0|1,ledger:Ledger,plan?:ModelCall<PetObservatio
       if(choice) p.petOrder={move:choice,source:'memory',until:now+2}
     }
 
-    if(requests>=2 || pending || now<nextPlan) return
+    if(s.grove || s.ridge || requests>=2 || pending || now<nextPlan) return
     const current=sample(p,b)
     if(!previous || target!==(p.targetBoss??0)) {
       start=now

@@ -107,11 +107,23 @@ export function createPetGuide({request=requestHint,pet,book=memories,onLearn}:G
     }).catch(()=>{}).finally(()=>{clearTimeout(timer);pending.delete(call)})
   }
   function prepare(state:Battle) {
-    if(!state.time) decide({stage:state.lake?4:state.stilts?3:state.alley?2:1,job:state.player.job,situation:'engage'},0)
+    if(!state.time && !state.grove && !state.ridge) decide({stage:state.lake?4:state.stilts?3:state.alley?2:1,job:state.player.job,situation:'engage'},0)
   }
   function read(state:Battle,touch:boolean):Reply {
     const {player:p,time}=state
     if(!p.hp || state.status!=='playing' || state.shades.length || !time) return silence
+    if(state.grove) {
+      if(state.grove.phase==='chant')return local('别跟花瓣走，找逆风的蕉叶！')
+      if(state.grove.phase==='recover')return local('准备再找逆风的蕉叶！')
+      if(!state.grove.broken)return local('避开红心，站在亮环里！')
+      if(state.grove.phase==='gather')return local('快到真身旁集合！')
+      return local('趁破绽一起攻击！')
+    }
+    if(state.ridge) {
+      if(state.ridge.phase==='exposed')return local('趁失衡，集火！')
+      if(state.ridge.strike===3)return local(state.boss.targetSeat?'队友引敌，避开扑击路线！':'背靠石柱，锁定后再闪！')
+      return local('等爪痕锁定，再侧闪！')
+    }
     const warning=state.stilts ? hauntWarning(state) : state.alley && state.boss.hp && alleyWarning(state)
     if(time<nextRead) return warning?local(warning):visible
     nextRead=time+.1

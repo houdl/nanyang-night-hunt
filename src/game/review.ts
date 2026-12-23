@@ -18,7 +18,7 @@ export function reviewFacts(s:Battle,seat:Seat,player=s.player) {
   if(!row || (s.status!=='won' && s.status!=='lost'))return
   const {evades,guards,taken,hits,lethal=null,frequent=null,counts}=row.defense
   const orders=player.petReviews??[]
-  const stage:Stage=s.lake?4:s.stilts?3:s.alley?2:1
+  const stage:Stage=s.grove?5:s.ridge?6:s.lake?4:s.stilts?3:s.alley?2:1
   const frequentHits=frequent ? counts[frequent]??0 : 0
   const choices:Focus[]=[]
   if(lethal)choices.push('lethal')
@@ -47,6 +47,8 @@ export function reviewText(f:ReviewFacts,focus:Focus) {
     '提前铺沙，把油鬼仔的滑行路线引过沙地。',
     '引开飞头后点亮引魂灯，等它合体再进攻。',
     '灭世时集火龙珠，每名存活的猎人都要命中。',
+    attacks.blossom[2],
+    attacks.crash[2],
   ][stage-1]
   const cause=focus==='lethal'?f.lethal:focus==='frequent'?f.frequent:null
   if(cause) {
@@ -65,8 +67,8 @@ export function reviewText(f:ReviewFacts,focus:Focus) {
   if(focus==='partner')return '你完成了 '+f.assists+' 次机关协作。'+mechanic
   if(focus==='pet')return '灵宠出击 '+f.petCasts+' 次，造成 '+f.pet+' 点伤害。灵宠就绪时，在 7.5 米内直接命中首领可触发出击。'
   if(focus==='offense') {
-    const tip=tactics({stage,job,situation:'engage'})[0]
-    return close+'你打出 '+f.damage+' 点伤害'+(f.pet?'，灵宠再添 '+f.pet+' 点':'')+'。'+tip+'。'
+    const tip=stage===5 || stage===6?mechanic:tactics({stage,job,situation:'engage'})[0]+'。'
+    return close+'你打出 '+f.damage+' 点伤害'+(f.pet?'，灵宠再添 '+f.pet+' 点':'')+'。'+tip
   }
   return (won?'本关用时 '+f.seconds+' 秒。':'首领还剩 '+remaining+'% 生命。')+mechanic
 }

@@ -10,6 +10,7 @@ import { isMinyak } from '../game/combat'
 import { pursuitStrategy } from './pursuitHud'
 import { aidNotice, jointNotice } from './aidHud'
 import { bossPhase, bossStrategy, lakeStrategy, stiltStrategy } from './enemies'
+import { wildStrategy } from './wildHud'
 import { allyTokens } from './allyHud'
 import { petRoster, petVitals, teamPetCue } from './petLifeHud'
 import { petNames, petSpecies } from '../game/petPlans'
@@ -174,7 +175,7 @@ export function createAgentHud(root:HTMLElement,initial:Battle,seat?:Seat,touch=
     // 极窄屏会收起“首领”前缀，强化和狂暴仍跟着当前目标的名字显示。
     set(boss.role,phase||state.lake?'':'首领 · ')
     set(boss.name,(phase?phase+' · ':'')+bossLabel(state,selected))
-    const strategy=lakeStrategy(state) ?? stiltStrategy(state,meter.boss.pending>0) ??
+    const strategy=wildStrategy(state) ?? lakeStrategy(state) ?? stiltStrategy(state,meter.boss.pending>0) ??
       pursuitStrategy(state,selected) ?? bossStrategy(selected,oil,state.shades.length,log.executingAI(id))
     set(boss.status,strategy.status??status(meter.boss,choice?.status==='待起手'))
     // 巨龙的选招采样和连招表已在战术中，顶部只保留当前动作和临场提示。

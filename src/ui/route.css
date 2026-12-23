@@ -13,8 +13,12 @@
 #route kbd { font:12px system-ui; letter-spacing:0 }
 .map-layout { gap:3vw; min-height:100%; padding:116px 6vw 74px 2vw }
 #islands { position:relative; flex:1; aspect-ratio:1.6; background:radial-gradient(ellipse,#15454d44 15%,transparent 70%) }
-#islands button { position:absolute; transform:translate(-50%,-20px); color:#ffdea0; display:grid; justify-items:center; gap:7px }
+#islands button { position:absolute; transform:translate(-50%,-20px); color:#ffdea0; display:grid; justify-items:center; gap:7px; -webkit-tap-highlight-color:transparent }
+#islands button:focus-visible { outline:none }
+#islands button:focus-visible span { outline:2px solid ivory; outline-offset:6px }
 #islands button span { display:grid; place-items:center; background:#0a2233; border:1px solid currentColor; box-shadow:0 0 0 3px #09232e,inset 0 0 0 3px #09232e,0 0 22px #021421; width:40px; height:40px; border-radius:50%; font:700 19px var(--serif) }
+#islands button.extra span { width:3.45em; border-radius:9px; font-size:clamp(12px,1vw,16px); letter-spacing:.08em; text-indent:.08em }
+#islands .extra { color:#e4c6ff }
 #islands button strong { font:700 clamp(15px,1.3vw,22px) var(--serif); letter-spacing:.13em; text-shadow:0 2px 4px black; padding:5px 18px; background:linear-gradient(90deg,transparent,#021827f5 19% 81%,transparent); white-space:nowrap }
 #islands .passed { color:#89f6cf }
 #islands [aria-pressed=true],#islands button:hover { color:#fff1bf }
@@ -48,6 +52,8 @@
 @media(max-width:650px) {
   #map-open { position:absolute; top:55px; right:0; height:34px; margin-right:0; background:#0a2634dc; border:1px solid #efc78066; padding:0 8px }
   #map-open svg { width:17px }
+}
+@media(max-width:540px), (max-width:920px) and (orientation:portrait) {
   .map-layout { flex-direction:column; padding:94px 0 34px; gap:26px; justify-content:center }
   #islands { flex:none; width:100% }
   #islands button { transform:translate(-50%,-15px); gap:5px }
@@ -61,17 +67,17 @@
   #map-single { min-height:44px }
 }
 @media(pointer:coarse) { .map-guide,#route kbd,#map-open kbd { display:none } }
-@media(max-height:599px) and (min-width:651px) {
+@media(max-height:690px) and (max-width:540px), (max-height:599px) and (min-width:541px) {
   .map-guide,.map-band,#route kbd,.route-top small { display:none }
   .route-top { top:6px; padding:0 3vw }
   .route-top img { width:24px }
   .route-top h2 { font-size:20px }
-  .map-layout { padding:55px 3vw 16px 1vw; justify-content:center }
-  #islands { max-width:76svh }
+  .map-layout { padding:48px 3vw 4px 1vw; gap:2vw; justify-content:center }
+  #islands { max-width:94svh }
   #islands button { gap:3px; transform:translate(-50%,-15px) }
   #islands button span { width:30px; height:30px; font-size:15px }
   #islands button strong { font-size:12px; padding:2px 6px }
-  #stage-info { display:grid; grid-template-columns:1.2fr 1fr; column-gap:10px; width:min(39vw,420px) }
+  #stage-info { display:grid; grid-template-columns:1.2fr 1fr; column-gap:10px; width:min(42vw,420px) }
   #stage-info>*:not(button) { grid-column:1/-1 }
   #map-name { margin:4px 0; font-size:28px }
   #map-enemy { font-size:16px; margin-bottom:6px }
@@ -81,4 +87,7 @@
   #map-single,#map-status { font-size:13px }
   #map-single { min-height:32px }
   #map-start { grid-column:1/-1; font-size:15px; letter-spacing:.04em; padding:2px; margin:0; min-height:44px }
+}
+@media(max-height:690px) and (max-width:540px) {
+  #stage-info { width:92% }
 }

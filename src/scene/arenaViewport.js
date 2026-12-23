@@ -3,7 +3,7 @@ import { Vector3 } from 'three'
 const scales=[1,.875,.75]
 
 // 投影、方向提示和交互按钮共用 CSS 尺寸。HUD 写入样式后不再逐次回读画布布局。
-export function arenaViewport(canvas,camera,renderer) {
+export function arenaViewport(canvas,camera,renderer,portraitShift=.06) {
   const point=new Vector3()
   const viewport={width:0,height:0}
   let ratio=0,level=0
@@ -43,7 +43,7 @@ export function arenaViewport(canvas,camera,renderer) {
     viewport.height=h
     ratio=dpr
     camera.aspect=w/h
-    if(camera.aspect<.85)camera.setViewOffset(w,h,0,.06*h,w,h)
+    if(camera.aspect<.85)camera.setViewOffset(w,h,0,portraitShift*h,w,h)
     else camera.clearViewOffset()
     // 一次应用像素比和尺寸。setPixelRatio 本身也会重建绘制缓冲。
     clearSample()

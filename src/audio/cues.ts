@@ -87,10 +87,23 @@ export function combatCues(play:PlayEffect) {
     }
     function enemy(b:Boss,id:number) {
       const cast=state.stilts?.cast
-      const key=(b.kind??'')+b.action+(cast?.move ?? b.skill ?? '')
+      const key=(b.kind??'')+b.action+(state.grove?.phase??'')+(cast?.move ?? b.skill ?? '')
       if (key===threats[id]) return
       threats[id]=key
       const gain=b.targetSeat===1 ? .54 : 1
+      if(state.grove) {
+        // 吟唱声从林中传来，不用声像泄露真身的位置。
+        if(state.grove.phase==='chant')play('summon',0,.72,.8)
+        if(state.grove.phase==='gather')play('warning',0,.71,1.22)
+        if(state.grove.phase==='burst')play('burst',pan(b),.74,.85)
+        return
+      }
+      if(state.ridge) {
+        if(b.action==='windup')play('warning',pan(b),.8,1.4-.2*state.ridge.strike)
+        if(b.action==='pounce')play('slash',pan(b),.9,.7)
+        if(b.action==='chase')play('rage',pan(b),.75,.68)
+        return
+      }
       if(cast) {
         // 预警来自头部，发动声跟随鬼火、行尸、引魂灯或飞头，连线快照不重复起音。
         if(b.action==='windup') {
@@ -165,6 +178,8 @@ export function combatCues(play:PlayEffect) {
       const side=pan(victim)
       const at=e.x!=null && e.z!=null ? pan({x:e.x,z:e.z}) : e.target==='boss' ? side : pan(actor)
       switch (e.type) {
+        case 'interrupt': play('ward',at,.94,1.26); break
+        case 'illusion': play('vanish',at,.6,1.17); break
         case 'hauntHit': play(e.hauntMove==='wisps'?'burst':'slash',at,.53,1.34); break
         case 'hauntBreak': play('bloom',at,.94,1.13); break
         case 'hauntFail': play('vanish',at,.78,.66); break

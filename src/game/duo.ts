@@ -2,12 +2,11 @@ import type { Character } from './character'
 import type { Battle, BattleInput } from './combat'
 import type { Encounter } from './petPlans'
 import type { AgentUsage } from './agentUsage'
-import type { Stage } from './progress'
-import { nightRoute } from './nightRoute.ts'
+import { mainRoute } from './nightRoute.ts'
 
 export type Seat = 0 | 1
 export type Room = {
-  stage: Stage
+  stage: typeof mainRoute[number]['stage']
   pursuit?: boolean
   next: [boolean,boolean]
   phase: 'lobby' | 'intro' | 'ready' | 'active' | 'settled'
@@ -43,7 +42,7 @@ export function roomInvitation(origin:string,code:string,room:Pick<Room,'stage'|
 export function readInvitation(params:URLSearchParams) {
   const code=params.get('room')
   if(!code || !/^\d{6}$/.test(code))return
-  const stage=nightRoute.find(entry=>String(entry.stage)===params.get('stage'))?.stage??1
+  const stage=mainRoute.find(entry=>String(entry.stage)===params.get('stage'))?.stage??1
   return {code,stage,pursuit:stage===1 && params.get('pursuit')==='1'}
 }
 

@@ -31,7 +31,7 @@ export function setupSortie(character:Character,launch:(stage:Stage,pursuit:bool
     const job=getProfession(character.profession)
     const companion=getProfession(companionFor(job.id))
     const gate=previousStage(stage)
-    const tag=pursuit?'两关联战':stage===1?'单关计时':gate && !cleared(gate)?'演练':'讨伐'
+    const tag=stage>4?'番外':pursuit?'两关联战':stage===1?'单关计时':gate && !cleared(gate)?'演练':'讨伐'
     dialog.querySelector('#sortie-stage')!.textContent=nightRoute[stage-1].name+'　·　'+tag
     solo.querySelector('path')!.setAttribute('d',symbols[job.id])
     ai.querySelector('path')!.setAttribute('d',symbols[companion.id])

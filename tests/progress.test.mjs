@@ -89,3 +89,19 @@ test('独行和带 AI 分开计时，旧的夜市独行与后续关卡 AI 纪录
     assert.equal(readBest(stage,'solo'),31)
   }
 })
+
+test('两处番外都能直接计时，独行与携 AI 各自保存最佳，不改变四关主线', t => {
+  const bag = new Map([[stageKey,'21']])
+  withStore(t, { getItem:key => bag.get(key), setItem:(key,value) => bag.set(key,value) })
+  for(const stage of [5,6]) {
+    assert.equal(previousStage(stage),undefined)
+    assert.equal(cleared(stage),false)
+    recordWin(stage*10,stage,'solo')
+    recordWin(stage*9,stage,'ai')
+    assert.equal(cleared(stage),true)
+  }
+  assert.deepEqual([5,6].map(s=>readBest(s,'solo')),[50,60])
+  assert.deepEqual([5,6].map(s=>readBest(s,'ai')),[45,54])
+  assert.equal(readBest(1),21)
+  assert.equal(readBest(4),null)
+})

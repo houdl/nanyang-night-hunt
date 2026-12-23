@@ -1,5 +1,8 @@
+import { GROVE, startGrove, updateGrove, interruptChant, groveGuarded, groveSkillLocked, nearestSpirit, type GroveState } from './grove.ts'
+import { RIDGE, startRidge, updateRidge, clearPillars, type RidgeState } from './ridge.ts'
+import { wildAlly } from './wildAlly.ts'
 import { RULES } from './rules.ts'
-import { ARENA_RADIUS, distanceToEdge } from './arenaBounds.ts'
+import { ARENA_RADIUS, distanceToEdge, crossing } from './arenaBounds.ts'
 import { hitCause, type HitCause } from './combatStats.ts'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope, placeOil } from './alley.ts'
 import { marketAlly } from './marketAlly.ts'
@@ -79,7 +82,7 @@ export type Player = Actor & {
   targetBoss?: BossId
 }
 export type Boss = Actor & {
-  kind?:'minyak'|'toyol'|'penanggal'|'naga'
+  kind?:'minyak'|'toyol'|'penanggal'|'naga'|'pontianak'|'harimau'
   escapedFrom?:BossId
   plan?: BossPlan
   toyol?:ToyolMemory
@@ -113,6 +116,7 @@ export type BattleEvent = {
     | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
     | 'petCast' | 'petHurt' | 'petHeal' | 'petDown' | 'petRevive' | 'petAid' | 'petDodge'
     | 'collapse' | 'dragonPhase' | 'finalRage' | 'resonate' | 'finish' | 'dragonCast' | 'dragonBreak'
+    | 'interrupt' | 'illusion'
     | 'hauntCast' | 'hauntBreak' | 'hauntFail' | 'hauntHit' | 'hauntHeal'
   hauntMove?:HauntMove
   dragonMove?: DragonMove
@@ -140,6 +144,8 @@ export type Battle = {
   entryWounds?:number
   stilts?:StiltState
   lake?:LakeState
+  grove?:GroveState
+  ridge?:RidgeState
   shades: Shade[], shattered: number
   alley?: {
     sand: number, cooldown: number, ropeX: number, hits: number
@@ -240,6 +246,18 @@ export function createLakeBattle(job:Profession='pendekar', partner:Profession|n
   state.boss.kind='naga'
   pose(state.boss,'chase',.56)
   return {...state,lake:lakeOpening(ARENA_RADIUS)}
+}
+
+export function createGroveBattle(job:Profession='pendekar', partner:Profession|null=null):Battle {
+  const state=stageBattle(GROVE.bossHp,job,partner)
+  startGrove(state)
+  return state
+}
+
+export function createRidgeBattle(job:Profession='pendekar', partner:Profession|null=null):Battle {
+  const state=stageBattle(RIDGE.bossHp,job,partner)
+  startRidge(state)
+  return state
 }
 
 export function createPursuitBattle(job:Profession='pendekar',partner?:Profession):Battle {
@@ -393,6 +411,15 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     if(dragonHidden(state) && (!direct || !mirrorStrike(state,p)))return
     stagger=0
   }
+  // 番外的破绽由机关触发，普攻、技能与灵宠不能堆失衡跳过机制。
+  if(state.grove) {
+    if(groveGuarded(state.grove))return
+    stagger=0
+  }
+  if(state.ridge) {
+    if(!weak)damage*=b.action==='recover' ? .65 : .32
+    stagger=0
+  }
   // 离体时头部只能受轻伤。各职业、持续伤害和灵宠共用这个上限，失衡只由点灯触发。
   if(state.stilts && state.stilts.phase!=='exposed') {
     cap=Math.max(0,b.hp-state.stilts.hpFloor)
@@ -496,7 +523,8 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
   // 闪避和技能可取消普攻。定身格挡、受击和翻滚中不接受新的动作。
   const moving = !!(input.x || input.z)
   const target = aim(state,p)
-  const facing = heading(p,dragonHidden(state)?mirrorTarget(state,p):target)
+  const hidden=state.grove?.phase==='chant'
+  const facing=heading(p,hidden?nearestSpirit(state.grove!,p):dragonHidden(state)?mirrorTarget(state,p):target)
   if (input.dodge && !p.dodgeCd) {
     const {x,z} = input.dodgeDirection ?? input
     p.yaw = x || z ? Math.atan2(x,z) : facing + Math.PI / 2
@@ -505,7 +533,7 @@ function chooseAction(state: Battle, p: Player, input: BattleInput) {
     return
   }
   const guard = input.counter && !p.counterCd
-  if (guard || (input.dash && !p.dashCd)) {
+  if ((guard || (input.dash && !p.dashCd)) && !groveSkillLocked(state.grove,p.job,guard?'counter':'dash')) {
     const kit = KITS[p.job]
     const cost = guard ? kit.qCost : kit.eCost
     if ((p.job==='bomoh' || (p.job==='ranger' && !guard)) && distance(p,target)>RULES.castRange) {
@@ -552,7 +580,7 @@ function preparePlayer(state: Battle, p: Player, input: BattleInput, dt: number)
   if(p.action!=='attack') delete p.charged
 }
 
-function moveSpeed(p:Player,b:Boss) {
+function moveSpeed(p:Player,b:Point) {
   if(p.action==='run') return RULES.speed
   if(p.action!=='attack') return 0
   if(p.charged) return RULES.speed*.38
@@ -560,7 +588,7 @@ function moveSpeed(p:Player,b:Boss) {
   return RULES.speed*(p.job==='pendekar' ? 1 : p.job==='ranger' ? .82 : .7)
 }
 
-function walk(state:Battle,p:Player,b:Boss,input:Point,dt:number) {
+function walk(state:Battle,p:Player,b:Point,input:Point,dt:number) {
   const speed=moveSpeed(p,b)*(inOil(state,p) ? ALLEY.oilSpeed : 1)
   move(p,Math.atan2(input.x,input.z),Math.min(1,Math.hypot(input.x,input.z))*speed*dt)
 }
@@ -574,11 +602,16 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
     return
   }
   if (p.action === 'hurt') return
-  if ((p.action === 'run' || p.action === 'attack') && !boundByThread(state,p)) walk(state,p,b,input,dt)
+  if ((p.action === 'run' || p.action === 'attack') && !boundByThread(state,p)) walk(state,p,state.grove?.phase==='chant'?nearestSpirit(state.grove,p):b,input,dt)
   const anchor=p.action==='attack'?hauntFocus(state,p):undefined
-  const focus=anchor ?? (dragonHidden(state)?mirrorTarget(state,p):b)
+  const searching=state.grove?.phase==='chant'
+  const focus=anchor ?? (searching?nearestSpirit(state.grove!,p):dragonHidden(state)?mirrorTarget(state,p):b)
   p.yaw = p.action === 'run' ? Math.atan2(input.x, input.z) : heading(p,focus)
 
+  if(p.action==='attack' && groveGuarded(state.grove)) {
+    if(p.struck || p.progress<(p.charged?CHARGE.release:.4)-1e-9)return
+    if(!searching || !interruptChant(state,p)) {p.struck=true;return}
+  }
   if(anchor){
     if(!p.struck && p.progress>=(p.charged?CHARGE.release:.4)-1e-9){
       p.struck=true
@@ -603,7 +636,7 @@ function updatePlayer(state: Battle, p: Player, input: BattleInput, dt: number) 
   } else if ((p.action === 'attack' || p.action === 'counter') && !p.struck && p.progress >= .4) {
     p.struck = true
     const cutShade = shatterNearby(state, p, RULES.attackRange)
-    if(focus!==b && distance(p,focus)<=RULES.attackRange) {
+    if(!searching && focus!==b && distance(p,focus)<=RULES.attackRange) {
       emit(state,p,{type:'block',target:'boss',x:focus.x,z:focus.z},b)
       return
     }
@@ -1085,7 +1118,7 @@ function applyAidHit(state:Battle,p:Player,damage:number) {
   } else hurtPlayer(state,p,damage,undefined,{aid:true})
 }
 
-function applyDragonHit(state:Battle,p:Player,damage:number) {
+function applyBossHit(state:Battle,p:Player,damage:number) {
   if(p.action==='dodge')emit(state,p,{type:'evade',target:'player'},state.boss)
   else if(p.action==='guard')parry(state,p,state.boss)
   else hurtPlayer(state,p,damage,state.boss)
@@ -1113,7 +1146,7 @@ function resolveChallenge(state:Battle) {
     const affected=[state.player,state.partner].filter((p):p is Player=>!!p?.hp && lakeDanger(state,p))
     for(const p of affected) {
       // 雷链与灭世针对整队，格挡和滚动无法替代分离或打断。护盾可以吸收伤害。
-      if(move==='coil')applyDragonHit(state,p,damage)
+      if(move==='coil')applyBossHit(state,p,damage)
       else hurtPlayer(state,p,damage,b)
       if(state.status!=='playing')return
     }
@@ -1150,7 +1183,7 @@ function dragonCurrent(state:Battle,dt:number) {
   for(const [i,p] of [state.player,state.partner].entries()) {
     if(!p?.hp)continue
     if(p.petLife?.hp && contact(p.petLife,i+2))hitPet(state,p,b,damage,emit)
-    if(contact(p,i))applyDragonHit(state,p,damage)
+    if(contact(p,i))applyBossHit(state,p,damage)
     if(state.status!=='playing')return
   }
 }
@@ -1235,19 +1268,6 @@ function updateSand(state: Battle, first: BattleInput, second: BattleInput | und
 
 const center = { x: 0, z: 0 }
 
-// 线段首次进入圆的比例。滑行每步都扫过整段距离，也用于伙伴判断预警线。
-function crossing(from: Point, toX: number, toZ: number, point: Point, radius: number) {
-  const x = from.x - point.x, z = from.z - point.z
-  const outside = x*x + z*z - radius*radius
-  if (outside <= 0) return 0
-  const dx = toX - from.x, dz = toZ - from.z
-  const ahead = -x*dx - z*dz, length2 = dx*dx + dz*dz
-  const discriminant = ahead*ahead - length2*outside
-  if (ahead <= 0 || discriminant < 0) return Infinity
-  const fraction = (ahead - Math.sqrt(discriminant)) / length2
-  return fraction <= 1 ? fraction : Infinity
-}
-
 // 只检查本步实际走过的路段。藤网触发一次后消耗，不拦截范围技。
 function firstNet(state:Battle,b:Boss,toX:number,toZ:number) {
   let at=Infinity, net:Field|undefined
@@ -1272,6 +1292,8 @@ function snare(state:Battle,b:Boss,net:Field) {
   pose(b,'stunned',1.65)
   emit(state,p,{type:'snare',target:'boss',x:b.x,z:b.z},b)
 }
+
+const ridgeEffects={hit:applyBossHit,firstNet,snare}
 
 function slideDuration(b:Boss) {
   const speed = b.skill==='return' ? ALLEY.returnSpeed : ALLEY.slideSpeed
@@ -1582,7 +1604,7 @@ function stopAmbush(b:Boss) {
 
 // 仅处理剑客的普攻、踏影。回锋已经是成功防御的奖励，不会再被小鬼反制。
 function guardMelee(state:Battle,b:Boss,p:Player) {
-  if(state.stilts || state.lake || isMinyak(state,b) || b.action==='escape' || state.shades.length)return false
+  if(state.stilts || state.lake || state.grove || state.ridge || isMinyak(state,b) || b.action==='escape' || state.shades.length)return false
   const m=toyolMemory(b)
   if(b.action==='guard') {
     if(b.progress+1e-9<RULES.guardAt)return false
@@ -1934,7 +1956,7 @@ function separate(a: Point, b: Point, split = false) {
 
 function blocksPlayer(state:Battle,b:Boss) {
   // 分身不能通过碰撞暴露真身，悬空投影和发光龙鳞也不阻挡玩家。
-  const airborne=!!state.stilts?.cast || dragonHidden(state) || state.lake?.move==='doom' || state.lake?.move==='coil'
+  const airborne=state.grove?.phase==='chant' || !!state.stilts?.cast || dragonHidden(state) || state.lake?.move==='doom' || state.lake?.move==='coil'
   return !airborne && b.hp && (state.lake || b.action !== 'pounce' || (isAreaSkill(b.skill) && b.skill !== 'slam'))
 }
 
@@ -2062,7 +2084,13 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   stepPetLife(state,enemies,dt,petWorld)
   resolveAbilities(state,enemies,abilityEffects)
   if (state.status!=='playing') return
-  if (state.lake) {
+  if(state.grove || state.ridge) {
+    const before=state.boss.progress
+    advance(state.boss,dt)
+    if(state.grove)updateGrove(state,applyBossHit)
+    else updateRidge(state,before,ridgeEffects)
+  }
+  else if (state.lake) {
     updateDragon(state,dt)
     // 一人倒地后按幸存者重新判定，先结清同一招对双方的伤害，防止团灭被误判胜利。
     if(!player.hp || !partner?.hp)tryLakeFinish(state)
@@ -2077,6 +2105,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (state.status !== 'playing') return
 
   resolvePositions(state, enemies)
+  if(state.ridge)for(const p of [player,partner])if(p?.hp)clearPillars(p,.38)
   for (const b of enemies) pickup(state, b)
   if(state.orb || state.twinOrb || player.petTarget || partner?.petTarget) {
     fetchOrb(state,player,dt)
@@ -2116,6 +2145,7 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   const p = seat === 0 ? state.player : state.partner
   const keys: BattleInput = { x: 0, z: 0, attack: false, dodge: false, counter: false, dash: false }
   if (!p?.hp || state.status !== 'playing') return keys
+  if(state.grove || state.ridge)return wildAlly(state,seat,p,keys)
   const aidCast=state.aid?.guest?.cast
   const task=assistTask(state,seat)
   // 机关在伤害前结算。能打断本次追击时先救两个人，不能打断时照常自保。

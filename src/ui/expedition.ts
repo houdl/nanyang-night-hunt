@@ -21,7 +21,8 @@ export function warmHunt(stage:Stage) {
 }
 
 export function warmNext(stage:Stage) {
-  if(stage!==4)warmHunt(nightRoute[stage].stage)
+  const next=nightRoute.find(entry=>entry.stage===stage+1)
+  if(next && stage!==4)warmHunt(next.stage)
 }
 
 export async function enterHunt(...args:Parameters<typeof mountHunt>) {

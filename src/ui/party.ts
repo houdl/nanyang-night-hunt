@@ -4,7 +4,6 @@ import { KITS } from '../game/rules'
 import { warmHunt } from './expedition'
 import { petFor, petNames } from '../game/petPlans'
 import { symbols } from './skills'
-import type { Stage } from '../game/progress'
 import type { Battle } from '../game/combat'
 import { fromMySeat, readInvitation, roomInvitation } from '../game/duo'
 import { nightRoute } from '../game/nightRoute'
@@ -71,7 +70,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     if (!connection.send({type:'hint',id,round:party.room.round,situation:encounter.situation})) finish()
   })
   let host:string|null = null, seq = 0
-  let inBattle = false, stage: Stage=1, pursuit=false
+  let inBattle = false, stage: Room['stage']=1, pursuit=false
   const jobs=professions.map(job=>{
     const button=document.createElement('button')
     button.type='button'
@@ -88,7 +87,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
     for (const button of jobs) button.setAttribute('aria-pressed', String(button.dataset.partyJob===job.id))
     byId('party-skills').textContent=job.name+'　·　'+[kit.attack,kit.q,kit.e].join(' / ')
   }
-  function showStage(id:Stage,linked=false) {
+  function showStage(id:Room['stage'],linked=false) {
     stage=id
     pursuit=id===1 && linked
     kicker.textContent=pursuit?'两关联战　·　夜市追入雨巷':
@@ -314,7 +313,7 @@ export function setupParty(character: Character, selectJob: (id:Profession) => v
   start.onclick = () => party?.send('start')
   byId('exit-room').onclick = byId('dismiss').onclick = exit
   dialog.oncancel = e => { e.preventDefault(); exit() }
-  function inviteTo(id:Stage,linked=false) {
+  function inviteTo(id:Room['stage'],linked=false) {
     showStage(id,linked)
     menu()
   }

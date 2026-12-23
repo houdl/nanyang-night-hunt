@@ -1,5 +1,5 @@
 import type { chart } from '../scene/chart.js'
-import { nightRoute as route } from '../game/nightRoute'
+import { mainRoute, nightRoute as route } from '../game/nightRoute'
 import { KITS } from '../game/rules'
 import { warmHunt } from './expedition'
 import { getProfession, type Character } from '../game/character'
@@ -41,7 +41,9 @@ export function setupRoute(character:Character, choose:(stage:Stage,pursuit:bool
     // 3D 海图还在下载时，保留可点击的岛屿和按键导航。
     pin.style.left=(50+x*6.25)+'%'
     pin.style.top=(50+z*8)+'%'
-    pin.innerHTML='<span>'+'壹贰叁肆'[i]+'</span><strong>'+name+'</strong>'
+    const extra=i>=mainRoute.length
+    pin.classList.toggle('extra',extra)
+    pin.innerHTML='<span>'+(extra?'番外':'壹贰叁肆'[i])+'</span><strong>'+name+'</strong>'
     pin.onclick=()=>select(i)
     islands.append(pin)
     return pin
@@ -55,7 +57,8 @@ export function setupRoute(character:Character, choose:(stage:Stage,pursuit:bool
       pin.setAttribute('aria-pressed',String(i===k))
       pin.classList.toggle('passed',cleared(id))
     })
-    get('map-meta').textContent='第'+'一二三四'[i]+'关　 /　'+slots
+    const chapter=i<mainRoute.length?'第'+'一二三四'[i]+'关':'番外'
+    get('map-meta').textContent=chapter+'　 /　'+slots
     get('map-name').textContent=name
     get('map-enemy').innerHTML=boss+' <em>'+english+'</em>'
     single.hidden=stage!==1
@@ -69,6 +72,8 @@ export function setupRoute(character:Character, choose:(stage:Stage,pursuit:bool
       2:tips.sand+'。引油鬼仔滑过巷心，等它跌倒后，'+tips.pressure+'。',
       3:(touch?'点按灯架':'按 F 点灯')+'。普攻斩断血丝，背对飞头避开凝视，合体后进攻。',
       4:'巨龙剩一成血时进入最终狂暴，可继续攻击或'+(touch?'点按合击。':'按 F 合击。'),
+      5:'靠近真身'+tips.hold+'打断吟唱，在她身旁集合避开爆发。',
+      6:'前两扑'+(touch?'侧闪避开':'按空格侧闪')+'，第三扑引向石柱。趁虎人失衡，'+tips.hold+'。',
     }
     get('map-brief').firstElementChild!.textContent=brief+instructions[stage]
     get('map-aid').textContent=stage===2 || stage===3 ? aidBrief(stage) : ''

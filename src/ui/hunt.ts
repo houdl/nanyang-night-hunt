@@ -1,3 +1,6 @@
+import { groveGuarded, groveSkillLocked } from '../game/grove'
+import { wildHint } from './wildHud'
+import { nightRoute } from '../game/nightRoute'
 import { localBattle } from '../game/localBattle'
 import type { GameAudio } from '../audio/gameAudio'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope } from '../game/alley'
@@ -57,8 +60,9 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const mode=typeof group==='string' ? group : 'solo'
   const party = duo?.party
   const alley=stage===2, stilts=stage===3, lake=stage===4
+  const wild=stage===5 || stage===6?stage:undefined
   const hasPartner=!!party || mode==='ai'
-  const interactable=stage!==1
+  const interactable=alley || stilts || lake
   const linked=!!pursuit || !!duo?.first.pursuit
   const previousId=previousStage(stage)
   const practice=previousId!==undefined && !linked && !cleared(previousId)
@@ -88,7 +92,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const pace = 1 / 60
   let arena: ReturnType<typeof createArena>
   try {
-    arena = createArena(field, outfit, allyOutfit, alley, party?.seat, stilts, lake)
+    arena = createArena(field, outfit, allyOutfit, stage, party?.seat)
   } catch (error) {
     root.remove()
     throw error
@@ -119,6 +123,14 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('result-place').textContent=(lake?'终章　·　珍尼湖':'第三关　·　高脚屋')+(practice?'　·　演练':'')
     pull.setAttribute('aria-label',lake?(hasPartner?'双灵合击':'灵宠合击'):'点亮引魂灯')
     if(party)byId('ally-order').setAttribute('aria-label','双人分工')
+  }
+  if(wild) {
+    const entry=nightRoute[wild-1]
+    root.classList.add(entry.landmark)
+    byId('stage-no').textContent='外'
+    byId('stage-name').textContent=entry.name
+    byId('result-place').textContent='番外　·　'+entry.name
+    nextStage.textContent=wild===5?'前往月下山径　↵':'返回夜狩地图　↵'
   }
   if(linked) {
     root.classList.add('pursuit')
@@ -174,7 +186,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       firstMarked=true
     }
   }
-  const sequence = prologue(root, sound, skip,job,alley,!!state.twin,stilts,lake)
+  const sequence = prologue(root, sound, skip, job, stage, !!state.twin)
   let meter=(state.agentUsage??=agentUsage())
   let reviewController:AbortController|undefined
   const agents=createAgentHud(root,state,party?.seat,touch)
@@ -233,7 +245,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('pause').setAttribute('aria-label','协战菜单')
     byId('pause').querySelector('path')!.setAttribute('d','M5 6h14M5 12h14M5 18h14')
   }
-  const place=lake?'lake':stilts?'stilts':alley?'alley':'market'
+  const place=nightRoute[stage-1].landmark
   sound.scene(place,phase)
   hud.inert = phase==='intro'
   let slowUntil=0
@@ -383,7 +395,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       lastPhase=phase
       lastRefresh=elapsed
       showEnemies(state,foes,target)
-      set(reach,phase==='active' && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
+      set(reach,phase==='active' && !groveGuarded(state.grove) && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
       const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
       assist=agents.render(state,meter,tip,party?.tactics)
       if (state.partner) {
@@ -402,11 +414,14 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         button.style.setProperty('--cool',(360*left/duration)+'deg')
         const cdText=left>0 ? left.toFixed(1) : ''
         if(button.dataset.cd!==cdText)button.dataset.cd=cdText
-        button.classList.toggle('empty',p.energy<cost)
+        const locked=cd!=='dodgeCd' && groveSkillLocked(state.grove,p.job,cd==='dashCd'?'dash':'counter')
+        button.classList.toggle('empty',locked || p.energy<cost)
+        if(state.grove)button.disabled=locked
       }
     } else if(!mechanism && !alley)return
     if(updateRoles) return updateRoles(state,meter.ally,phase,attackHint(p,b),assist)
     if(alley) return alleyHud(phase==='ready',assist)
+    if(wild)return set(hint,wildHint(state,tips.hold,tips.dodge,attackHint(p,b),until>state.time?message:''))
     const loading = b.action==='windup'
     const flee = b.action==='flee'
     const weak = b.action==='stunned'
@@ -486,9 +501,10 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       if(!reduced) burst.animate([{opacity:0,transform:'scale(1.2)'},{opacity:1,offset:.25},{opacity:0}],{duration:450})
     }
     if(type==='sand') notice(ally?'伙伴已铺沙':'沙地已铺好')
-    if(type==='slip'){
+    if(type==='illusion' && !ally)notice('这是幻影，找逆风蕉叶',.85)
+    if(type==='slip' || type==='interrupt' || (state.ridge && type==='stun')){
       burst.hidden=false
-      burst.textContent='滑倒失衡'
+      burst.textContent=type==='interrupt'?'吟唱已断':type==='stun'?'撞柱失衡':'滑倒失衡'
       slowUntil=elapsed
       if(!reduced) burst.animate([{opacity:0,transform:'scale(1.25)'},{opacity:1,offset:.25},{opacity:0}],{duration:450})
     }
@@ -532,7 +548,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     if (type==='ability' && event.ability==='shield') notice('叶盾生效，抵挡伤害')
     if (type==='drain') notice('噬灵环吸走 '+amount+' 点能量')
     if (type==='evade') notice('闪避成功')
-    if (type==='miss' && !stilts && !lake) notice(isMinyak(state,bosses(state)[event.bossId??0])?'油鬼仔滑空了':'小鬼扑空了')
+    if (type==='miss' && !stilts && !lake && !wild) notice(isMinyak(state,bosses(state)[event.bossId??0])?'油鬼仔滑空了':'小鬼扑空了')
     if (type==='pickup') notice('能量已追回')
     if (type==='rage') {
       const enemy=bosses(state)[event.bossId??0]
@@ -543,7 +559,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       const node=document.createElement('b')
       const actor=target==='boss' ? bosses(state)[event.bossId ?? 0] : ally || state.player
       const source=event.x!=null && event.z!=null ? {x:event.x,z:event.z} : actor
-      const [x,y]=arena.project(source,target==='player'?2.35:lake?3.28:stilts?2.75:alley?2.46:2.21)
+      const [x,y]=arena.project(source,target==='player'?2.35:wild?2.95:lake?3.28:stilts?2.75:alley?2.46:2.21)
       const energyEvent=type==='steal'||type==='drain'||type==='pickup'
       const strike=type==='hit' && target==='boss'
       const narrow=strike && arena.viewport.width<=610
@@ -656,6 +672,11 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         (hasPartner?'雷链要拉开七米。':'')+'击碎龙鳞，靠近有倒影的真龙攻击，灭世时'+(hasPartner?'两人都要':'')+'命中投影。'
       if(win)byId('record').textContent=best?'终章个人最佳　'+best.toFixed(1)+' 秒':''
     }
+    if(wild) {
+      const guide=wild===5?'花瓣通向幻影。靠近逆风蕉叶，'+tips.hold+'打断吟唱，留在真身旁躲过爆发。':
+        '前两扑等爪痕锁定后'+tips.dodge+'。第三扑站到虎人与石柱之间，锁定后再闪。'
+      byId('result-note').textContent=isPause || !win?guide:wild===5?'幻影散尽，林间风停。':'虎啸渐息，山径重开。'
+    }
     if(linked && !closed) {
       if(!isPause)byId('result-note').textContent=pursuitResult(state)
       if(!party && alley)retry.textContent='从雨巷再战　↵'
@@ -756,6 +777,10 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   nextStage.onclick=()=>{
     if(party) party.send('next')
+    else if(wild===5) {
+      dispose()
+      void enterHunt(outfit,sound,leave,mode,6)
+    }
     else if(alley || stilts) {
       dispose()
       void enterHunt(outfit,sound,leave,mode,alley?3:4,false,state)
@@ -831,7 +856,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   }
   function enterEnding() {
     phase='ending'
-    if(!party && state.status!=='escaped') {
+    if(!party && !wild && state.status!=='escaped') {
       reviewController=new AbortController()
       const ask=requestChoice<ReviewFacts>('/api/review')
       void requestReview(state,0,(data,signal,report)=>ask(data,
@@ -947,7 +972,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       const partner=visual.player.hp && visual.partner?.hp ? visual.partner : undefined
       const target=bosses(visual)[actor.targetBoss ?? 0]
       const mate=partner && {x:partner.x-target.x,z:partner.z-target.z}
-      if(state.lake?.move!=='mirror')controller.frameMelee(actor.x-target.x,actor.z-target.z,dt,mate)
+      if(state.lake?.move!=='mirror' && !state.grove && !state.ridge)controller.frameMelee(actor.x-target.x,actor.z-target.z,dt,mate)
     }
     arena.draw(visual,controller.yaw,elapsed,dt,phase)
     combo.draw(state.time)

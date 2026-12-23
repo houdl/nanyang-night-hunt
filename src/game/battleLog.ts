@@ -34,6 +34,8 @@ export function hauntFeedback(e:BattleEvent) {
 
 // 夜市中援军可以替换任意一席，雨巷中的逃跑者仍需沿用原来的名字。
 export function bossLabel(s:Battle,b:Boss) {
+  if(s.grove)return '芭蕉女鬼'
+  if(s.ridge)return '虎人'
   if(s.lake)return '珍尼湖巨龙'
   if(s.stilts)return '飞头降'
   if(isMinyak(s,b))return '油鬼仔'
@@ -175,6 +177,27 @@ export function battleLog() {
       foes[id]={who}
     }
     const t=foes[id]
+    if(s.grove || s.ridge) {
+      const g=s.grove,r=s.ridge
+      const active=g?g.phase==='chant'||g.phase==='gather'||g.phase==='burst':
+        r?.phase==='windup'||r?.phase==='pounce'
+      if(active && !t.cast) {
+        const name=g?'幻影爆发':r?.strike===3?'裂石猛扑':'连环扑击'
+        t.cast={...start(boss,s.time,name,who+' · 第 '+(g??r)!.cycle+' 轮'),ai:false}
+      }
+      const c=t.cast
+      if(c) {
+        for(const e of events) {
+          if(e.type==='interrupt')c.notes.push(players[e.seat??0]+'打断吟唱')
+          if(!e.petMove)effect(c,e,false)
+          if(e.type==='stun')c.outcome=g?'真身失衡':'撞柱失衡'
+        }
+        const done=!active || s.status!=='playing'
+        if(done || events.length)report(c,s.partner?players:undefined,done?'落空':undefined)
+        if(done)delete t.cast
+      }
+      return
+    }
     if(s.lake) {
       const {move,executing}=s.lake
       const finisher=s.partner?'双灵合击':'灵宠合击'
@@ -333,7 +356,7 @@ export function battleLog() {
       const b=id?s.twin!:s.boss
       const actor=s.player.hp || !s.partner?s.player:s.partner
       const gap=Math.hypot(b.x-actor.x,b.z-actor.z)
-      const observation=s.partner?.hp && s.player.hp ?
+      const observation=s.grove?'花瓣指向幻影':s.partner?.hp && s.player.hp ?
         '两人相距 '+Math.hypot(s.player.x-s.partner.x,s.player.z-s.partner.z).toFixed(1)+' 米' :
         (actor===s.player?'距你 ':'距队友 ')+gap.toFixed(1)+' 米'
       t.local={line:c.line,observation}

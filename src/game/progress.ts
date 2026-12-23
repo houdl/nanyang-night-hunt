@@ -2,14 +2,16 @@
 export const stageKey = 'nanyang-night-hunt.toyol.v1'
 
 export type LocalMode = 'solo' | 'ai'
-export type Stage = 1 | 2 | 3 | 4
-const previous = {1:undefined,2:1,3:2,4:3} as const
+export type Stage = 1 | 2 | 3 | 4 | 5 | 6
+const previous = {1:undefined,2:1,3:2,4:3,5:undefined,6:undefined} as const
 export const previousStage = (stage:Stage) => previous[stage]
 const bestKeys: Record<Stage,string> = {
   1: stageKey,
   2: 'nanyang-night-hunt.minyak.v1',
   3: 'nanyang-night-hunt.penanggal.v1',
   4: 'nanyang-night-hunt.naga.v1',
+  5: 'nanyang-night-hunt.pontianak.v1',
+  6: 'nanyang-night-hunt.harimau.v1',
 }
 // 旧版夜市计时是独行，后三关计时带 AI。沿用对应的旧记录，两个模式共享解锁进度。
 function bestKey(stage:Stage,mode?:LocalMode) {

@@ -5,7 +5,7 @@ import { cadence, score, stepSeconds, type Note, type Place, type Section } from
 
 const rate=24000
 type Sample = Ambience | Effect | Instrument
-const beds:Record<Place,Ambience> = {camp:'shore',market:'breeze',alley:'rain',stilts:'shore',lake:'shore'}
+const beds:Record<Place,Ambience> = {camp:'shore',market:'breeze',alley:'rain',stilts:'shore',lake:'shore',grove:'breeze',ridge:'breeze'}
 const nature = new Set<Sample>([...Object.values(beds),'cricket','drip','thunder'])
 const levels:Record<Effect,number> = {
   slash:.185, dash:.28, dodge:.185, hit:.36, heavy:.448, hurt:.29, guard:.375, break:.345,

@@ -1,5 +1,6 @@
 import type { Profession } from './character'
 import type { Battle, BattleEvent, Boss, Player, Strike } from './combat'
+import { groveGuarded } from './grove.ts'
 import { isMinyak } from './pursuit.ts'
 import { KITS, CHARGE } from './rules.ts'
 export { KITS, CHARGE, RUN_SPEED, companionFor } from './rules.ts'
@@ -63,6 +64,7 @@ export function cast(s:Battle,p:Player,b:Boss,fx:Effects) {
   },b)
   const basic=p.action==='attack'
   const targeted=basic || job==='bomoh' || (job==='ranger' && p.action==='castE')
+  if(targeted && groveGuarded(s.grove))return
   if(targeted && s.lake && fx.dragonHidden(s) && !fx.mirrorStrike(s,p)) {
     const focus=fx.mirrorTarget(s,p)
     fx.emit(s,p,{type:'block',target:'boss',x:focus.x,z:focus.z},b)
@@ -133,7 +135,7 @@ function hitBasic(s:Battle,p:Player,b:Boss,shot:Shot,fx:Effects) {
     s.fields.push({kind:'venom',id:s.nextId++,seat:shot.seat,x:b.x,z:b.z,duration,radius,remaining:duration,pulse:1})
   }
   // 同一只小鬼在短时间内连续挨远射才开盾，失衡与逃跑时仍可追击。
-  if(!s.stilts && !s.lake && !isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
+  if(!s.stilts && !s.lake && !s.grove && !s.ridge && !isMinyak(s,b) && b.hp && !b.wardCd && b.action!=='stunned' && b.action!=='flee' && b.action!=='escape' &&
      Math.hypot(shot.fromX-b.x,shot.fromZ-b.z)>3.5) {
     b.rangedHits++
     b.hitWindow=2
@@ -244,7 +246,7 @@ export function resolveAbilities(s:Battle,enemies:Boss[],fx:Effects) {
   if(s.status!=='playing') return
   for(const f of s.fields) {
     if(f.kind==='net') continue
-    if(f.kind==='bind') {
+    if(f.kind==='bind' && !groveGuarded(s.grove)) {
       for(const b of enemies) if(b.hp && gap(f,b)<=f.radius) b.slow=.15
     }
     if(f.kind==='thunder') {

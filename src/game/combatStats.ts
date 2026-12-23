@@ -4,6 +4,9 @@ import { isMinyak } from './pursuit.ts'
 
 // 招式标识随受击事件传递。只有结算时才把它展开成中文，避免把文案放进每帧快照。
 export const attacks={
+  blossom:['芭蕉女鬼','幻影爆发','靠近逆风蕉叶旁的真身用普攻打断吟唱，留在她身边的安全圈里。'],
+  tiger:['虎人','连环扑击','等爪痕锁定，向侧面闪出扑击路线。'],
+  crash:['虎人','裂石猛扑','站到虎人与石柱之间，等第三扑锁定后再侧闪。'],
   shade:['小鬼','幻影扑击','幻影扑来时翻滚穿过它们，打碎幻影。'],
   pounce:['小鬼',skillNames.pounce,'扑击路线锁定后，向侧面闪避。'],
   steal:['小鬼','窃能扑击','侧闪躲开扑击。若能量被偷，追上小鬼打落能量球。'],
@@ -46,6 +49,8 @@ export function hitCause(s:Battle,b?:Boss,origin?:Pick<BattleEvent,'aid'|'flood'
   if(origin?.flood)return 'flood'
   if(origin?.aid)return s.aid?.stage===2 ? 'blood' : 'tide'
   if(!b)return 'shade'
+  if(s.grove)return 'blossom'
+  if(s.ridge)return s.ridge.strike===3?'crash':'tiger'
   if(s.lake)return s.lake.move
   if(s.stilts) {
     const move=s.stilts.cast?.move

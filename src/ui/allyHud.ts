@@ -16,6 +16,17 @@ export function allyTokens(usage:UsageBucket) {
 export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
   const {player:p,partner:mate,boss:b}=state
   if(!automated || state.stilts || state.lake || !mate?.hp || !p.hp || state.status!=='playing')return
+  if(state.grove || state.ridge) {
+    const g=state.grove,r=state.ridge
+    const luring=r?.phase==='windup' && b.targetSeat===1
+    const task=g?.phase==='chant'?'辨认真身':g?.phase==='gather'?'返回安全圈':
+      g?.phase==='recover'?'等待换位':luring?(r.strike===3?'引虎撞柱':'引开虎人'):'集火'
+    const cue=b.action==='stunned'?'趁失衡，一起集火':
+      g?.phase==='chant' || g?.phase==='recover'?'留意逆风蕉叶':
+      g?(g.broken?'真身旁集合':'站进亮环，避开红心'):
+      b.targetSeat?'避开队友的路线':'第三扑引向石柱'
+    return {task,source:'本地',tokens:allyTokens(usage),active:true,cue}
+  }
   const order=mate.allyTactic && mate.allyTactic.until>state.time ? mate.allyTactic : undefined
   if(!state.alley && !order)return
   const tactics=state.alley?allyTactics:marketAllyTactics

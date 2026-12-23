@@ -60,7 +60,7 @@ export function trackTour(state:Battle) {
         if(e.petFirst)row.xp++
       } else row.damage+=e.amount??0
     }
-    if(e.type==='sand' || e.type==='lamp' || e.type==='resonate')row.assists++
+    if(e.type==='interrupt' || (state.ridge && e.type==='stun') || e.type==='sand' || e.type==='lamp' || e.type==='resonate')row.assists++
   }
 }
 

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { preloadStage, stageAssets } from '../src/scene/stageAssets.js'
 
 test('直达终章、联战切关和双人重复进场共用加载任务，彼此不覆盖资源',async()=>{
-  for(const stage of [0,1.5,5,'2'])await assert.rejects(preloadStage(stage),RangeError)
+  for(const stage of [0,1.5,7,'2'])await assert.rejects(preloadStage(stage),RangeError)
   assert.throws(()=>stageAssets(4),/preloadStage/)
   const lake=preloadStage(4)
   assert.equal(preloadStage(4),lake)
@@ -24,6 +24,13 @@ test('直达终章、联战切关和双人重复进场共用加载任务，彼�
   assert.equal(alley.aidEffects,stilts.aidEffects)
   assert.equal(alley.createGuestHead.name,'createPenanggalHead')
   assert.equal(stilts.createGuestHead.name,'createNagaHead')
+  for(const stage of [5,6]) {
+    assert.throws(()=>stageAssets(stage),/preloadStage/)
+    await preloadStage(stage)
+    assert.equal(typeof stageAssets(stage).createWildBoss,'function')
+    assert.equal(typeof stageAssets(stage).createScenery,'function')
+  }
+  assert.notEqual(stageAssets(5).createWildBoss,stageAssets(6).createWildBoss)
   assert.equal(alley.createPenanggal,undefined)
   assert.equal(stilts.createNaga,undefined)
 })
