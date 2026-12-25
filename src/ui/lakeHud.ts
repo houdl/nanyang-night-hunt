@@ -29,7 +29,7 @@ export function lakeOrders(state:Battle,touch:boolean,attack:string) {
     if(casting) {
       if(move==='storm')return '拉开'
       if(move==='coil')return '击鳞'
-      if(move==='mirror')return '辨真身'
+      if(move==='mirror')return state.teamwork && seat===1?'等待显形':'辨真身'
       if(move==='doom')return contributed?.[seat]?'已命中':'打断'
     }
     if(move==='wave' && actor.z>=waveZ(b)-LAKE.waveHalf)

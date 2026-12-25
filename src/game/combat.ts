@@ -399,14 +399,14 @@ function advanceDragonPhase(state:Battle,p:Player) {
 function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: number, source?:Ability|PetAttack, strike?:Strike) {
   if(!b.hp || state.status!=='playing')return
   const pet=typeof source==='object' ? source : undefined
-  // 携 AI 时搭档和它的灵宠负责牵制。破招后恢复全额伤害，奖励玩家创造的集火机会。
-  if(state.teamwork && p===state.partner && b.action!=='stunned') {
-    damage*=.75
+  const weak = b.action === 'stunned'
+  // 搭档与其灵宠共享倍率。保留破招牵制能力，失衡后主要由领队打爆发。
+  if(state.teamwork && p===state.partner) {
+    damage*=weak ? .6 : .5
     stagger=Math.round(stagger*.75)
   }
   const markBonus=b.mark>0 ? 1.25 : 1
   damage *= markBonus
-  const weak = b.action === 'stunned'
   const oil=isMinyak(state,b)
   // 油层使正面硬拼效率较低。引滑、闪开或格挡后的破绽期可打出完整伤害。
   if (oil && !weak && b.action !== 'recover') {
@@ -2102,9 +2102,10 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   stepPetLife(state,enemies,dt,petWorld)
   resolveAbilities(state,enemies,abilityEffects)
   if (state.status!=='playing') return
-  if(state.teamwork)leadTeam(state,(player.action==='run' || player.action==='attack') &&
-    Math.hypot(x-player.x,z-player.z)>dt*.5)
-  if(state.movement)observeMovement(state,Math.hypot(x-player.x,z-player.z),dt)
+  // 记下玩家自己的动作，避免同帧受击覆盖已命中的踏影，或把首领推挤算作走位。
+  const action=player.action
+  const travel=state.teamwork || state.movement ? Math.hypot(x-player.x,z-player.z) : 0
+  if(state.movement)observeMovement(state,travel,dt)
   if(state.grove || state.ridge) {
     const before=state.boss.progress
     advance(state.boss,dt)
@@ -2150,7 +2151,11 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
     if (player.hp) aim(state, player)
     if (partner?.hp) aim(state, partner)
   }
-  if(state.teamwork)rally(state)
+  if(state.teamwork) {
+    // 等首领和援军结算完本步，才能看到格挡成功、藤网截停等防守事件。
+    leadTeam(state,(action==='run' || action==='attack') && travel>dt*.5,action)
+    rally(state)
+  }
 }
 
 export function stepBattle(state: Battle, input: BattleInput, dt: number): void {
@@ -2198,9 +2203,12 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   }
   const mate = seat === 0 ? state.partner : state.player
   const {x:ropeX}=nearestRope(p)
+  // 领队在绳边时留到最后 0.3 秒再补拉。援军追击的紧急分工已在上方处理。
+  const leaveRope=state.teamwork && seat===1 && canPullSand(state,state.player) &&
+    b.action==='windup' && timeToImpact(b)>.3
   // 远程伙伴先守绳，等搭档打出第一招后一起进攻，避免只拉一次绳就由 AI 包办战斗。
   if (!state.aid?.guest && p.job!=='pendekar' && !state.twin?.hp && b.hp===b.maxHp && mate?.hp && !mate.combo && !mate.dashCd && !mate.counterCd) {
-    if (b.action==='windup' && !isAreaSkill(b.skill) && b.progress>=.4 && canPullSand(state,p) &&
+    if (!leaveRope && b.action==='windup' && !isAreaSkill(b.skill) && b.progress>=.4 && canPullSand(state,p) &&
         crossing(b,b.targetX,b.targetZ,center,ALLEY.sandRadius)<=1) keys.interact=true
     return walk(ropeX,ALLEY.ropeZ)
   }
@@ -2337,7 +2345,7 @@ export function allyInput(state: Battle, seat: Seat, tactic?:AllyTactic): Battle
   const contactAt = crossing(b,b.targetX,b.targetZ,p,ALLEY.slideWidth/2)
 
   // 给真人留出先拉绳的机会。滑行路线偏离沙地时，先把目标引到另一侧。
-  if (warning && sandAt <= 1 && canPullSand(state,p) && (locked || b.progress > .34)) {
+  if (!leaveRope && warning && sandAt <= 1 && canPullSand(state,p) && (locked || b.progress > .34)) {
     keys.interact = true
     return commit(0)
   }

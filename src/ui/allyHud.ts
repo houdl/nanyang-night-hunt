@@ -19,7 +19,7 @@ export function allyOrder(state:Battle,usage:UsageBucket,automated:boolean) {
   if(state.grove || state.ridge) {
     const g=state.grove,r=state.ridge
     const luring=r?.phase==='windup' && b.targetSeat===1
-    const task=g?.phase==='chant'?'辨认真身':g?.phase==='gather'?'返回安全圈':
+    const task=g?.phase==='chant'?'居中待命':g?.phase==='gather'?'返回安全圈':
       g?.phase==='recover'?'等待换位':luring?(r.strike===3?'引虎撞柱':'引开虎人'):
         r?.phase==='windup' || r?.phase==='pounce'?'避开爪痕':'集火'
     const cue=b.action==='stunned'?'趁失衡，一起集火':

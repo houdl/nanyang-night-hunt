@@ -5,6 +5,7 @@ import type { Battle, BattleInput, Boss, Player } from './combat.ts'
 const teamworkTime=6
 export type Teamwork={
   until:number, movedUntil:number, led?:true, nextLink:number, rescuedAt?:number,
+  lastAttack?:{x:number,z:number},
   opening?:{id:0|1,until:number}, linkedAt?:number
 }
 export const beginTeamwork=():Teamwork=>({until:teamworkTime,movedUntil:0,nextLink:0})
@@ -52,21 +53,26 @@ export function rally(s:Battle) {
   s.events.push({type:'rally',seat:0,target:'player',amount:p.shield,x:p.x,z:p.z})
 }
 
-// 留两秒给猎人走位后停步出手。只认本人的直接命中、实际施放的技能和机关，
-// 包括治疗与护盾。灵宠、反伤、持续毒伤、被首领推开和重复空翻不计入。
-export function leadTeam(s:Battle,walked:boolean) {
+// 走位后留两秒停步出手。连续只靠普攻带队时要换个位置，避免小幅来回挪动一直续时。
+export function leadTeam(s:Battle,walked:boolean,action=s.player.action) {
   const t=s.teamwork,p=s.player
   if(!t || !s.partner?.hp || !p.hp)return
-  if(walked || p.action==='dodge')t.movedUntil=s.time+2
-  const ability=p.action==='dash' || p.action==='guard' || p.action==='castQ' || p.action==='castE'
-  if(ability || s.events.some(e=>e.seat===0 && (
+  if(walked || action==='dodge')t.movedUntil=s.time+2
+  const acted=s.events.some(e=>e.seat===0 && (
     e.type==='lamp' || e.type==='sand' || e.type==='resonate' || e.type==='interrupt' ||
-    e.type==='hauntHit' || e.type==='shatter' ||
-    (s.time<=t.movedUntil && e.type==='hit' && e.target==='boss' && !!e.impact)
-  ))) {
-    t.led=true
-    t.until=s.time+teamworkTime
+    e.type==='hauntHit' || e.type==='shatter' || e.type==='guard' || e.type==='snare' ||
+    (e.type==='ability' && (e.ability==='shield' || e.ability==='mist' || e.ability==='bind')) ||
+    (e.type==='hit' && e.target==='boss' && e.impact &&
+      (action==='dash' || action==='counter' || e.ability==='seeker' || e.ability==='thunder'))
+  ))
+  if(acted)delete t.lastAttack
+  else {
+    if(s.time>t.movedUntil || !s.events.some(e=>e.seat===0 && e.type==='hit' && e.target==='boss' && e.impact))return
+    if(t.lastAttack && Math.hypot(p.x-t.lastAttack.x,p.z-t.lastAttack.z)<3)return
+    t.lastAttack={x:p.x,z:p.z}
   }
+  t.led=true
+  t.until=s.time+teamworkTime
 }
 
 // 保留避险、点灯和铺沙。月印持有者无法点灯，队友必须完成另一半分工。

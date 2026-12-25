@@ -42,6 +42,8 @@ test('药师治疗和护盾都能恢复协战，技能未成功施放和单独�
     assert.ok(covering(s))
     s.player.energy=100
     tick(s,{[slot]:true})
+    assert.ok(covering(s),'起手时技能尚未生效')
+    until(s,()=>s.events.some(e=>e.type==='ability' && e.ability===(slot==='counter'?'mist':'shield')))
     assert.ok(!covering(s))
   }
   const s=localBattle('healer','ai',6)
@@ -49,6 +51,94 @@ test('药师治疗和护盾都能恢复协战，技能未成功施放和单独�
   tick(s,{dodge:true})
   assert.ok(covering(s))
   assert.equal(s.player.action,'dodge')
+})
+
+test('连续普攻换位满 3 米才刷新协战，机关可以立即恢复并清除旧位置',()=>{
+  const s=localBattle('ranger','ai',2)
+  const hit={type:'hit',seat:0,target:'boss',amount:10,impact:'light'}
+  s.time=1
+  s.player.x=0
+  s.events=[hit]
+  leadTeam(s,true)
+  assert.equal(s.teamwork.until,7)
+  for(const x of [2.99,-.5,1]) {
+    s.time+=2
+    s.player.x=x
+    leadTeam(s,true)
+    assert.equal(s.teamwork.until,7)
+  }
+  assert.ok(covering(s))
+  s.player.x=3
+  leadTeam(s,true)
+  assert.equal(s.teamwork.until,13)
+  tick(s,{interact:true})
+  assert.ok(s.alley.sand)
+  assert.equal(s.teamwork.lastAttack,undefined)
+})
+
+test('空挡和落空的踏影不能续时，实际拦下虎扑则在命中当步恢复协战',()=>{
+  for(const slot of ['counter','dash']) {
+    const s=localBattle('pendekar','ai',6)
+    s.time=7
+    s.boss.z=-7
+    tick(s,{[slot]:true})
+    until(s,()=>s.player.action==='idle')
+    assert.ok(covering(s))
+    assert.ok(!s.teamwork.led)
+  }
+  const s=localBattle('pendekar','ai',6)
+  s.time=7
+  s.ridge.phase='pounce'
+  Object.assign(s.boss,{action:'pounce',duration:.3,x:s.player.x,z:s.player.z-.4,
+    targetX:s.player.x,targetZ:s.player.z+1})
+  tick(s,{counter:true})
+  assert.ok(s.events.some(e=>e.type==='guard' && e.seat===0))
+  assert.equal(s.teamwork.until,s.time+6)
+  assert.ok(!covering(s))
+})
+
+test('本地队友翻滚等 0.15 秒，走位不延迟，撤销预警后重新计时，托管不变',()=>{
+  const s=localBattle('ranger','ai',6),brain=allyDirector(1)
+  const x=s.partner.x
+  s.ridge.phase='windup'
+  Object.assign(s.boss,{action:'windup',x,z:-1,targetX:x,targetZ:6,duration:1,progress:.86})
+  const first=brain.input(s)
+  assert.ok(!first.dodge && first.x)
+  s.time=.1
+  s.partner.x=-4
+  assert.ok(!brain.input(s).dodge)
+  s.time=.2
+  s.partner.x=x
+  assert.ok(!brain.input(s).dodge)
+  s.time=.34
+  assert.ok(!brain.input(s).dodge)
+  s.time=.35
+  assert.ok(brain.input(s).dodge)
+  brain.reset()
+  assert.ok(!brain.input(s).dodge)
+  const room=structuredClone(s)
+  delete room.teamwork
+  assert.ok(brain.input(room).dodge)
+})
+
+test('本地搭档和灵宠共享普通与失衡倍率，双人房保留全额伤害',()=>{
+  for(const [ai,weak,sword,pet] of [
+    [true,false,5,4],[true,true,10,8],[false,false,10,8],[false,true,16,13],
+  ]) {
+    const s=localBattle('healer','ai',1)
+    if(!ai)delete s.teamwork
+    s.shades=[]
+    Object.assign(s.boss,{action:'recover',duration:10})
+    Object.assign(s.twin,{action:weak?'stunned':'recover',duration:10,x:s.partner.x,z:s.partner.z-2})
+    s.partner.petOrder={move:'pounce',source:'agent',until:4}
+    const hits=[]
+    for(let i=0;i<65;i++) {
+      tick(s,idle,{...idle,attack:i===0})
+      hits.push(...s.events.filter(e=>e.type==='hit' && e.seat===1))
+    }
+    assert.deepEqual(hits.map(e=>[e.amount,e.petMove]),[[sword,undefined],[pet,'pounce']])
+    if(!weak)assert.equal(s.twin.stagger,ai?6:8)
+  }
 })
 
 test('自保仍可应对机关，保留高脚屋点灯分工，玩家自己拉绳也可恢复协战',()=>{

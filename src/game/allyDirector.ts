@@ -74,11 +74,13 @@ function aidObservation(s:Battle,seat:0|1,p:Player,mate:Player):{aid?:AllyAid} {
 export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
   let battle:Battle|undefined, actor:Player|undefined
   let pending:AbortController|undefined
+  let dodgeAt:number|undefined
   let start=0,lastRequest=-Infinity,cycle=0
   let stats=counters()
   let reviews=emptyReviews(),current:AllyReview|undefined
 
   function suspend() {
+    dodgeAt=undefined
     pending?.abort()
     pending=undefined
     current=undefined
@@ -135,23 +137,36 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
     }
   }
 
+  // 只延迟本地搭档的翻滚，走位和支援照常。危险解除就取消，不缓存过期方向。
+  function decide(s:Battle,order?:AllyTactic) {
+    const keys=allyInput(s,seat,order)
+    if(!s.teamwork || seat!==1 || !keys.dodge) {
+      dodgeAt=undefined
+      return keys
+    }
+    dodgeAt??=s.time+.15
+    if(s.time+1e-9<dodgeAt)keys.dodge=false
+    return keys
+  }
+
   function input(s:Battle,mateInput?:BattleInput) {
     if(battle!==s) { reset(); battle=s }
     const p=seat===0?s.player:s.partner, mate=seat===0?s.partner:s.player
     if(seat===1 && covering(s)) {
       if(actor)suspend()
-      return defendOnly(allyInput(s,seat))
+      return defendOnly(decide(s))
     }
-    if(s.grove || s.ridge)return allyInput(s,seat)
+    if(s.grove || s.ridge)return decide(s)
     const {alley,stilts,lake}=s
     const market=!alley && !stilts && !lake
     const b=market && p ? marketTarget(s,p):s.boss
     if(s.shades.length || !b.hp || !p?.hp || !mate?.hp || s.status!=='playing') {
       if(actor)suspend()
-      return allyInput(s,seat)
+      return decide(s)
     }
     // 真人发起合击时同一模拟步响应，避免已飞出的弹体先结算。真人房不会经过这条分支。
     if(lake && mateInput?.interact && canLakeInteract(s,p) && canLakeInteract(s,mate)) {
+      dodgeAt=undefined
       return {x:0,z:0,attack:false,dodge:false,counter:false,dash:false,interact:true}
     }
     const arena=lake??stilts
@@ -195,7 +210,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
     const order=p.allyTactic
     if(order && order.source!=='local' && order.until>s.time) {
       order.active=false
-      const keys=allyInput(s,seat,order)
+      const keys=decide(s,order)
       // 只认该战术分支实际发出的输入。临场自保、待命、重复按键不能多算。
       if(current && order.active && (!current.action || current.action==='walk')) {
         const action=keys.interact?'interact':keys.dodge?'dodge':keys.counter?'counter':keys.dash?'dash':
@@ -207,7 +222,7 @@ export function allyDirector(seat:0|1,plan?:ModelCall<AllyObservation>) {
       }
       return keys
     }
-    const keys=allyInput(s,seat)
+    const keys=decide(s)
     const rescue=stilts?.cast?.move==='thread' && stilts.cast.target!==seat
     const choice=keys.interact ? 0 : rescue ? 2 : weak || keys.attack ? 1 :
       keys.counter || keys.dash || mate.hp<75 ? 2 : 0

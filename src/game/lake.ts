@@ -73,6 +73,8 @@ export function mirrorTarget(s:Battle,p:Point):Point {
   return best
 }
 export function mirrorStrike(s:Battle,p:Point):boolean {
+  // 显形前，搭档上一步已经起手的攻击也不能代替领队识破分身。
+  if(s.teamwork && p===s.partner && dragonHidden(s))return false
   return gap(s.boss,p)<=LAKE.mirrorReach && mirrorTarget(s,p)===s.boss
 }
 
@@ -298,7 +300,11 @@ export function lakeAlly(state:Battle,seat:Seat,p:Player,keys:BattleInput,tactic
   const rangeLimit=mirror?Math.min(kit.range,LAKE.mirrorReach):kit.range
   const attack=()=>{keys.attack=range<=rangeLimit && (!mirror || mirrorStrike(state,p))}
   const towardCenter=Math.hypot(p.x,p.z)>h.radius-.3 || lakeUnsafe(state,p)
-  // 留出辨认倒影和看清连线的时间，搭档不会在预警出现的第一帧抢先解题。
+  // 本地搭档留在安全区，玩家负责辨认倒影。双人房托管仍按原时机行动。
+  if(mirror && state.teamwork && seat===1) {
+    if(towardCenter)walk({x:0,z:0})
+    return keys
+  }
   if(mirror && b.progress*b.duration<1.32)return keys
   if(h.move==='storm' && b.action==='windup' && mate?.hp) {
     if(b.progress*b.duration<.42)return keys

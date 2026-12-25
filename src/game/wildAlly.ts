@@ -33,7 +33,8 @@ export function wildAlly(s:Battle,seat:0|1,p:Player,keys:BattleInput) {
   }
   if(g) {
     if(g.phase==='chant') {
-      // 留出玩家观察和辨认的时间。最后三秒队友才会帮忙找真身。
+      // 本地搭档居中待命，不用走位透露真身。打断或吟唱结束后再进圈。
+      if(s.teamwork && seat===1)return Math.hypot(p.x,p.z)>RULES.playerSpacing?walk({x:0,z:0}):keys
       if(mate?.hp && (1-b.progress)*b.duration>3)return keys
       if(d>GROVE.reach-.5)return walk(b)
       keys.attack=true

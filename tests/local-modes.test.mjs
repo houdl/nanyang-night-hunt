@@ -65,9 +65,11 @@ test('夜市模型观察双鬼，金瞳倒下后仍能为紫瞳选招，过期�
   s.boss.hp=0
   await flush()
   assert.equal(s.partner.allyTactic.source,'local')
-  // 仍在配合的搭档才会继续请求战术。
+  // 走位命中紫瞳后保持协战。单独按下回锋而未格挡不再续时。
   s.time=5
-  stepDuoBattle(s,[{x:0,z:0,counter:true},brain.input(s)],1/60)
+  Object.assign(s.twin,{x:s.player.x,z:s.player.z-2})
+  for(let i=0;i<12;i++)stepDuoBattle(s,[{x:0,z:-1,attack:true},brain.input(s)],1/60)
+  assert.ok(s.teamwork.led)
   s.time=10
   brain.input(s)
   await flush()

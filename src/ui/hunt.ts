@@ -314,8 +314,9 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const mechanism=lake?lakeHud:stilts?stiltHud:undefined
   const updateRoles=mechanism?.(root,arena,!!party,touch)
   if(mode==='ai')byId('ally-order').insertAdjacentHTML('beforeend',
-    '<b id="ally-cover">AI 自保中</b><span id="ally-resume">走位命中或用技能恢复协战</span><span id="ally-call"></span>')
+    '<b id="ally-cover">AI 自保中</b><span id="ally-resume"></span><span id="ally-call"></span>')
   const callout=mode==='ai'?byId('ally-call'):undefined
+  const resumeHint=mode==='ai'?byId('ally-resume'):undefined
   function updateAlly() {
     const advice=allyOrder(state,meter.ally,!party || (allowsAI() && party.online && !party.room.connected[1-party.seat]))
     allyBox.classList.toggle('managed',!!advice)
@@ -411,8 +412,10 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         const mate=state.partner
         const defensive=mode==='ai' && phase==='active' && covering(state)
         allyBox.classList.toggle('covering',defensive)
-        if(defensive)allyBox.classList.add('managed')
-        else if(!updateRoles)updateAlly()
+        if(defensive) {
+          allyBox.classList.add('managed')
+          if(resumeHint)set(resumeHint,state.teamwork?.lastAttack?'换位 3 米再命中，或用技能':'走位命中或用技能恢复协战')
+        } else if(!updateRoles)updateAlly()
         if(callout) {
           const call=phase==='active'?allyCall(state):undefined
           if(call) {

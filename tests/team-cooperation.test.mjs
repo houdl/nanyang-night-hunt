@@ -16,6 +16,12 @@ function wait(s,stop,first,second,max=120) {
   assert.ok(stop())
 }
 
+function leadWithAttack(s) {
+  s.shades=[]
+  Object.assign(s.boss,{x:s.player.x,z:s.player.z-2})
+  wait(s,()=>s.teamwork.led,{attack:true,z:-1})
+}
+
 test('队友在失衡时命中引出合击，毒伤不接招，领队本人下一击的实际增伤进战报',()=>{
   const s=localBattle('pendekar','ai',6)
   startTourStage(s)
@@ -50,7 +56,8 @@ test('双鬼分开记招，开场、错目标、超时、AI 倒地或进入自�
   twin.action='recover'
   linkStrike(s,q,twin)
   assert.equal(t.opening,undefined)
-  frame(s,{counter:true})
+  leadWithAttack(s)
+  b.action='recover' // 消除优先于合击提示的扑击预警
   linkStrike(s,q,twin)
   assert.equal(t.opening.id,1)
   assert.match(allyCall(s).text,/紫瞳/)
@@ -75,7 +82,7 @@ test('近距离救援要先有有效操作，每关一次，已有护盾、远�
   frame(s)
   assert.equal(p.shield,0)
   q.x=7
-  frame(s,{counter:true})
+  leadWithAttack(s)
   assert.equal(p.shield,0)
   assert.match(allyCall(s).text,/靠近我/)
   q.x=1
@@ -109,7 +116,7 @@ test('近距离救援要先有有效操作，每关一次，已有护盾、远�
 
 test('已经协战也不能用救援抵消当帧致命伤',()=>{
   const s=localBattle('ranger','ai',6)
-  frame(s,{counter:true})
+  leadWithAttack(s)
   const p=s.player
   p.hp=10
   s.ridge.phase='pounce'
@@ -122,7 +129,7 @@ test('已经协战也不能用救援抵消当帧致命伤',()=>{
 
 test('低血量时仍以雷链分散为先，已拉开距离也不喊玩家回头接盾',()=>{
   const s=localBattle('pendekar','ai',4)
-  frame(s,{counter:true})
+  leadWithAttack(s)
   s.boss.action='windup'
   s.lake.move='storm'
   s.player.hp=25
