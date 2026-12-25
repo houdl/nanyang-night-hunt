@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv } from 'vite'
 import { attachCoop } from './server/network.mjs'
-import { petMiddleware, petPlanner, readPetModel } from './server/pet.mjs'
+import { petMiddleware, servicePlanner } from './server/pet.mjs'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), ['NIGHT_HUNT_', 'MODEL_'])
@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
   }
   const allowedHosts = host ? [host] : []
   function connect({ httpServer, middlewares }) {
-    const planner=petPlanner(readPetModel(env.NIGHT_HUNT_PET_ENV,env))
+    const planner=servicePlanner(env,env.NIGHT_HUNT_PET_ENV)
     middlewares.use(petMiddleware(planner, host))
     if (httpServer) attachCoop(httpServer, host, planner)
   }

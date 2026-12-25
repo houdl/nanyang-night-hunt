@@ -36,6 +36,34 @@ export function reviewFacts(s:Battle,seat:Seat,player=s.player) {
 }
 export type ReviewFacts=NonNullable<ReturnType<typeof reviewFacts>>
 
+// 只供本地结算使用，和远程复盘的选项、回复分开。时间与战斗 HUD 一样，追入雨巷后接着夜市累计。
+export function lossMoment(s:Battle,seat:Seat) {
+  const m=s.tour?.current[seat].defense.moment
+  if(s.status!=='lost' || !m)return
+  const time=m.time+(s.pursuit?.firstTime??0)
+  const show=(event:string,next:string)=>({time,event,next})
+  if(m.kind==='theft')return show('小鬼窃走了你 '+m.amount+' 点能量',
+    '第二扑锁定后侧闪。若被偷，趁小鬼逃跑时追击，打落能量球。')
+  if(m.kind==='decoy')return show('你打中了花瓣指向的幻影','看逆风摇动的蕉叶，靠近到 2.45 米内普攻打断吟唱。')
+  const hit=(event:string,next:string)=>show(event+'，损失 '+m.amount+' 点生命',next)
+  switch(m.detail) {
+    case 'sand':return hit('已铺沙，滑行仍先撞到你','让沙地隔在你和油鬼仔之间，等红线锁定再横移。')
+    case 'bare':return hit('滑行命中时巷心没有沙','开场先拉绳铺沙。拉绳还在冷却时，等红线锁定再侧闪。')
+    case 'broken':return hit('吟唱已断，你在安全圈外','打断后有 1.85 秒集合，留在真身周围 3.2 米内。')
+    case 'chant':return hit('吟唱未打断，爆发时你没站进亮环','来不及打断时，站进亮环，避开红色圆心。')
+    case 'aligned':return hit('第三扑对准了石柱，也击中了你','对准后等爪痕锁定，再横向闪出扑击路线。')
+    case 'offLine':return hit('第三扑没对准石柱，击中了你','先站到虎人与石柱之间，等方向锁定再侧闪。')
+  }
+  switch(m.cause) {
+    case 'night':return hit('百鬼夜行时你在灯圈外','天一黑就向灯架跑，留在 3.1 米内直到天亮。')
+    case 'thread':return hit('血丝未能及时斩断','独行时连续普攻两次断丝。两人都在场时，由搭档靠近救人。')
+    case 'storm':return hit('雷链爆发时两人相距不足 7 米','雷链连上后立即背向搭档跑，拉开 7 米再回头进攻。')
+    case 'wave':return hit('巨浪经过时你没在缺口内','先横移到箭头指向的缺口，等浪墙经过再追龙首。')
+    case 'mirror':return hit('龙魂分身未被识破','找水面有倒影的真身，进入 3.2 米内普攻。剑客要贴近到 2.45 米。')
+    default:return hit('「'+attacks[m.cause][1]+'」命中你',attacks[m.cause][2])
+  }
+}
+
 // 模型只挑复盘重点，数字、实际招式以及应对方法都从同一份本关战绩和技能表拼出。
 export function reviewText(f:ReviewFacts,focus:Focus) {
   const {stage,job,remaining,won}=f

@@ -1,5 +1,6 @@
 import type { AllyTactic, Battle, BattleInput, Boss, Player } from './combat.ts'
 import { KITS } from './roles.ts'
+import { habit, type Habit } from './movement.ts'
 import { dragonChoices, type dragonNames } from './bossTactics.ts'
 
 export const LAKE = {
@@ -28,6 +29,7 @@ export type LakeState = {
   ready:[boolean,boolean]
   combined?:boolean
   move?:DragonMove,origin?:Point,gapX?:number,sweep?:number,startYaw?:number
+  response?:Habit
   shades?:Point[],coilAngle?:number,goal?:number,meter?:number,success?:boolean
   contributed?:[boolean,boolean]
   // 同一波的四个受击冷却随房间冻结，按主人、搭档、主人灵宠、搭档灵宠排列。
@@ -143,6 +145,7 @@ export function dragonOptions(s:Battle) {
 // 保留每阶段首招。后续按最近两招去重，模型可选择起手，但不能覆盖技能限制和已经排好的追击。
 function nextDragonMove(s:Battle):DragonMove {
   const h=s.lake!
+  delete h.response
   const index=h.sequence++
   if(!index && h.phase!=='finish')return h.phase==='hunt'?'wave':h.phase==='dive'?'coil':'doom'
   if(h.phase==='dive' && index===1)return 'mirror'
@@ -171,6 +174,15 @@ function nextDragonMove(s:Battle):DragonMove {
       opener=move
     } else delete h.intel
     delete h.tactic
+  } else {
+    const read=habit(s)
+    if(read && (read==='paired' || dragonSeat(s)===0)) {
+      const move=read==='paired'?'storm':read==='still'?'vortex':'breath'
+      if(fresh(move)) {
+        opener=move
+        h.response=read
+      }
+    }
   }
   const follow=choices.find(m=>m!==opener && allowed(m) && m!==h.seen.at(-1))
   if(follow) {

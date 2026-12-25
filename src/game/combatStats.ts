@@ -64,9 +64,40 @@ export function hitCause(s:Battle,b?:Boss,origin?:Pick<BattleEvent,'aid'|'flood'
 
 export type Defense={
   evades:number, guards:number, taken:number, hits:number,
-  counts:Partial<Record<HitCause,number>>, lethal?:HitCause, frequent?:HitCause
+  counts:Partial<Record<HitCause,number>>, lethal?:HitCause, frequent?:HitCause, moment?:ReviewMoment
 }
 export const emptyDefense=():Defense=>({evades:0,guards:0,taken:0,hits:0,counts:{}})
+
+// 每席只保留一个本关片段。优先记录第一次需要处理机关或破招的事件，
+// 没遇到这些情况才回看第一次实际扣血。结算时场上的沙地、吟唱和扑击已可能换轮。
+type Detail='sand'|'bare'|'broken'|'chant'|'aligned'|'offLine'
+type ReviewMoment = {time:number} & (
+  | {kind:'theft',amount:number}
+  | {kind:'decoy'}
+  | {kind:'hit',cause:HitCause,amount:number,detail?:Detail}
+)
+
+const challenges=new Set<HitCause>(['night','thread','gaze','storm','mirror','doom','coil'])
+export function trackMoment(row:Defense,s:Battle,e:BattleEvent) {
+  if(e.type!=='illusion' && e.type!=='steal' && e.type!=='hit')return
+  const prev=row.moment
+  if(prev && (prev.kind!=='hit' || prev.detail || challenges.has(prev.cause)))return
+  const time=s.time
+  if(e.type==='illusion' && s.grove)row.moment={time,kind:'decoy'}
+  if(e.target!=='player' || !e.amount)return
+  if(e.type==='steal')row.moment={time,kind:'theft',amount:e.amount}
+  if(e.type!=='hit' || !e.cause)return
+  const cause=e.cause
+  let detail:Detail|undefined
+  if(s.alley && (cause==='slide' || cause==='rush')) {
+    // 同帧先撞人再滑倒时，沙地已被消耗。
+    detail=s.alley.sand || s.events.some(ev=>ev.type==='slip')?'sand':'bare'
+  } else if(s.grove && cause==='blossom')detail=s.grove.broken?'broken':'chant'
+  else if(s.ridge && cause==='crash' && s.boss.targetSeat===(e.seat??0) && !s.events.some(ev=>ev.type==='snare'))
+    detail=s.ridge.pillar===null?'offLine':'aligned'
+  if(!prev || detail || challenges.has(cause))
+    row.moment={time,kind:'hit',cause,amount:e.amount,detail}
+}
 
 // 同招多段按实际扣血次数计。只计成功的闪避和格挡，排除宠物受击和被护盾完全吸收的伤害。
 export function trackDefense(row:Defense,e:BattleEvent,dead:boolean) {

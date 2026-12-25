@@ -250,7 +250,11 @@ export function foley(id: Effect, rate: number): Float32Array {
     case 'heavy':
       thump(0, .41, 1.15, 69)
       noise(.002, .118, .97, 2660, 640)
+      // 先撞上硬面，再让击打的余力沉下去。中低频泛音在手机扬声器上也能听见。
+      ring(.007,.122,.6,375,235)
       thump(.034, .22, .66, 139)
+      ring(.071,.31,.64,118,66)
+      ring(.078,.223,.35,237,78)
       noise(.044, .37, .67, 390, 75, .08, 1.4)
       ring(.015, .34, .44, 735, 75)
       ring(.023, .23, .31, 1390, 280)
@@ -263,6 +267,9 @@ export function foley(id: Effect, rate: number): Float32Array {
       ring(.021,.29,.56,1175,62)
       ring(.038,.27,.33,1760,25)
       ring(.042,.14,.19,2870)
+      // 金芒展开时留一道略晚的短促回响，不额外占用播放声部。
+      ring(.071,.236,.38,2349,28)
+      ring(.079,.184,.24,1175,12)
       break
     case 'fracture':
       // 失衡时先裂后塌，低频与触发破防的那一击错开。
@@ -272,6 +279,8 @@ export function foley(id: Effect, rate: number): Float32Array {
         ring(at,.19,.52,hz,219)
       }
       thump(.079,.39,1.1,78)
+      ring(.095,.34,.67,159,61)
+      noise(.14,.31,.36,1920,265,.11,1.9)
       for(let i=0;i<12;i++) ring(.1+random()*.26,.1,.22,750+2240*random())
       break
     case 'hurt':
@@ -348,6 +357,8 @@ export function foley(id: Effect, rate: number): Float32Array {
     case 'slip':
       noise(0, .181, .83, 1840, 250, .18, 6)
       thump(.142, .36, 1.06, 86)
+      ring(.149,.24,.51,622,170)
+      ring(.181,.27,.49,349,109)
       spray(.146, .37, .71, 34)
       break
     case 'warning':

@@ -50,7 +50,11 @@
     <button id="pause" aria-label="暂停" title="暂停 / P / Esc"><svg viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="3"/></svg></button>
   </div>
   <div class="location">
-    <span id="stage-no">壹</span><b id="stage-name">村口夜市</b> <time id="timer">00:00</time>
+    <span id="stage-no">壹</span><b id="stage-name">村口夜市</b>
+    <strong id="lesson-count"></strong>
+    <time id="timer">00:00</time>
+    <button id="lesson-skip" aria-label="跳过本关引导" aria-keyshortcuts="H" title="跳过引导 · H">跳过 <kbd>H</kbd></button>
+    <div id="lesson-step" role="status"></div>
     <p id="reach" role="status"></p>
   </div>
   <div id="hint" role="status"></div>
@@ -161,6 +165,11 @@
       <div class="journal" tabindex="0" role="region" aria-label="本局战报"></div>
     </details>
     <div id="pause-skills" hidden></div>
+    <details id="lesson-review" hidden>
+      <summary>回看本关引导</summary>
+      <ol></ol>
+      <button id="lesson-toggle" aria-keyshortcuts="H"></button>
+    </details>
     <div class="result-actions">
       <button class="primary" id="resume">继续战斗 <kbd>↵</kbd></button>
       <button hidden class="primary" id="next-stage">前往第二关</button>

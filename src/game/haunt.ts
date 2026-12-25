@@ -1,6 +1,7 @@
 import type { Battle, BattleEvent, Boss, Player } from './combat.ts'
 import { hauntNames, KEEP_FOLLOW, stiltMoves, stiltPairs as pairs } from './bossTactics.ts'
 import { KITS } from './roles.ts'
+import { habit } from './movement.ts'
 
 type Point={x:number,z:number}
 type Seat=0|1
@@ -60,6 +61,7 @@ export function hauntOptions(seen:HauntMove[]) {
 }
 function selectHaunt(s:Battle):HauntMove {
   const h=s.stilts!,last=h.seen.at(-1)
+  delete h.response
   // 血祭优先，不消耗已经排好的下一次常规选招。点灯换轮时仍清空旧建议。
   if(ritualDue(s))return 'ritual'
   const choice=h.tactic
@@ -76,6 +78,15 @@ function selectHaunt(s:Battle):HauntMove {
   if(last && last in pairs) {
     const follow=pairs[last as keyof typeof pairs]
     if(available(h.seen,follow))return follow
+  }
+  // 只改自由起手，保留血祭、模型选招、既定后招和首轮每招都登场的约束。
+  const read=habit(s)
+  if(read && last && choice===undefined && (h.marked===0 || read==='paired')) {
+    const move=read==='still'?'gaze':read==='running'?'thread':'wisps'
+    if(available(h.seen,move)) {
+      h.response=read
+      return move
+    }
   }
   return first ?? h.seen.find(m=>m!=='ritual' && fresh(m))!
 }

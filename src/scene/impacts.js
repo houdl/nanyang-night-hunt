@@ -2,7 +2,7 @@ import * as T from 'three'
 
 const {sin, cos, max, PI} = Math
 const capacity = 6, rays = 12, shards = 18
-const glyph = { spark:0, flash:1, slash:2, seal:3, dart:4, leaf:5, wave:6 }
+const glyph = { spark:0, flash:1, slash:2, seal:3, dart:4, leaf:5, wave:6, heavy:7, critical:8, fracture:9 }
 const gold = 0xffc338
 const palette = { pendekar:0xffac36, bomoh:0xff7723, ranger:0x4af8ef, healer:0x9df954 }
 // 宽度、持续时间与轨迹随动作区分。坐标在触发瞬间固定，命中后不会追着目标跑。
@@ -52,7 +52,7 @@ function streaks() {
         vec2 right = vec2(axis.y,-axis.x)/len;
         if(motif==${glyph.wave}.) {
           center.xyz += mat3(modelViewMatrix)*(p.x*instanceMatrix[0].xyz+p.y*instanceMatrix[1].xyz);
-        } else if(motif==${glyph.flash}. || motif==${glyph.seal}.) {
+        } else if(motif==${glyph.flash}. || motif==${glyph.seal}. || motif>=${glyph.heavy}.) {
           center.xy += mat2(instanceMatrix[0].xy,instanceMatrix[1].xy)*p;
           center.z += .36;
         }else{
@@ -98,6 +98,24 @@ function streaks() {
           float rim=abs(length(p)-.93);
           glow=.42*exp(-38.*rim);
           hot=.8*(1.-smoothstep(.003,.013+.65*fwidth(rim),rim));
+        } else if(shape>=${glyph.heavy}.) {
+          // 重击留下对向弧，暴击是金色四芒，破防则像一圈崩开的碎甲。
+          float r=length(p), edge, mask;
+          if(shape==${glyph.critical}.){
+            float star=max(d.x,d.y)+3.6*min(d.x,d.y);
+            edge=abs(star-.93);
+            mask=smoothstep(.2,.57,r);
+          }else if(shape==${glyph.fracture}.){
+            float a=atan(p.y,p.x+.00001)*1.90986;
+            float split=fract(a);
+            edge=abs(r-.68-.083*cos(floor(a)*2.4)-.13*split);
+            mask=smoothstep(.03,.17,split)*(1.-smoothstep(.69,.99,split));
+          }else{
+            edge=abs(r-.81);
+            mask=smoothstep(.29,.71,d.x);
+          }
+          glow=mask*.48*exp(-24.*edge);
+          hot=mask*(1.-smoothstep(.014,.04+.72*fwidth(edge),edge));
         } else {
           float point = abs(p.y-.22);
           glow = (1.-d.y)*exp(-4.*d.x);
@@ -263,6 +281,16 @@ export function createImpacts(scene, reduced=false) {
           }
         }
         if(job)used+=signature(fx,radius,t,energy)
+        // 从原有火花里分出一张面片，晚于接触亮芯展开，近战和俯视都能看清轮廓。
+        if(kind==='heavy'||kind==='critical'||kind==='fracture'){
+          const spread=1-energy**3
+          dot.position.set(x,height,z)
+          dot.rotation.set(0,0,kind==='critical'?.39-.26*spread:kind==='fracture'?.38*spread:.25)
+          dot.scale.setScalar(radius*(.47+spread*(kind==='fracture'?1.14:.88)))
+          tint.copy(gilded?amber:color).multiplyScalar(Math.min(1,t*12)*energy)
+          add(glow,glyph[kind])
+          used++
+        }
         for(let i=used;i<rays;i++){
           const a=i*2.4+x+z, speed=.71+.14*(i%5)
           const r=radius*speed*(.11+2.39*t)

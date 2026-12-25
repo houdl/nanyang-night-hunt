@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { allowedOrigin } from './origin.mjs'
+import { costMicros, dailyBudget, isMiniMaxFlash, maxOutputTokens } from './modelBudget.mjs'
 import { reviewKey, reviewPrompt, validReview } from './review.mjs'
 import { professions } from '../src/game/character.ts'
 import { lessonsFor, petFor, petSpecies, situations, tactics } from '../src/game/petPlans.ts'
@@ -381,8 +382,6 @@ function bossPrompt(o) {
   }
 }
 
-const isMiniMaxFlash=model=>model?.toLowerCase()==='minimax-m3.1-flash'
-
 // 只接受实际报告的计数。没有明细时不反推，有完整明细时可直接相加。
 function tokenUsage(usage,model) {
   const valid=n=>Number.isSafeInteger(n) && n>=0
@@ -396,7 +395,7 @@ function tokenUsage(usage,model) {
   // 公开价每百万输入 1 元、输出 4 元。以百万分之一元累计，未计网关差价与缓存优惠。
   // https://minimax.cn/blog/minimax-m31f
   if(isMiniMaxFlash(model) && (valid(input) || valid(output))) {
-    const cost=(input??0)+4*(output??0)
+    const cost=costMicros(input??0,output??0)
     if(valid(cost))tokens.costMicros=cost
   }
   return tokens
@@ -412,7 +411,11 @@ function readChoice(answer,mayKeep=false) {
   if(Number.isInteger(choice) && choice>=0 && choice<3) return choice
 }
 
-async function choose(model,encounter,send) {
+function binaryChoice(encounter) {
+  return (encounter.decision && !encounter.joint) || encounter.review?.choices.length===2
+}
+
+function requestBody(model,encounter) {
   const {stage,job,situation}=encounter
   const boss=stage===4 ? '珍尼湖巨龙，穿过浪墙、击碎龙鳞、靠倒影识破分身，协力打断灭世，最终狂暴时可继续攻击或双灵合击' :
     stage===3 ? '高脚屋飞头降，离体追击月印目标，另一人点灯迫使其回返失衡' : stage===1 ? '小鬼，扑击、闪现和远程盾' : '油鬼仔，直线滑行，沙地可使其失衡'
@@ -474,28 +477,38 @@ async function choose(model,encounter,send) {
   }
   const actor=encounter.decision==='answer' ? {boss:stage===1?'油鬼仔':aidName(stage)} :
     encounter.review || encounter.kind || encounter.mate || situation ? {enemy:boss} : {boss}
-  const binary=(encounter.decision && !encounter.joint) || encounter.review?.choices.length===2
   const format=encounter.eligible ? '请直接返回 JSON，只能为 '+encounter.eligible.map(choice=>JSON.stringify({choice})).join(' 或 ')+'。' :
-    binary ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
+    binaryChoice(encounter) ? '请直接返回 JSON，只能为 {"choice":0} 或 {"choice":1}。' :
     '请直接返回 JSON，只能为 {"choice":0}、{"choice":1} 或 {"choice":2}。'
+  return JSON.stringify({
+    model:model.model,max_tokens:maxOutputTokens,reasoning_effort:'low',response_format:{type:'json_object'},
+    messages:[
+      {role:'system',content:task+format},
+      {role:'user',content:JSON.stringify({...actor,role:professions.find(p=>p.id===job).name,...context})},
+    ],
+  })
+}
+
+async function choose(model,encounter,send,body) {
   const response=await send(model.endpoint,{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(encounter.decision ? PURSUIT.decisionTime*1000 : 12500),
     headers:{'Authorization':'Bearer '+model.key,'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:model.model,max_tokens:1024,reasoning_effort:'low',response_format:{type:'json_object'},
-      messages:[
-        {role:'system',content:task+format},
-        {role:'user',content:JSON.stringify({...actor,role:professions.find(p=>p.id===job).name,...context})},
-      ],
-    }),
+    body,
   })
   const result=await response.json()
   const choice=response.ok ? readChoice(result?.choices?.[0],encounter.eligible?.includes(KEEP_FOLLOW)) : undefined
-  return {choice:binary && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage,model.model)}
+  return {choice:binaryChoice(encounter) && choice===2 ? undefined : choice,tokens:tokenUsage(result?.usage,model.model)}
+}
+
+// 生产、开发和预览共用付费入口。模型未启用时不会创建账本文件。
+export function servicePlanner(env,file,send=fetch,clock=Date.now) {
+  return petPlanner(readPetModel(file,env),send,clock,dailyBudget(env.NIGHT_HUNT_BUDGET_DIR))
 }
 
 // 只有第一次请求计入用量。后续缓存命中，包括正在等待同一响应的请求，都不重复计数。
-export function petPlanner(model,send=fetch,clock=Date.now) {
+export function petPlanner(model,send=fetch,clock=Date.now,reserve) {
+  // 直接使用默认网络传输的调用方也必须走持久化预算。
+  if(send===fetch && !reserve)reserve=dailyBudget(process.env.NIGHT_HUNT_BUDGET_DIR)
   const cache=new Map()
   let inflight=0, windowStart=clock(), count=0
   let lastSweep=windowStart
@@ -522,11 +535,15 @@ export function petPlanner(model,send=fetch,clock=Date.now) {
     if(existing) cache.delete(id)
     if(now-windowStart>=3600000) { windowStart=now; count=0 }
     if(count>=AGENT_CONFIG.hourlyLimit || inflight>=AGENT_CONFIG.maxConcurrent) return finish('limit')
+    const body=requestBody(model,context)
+    const settle=reserve?.(model.model,body,now)
+    if(reserve && !settle)return finish('limit')
     count++
     inflight++
     // 单个玩家离场不取消其他人正在共用的模型请求。
     const entry={until:now+ttl}
-    entry.result=choose(model,context,send).catch(()=>({})).then(result=>{
+    entry.result=choose(model,context,send,body).catch(()=>({})).then(result=>{
+      settle?.(result.tokens)
       if(result.choice===undefined) entry.until=clock()+60000
       return result
     }).finally(()=>{inflight--})

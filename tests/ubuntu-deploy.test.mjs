@@ -42,6 +42,7 @@ esac`)
 test('切到 80 复用远端镜像和配置，游戏校验使用不带默认端口的地址', t => {
   const {status,stderr,stdout,log} = deploy(t,{port:80})
   assert.equal(status,0,stderr)
+  assert.ok(log.includes('--mount type=volume,source=nanyang-night-hunt-demo-budget,target=/data'))
   assert.match(log,/NIGHT_HUNT_PUBLIC_ORIGIN=http:\/\/192\.0\.2\.10 -p 0\.0\.0\.0:80:3000 sha256:existing/)
   assert.match(stdout,/^probe http:\/\/192\.0\.2\.10$/m)
   assert.match(log,/Health\.Status[^\n]*candidate\nstop previous/)

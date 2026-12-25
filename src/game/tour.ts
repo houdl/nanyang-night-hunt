@@ -1,5 +1,5 @@
 import { carryAidWounds } from './aid.ts'
-import { emptyDefense, trackDefense, type Defense } from './combatStats.ts'
+import { emptyDefense, trackDefense, trackMoment, type Defense } from './combatStats.ts'
 import type { Battle } from './combat'
 import type { AgentUsage } from './agentUsage'
 
@@ -50,6 +50,7 @@ export function trackTour(state:Battle) {
   if(!state.tour)return
   for(const e of state.events) {
     const row=state.tour.current[e.seat??0]
+    trackMoment(row.defense,state,e)
     if(e.target==='player') {
       const victim=e.seat===1 ? state.partner : state.player
       trackDefense(row.defense,e,victim?.hp===0)

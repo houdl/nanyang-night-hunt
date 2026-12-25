@@ -67,6 +67,7 @@ function summon(s:Battle,id:0|1,createOil:()=>Boss) {
   oil.yaw=Math.atan2(p.x-oil.x,p.z-oil.z)
   // 保留存活小鬼的编号，旧目标上的弹体和灵宠攻击不能转移到援军。
   s.shots=s.shots.filter(shot=>shot.bossId!==slot)
+  if(s.teamwork?.opening?.id===slot)delete s.teamwork.opening
   for(const player of [s.player,s.partner]) {
     if(player?.petAttack?.bossId===slot)delete player.petAttack
   }

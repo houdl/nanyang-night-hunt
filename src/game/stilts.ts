@@ -1,3 +1,4 @@
+import type { Habit } from './movement.ts'
 import { STILTS } from './rules.ts'
 import type { AllyTactic, Battle, BattleInput, Player } from './combat.ts'
 import { HAUNT, type HauntCast, type HauntMove } from './haunt.ts'
@@ -15,6 +16,7 @@ export type StiltState = {
   tactic?: 0 | 1 | 2
   executing?: 0 | 1 | 2
   cast?:HauntCast
+  response?:Habit
   seen:HauntMove[]
   casts:number
   sacrificed?:true

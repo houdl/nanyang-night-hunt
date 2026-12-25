@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three'
 
 const { smoothstep } = MathUtils
-const strength = { light:.39, heavy:.76, critical:1 }
+const strength = { light:.39, heavy:.82, critical:1, fracture:1.18 }
 
 export function breaksGuard(type,boss) {
   return type==='stun' || type==='slip' || type==='dragonBreak' || (type==='snare' && boss.action==='stunned')
@@ -23,7 +23,7 @@ export function strikeMotion(reduced) {
     if (type==='hit' && target==='boss' && impact && !seat) {
       power = strength[impact]
       if (actor?.job==='pendekar' && ['attack','counter','dash'].includes(actor.action)) {
-        held = { at:time, duration:.065*power, action:actor.action, combo:actor.combo }
+        held = { at:time, duration:impact==='light'?.024:.079*power, action:actor.action, combo:actor.combo }
       }
     } else if (breaksGuard(type,boss)) power=1.1
     else if (!seat && type==='guard') power=.7
@@ -82,35 +82,40 @@ export function bossReaction(model,reduced) {
     const m=node.material
     if (m?.emissive && !m.transparent && !surfaces.has(m)) surfaces.set(m,m.emissive.clone())
   })
-  let started=-Infinity, power=0, flash=false, deflection=0
+  let started=-Infinity, power=0, flash=false, deflection=0, duration=0
   function restore() {
     if (!flash) return
     for (const [material,original] of surfaces) material.emissive.copy(original)
     flash=false
   }
   function strike(impact,angle,time,liftJaw=false) {
-    if (reduced || (time===started && power>=strength[impact])) return
+    // 同时破防和命中只保留一次后仰，队友紧跟的轻击不会截掉破防动作。
+    if (reduced || (time>=started && time-started<.086 && power>=strength[impact])) return
     started=time
     power=strength[impact]
-    deflection=liftJaw ? .22 : model.head ? .082 : .14
+    duration=impact==='fracture'?.34:impact==='light'?.18:.245
+    deflection=liftJaw ? .22 : model.head ? .097 : .17
     axis.set(Math.cos(angle),0,-Math.sin(angle))
   }
   function apply(time,alive) {
     const age=time-started
-    if (age<0 || age>=.245) return
-    const bloom=power*(1-smoothstep(age,0,.122))
+    if (age<0 || age>=duration) return
+    const bloom=Math.min(1,power)*(1-smoothstep(age,0,.113))
     if (bloom>0) {
       for (const [material,original] of surfaces) {
         original.copy(material.emissive)
-        material.emissive.r+=bloom*.54
-        material.emissive.g+=bloom*.28
-        material.emissive.b+=bloom*.085
+        material.emissive.r+=bloom*.41
+        material.emissive.g+=bloom*.23
+        material.emissive.b+=bloom*.074
       }
       flash=true
     }
     if (alive) {
-      const recoil=power*smoothstep(age,0,.043)*(1-smoothstep(age,.043,.245))
-      pivot.rotateOnWorldAxis(axis, recoil*deflection)
+      // 冲击先推开上身，短暂绷住后回弹。只有模型转动，判定点和预警位置不变。
+      const t=age/duration
+      const push=smoothstep(age,0,.041)*(1-smoothstep(t,.28,.76))
+      const settle=.14*smoothstep(t,.55,.77)*(1-smoothstep(t,.77,1))
+      pivot.rotateOnWorldAxis(axis,power*(push-settle)*deflection)
     }
   }
   function reset() { restore(); started=-Infinity }

@@ -4,12 +4,13 @@ import type { AgentUsage, UsageBucket } from '../game/agentUsage.ts'
 import { agentSummary } from '../game/agentSummary.ts'
 import { liveBossOrders } from '../game/bossDecisions.ts'
 import { combatStats } from '../game/combatStats.ts'
-import { remainingPercent, reviewFacts, reviewText } from '../game/review.ts'
+import { lossMoment, remainingPercent, reviewFacts, reviewText } from '../game/review.ts'
 import { getProfession } from '../game/character.ts'
 import { petSkills, type PetMove } from '../game/petCombat.ts'
 import { petNames } from '../game/petPlans.ts'
 import { petRoster } from './petLifeHud.ts'
 import { showDecisions } from './decisions.ts'
+import { battleClock } from './battleClock.ts'
 
 // 评级只用于本关复盘，和竞速成绩、解锁条件无关。通关看承伤，未通关看首领剩余生命。
 export function stageGrade(won:boolean,remaining:number,taken:number,maxHp:number,contributed:boolean) {
@@ -62,7 +63,7 @@ export function stageReview(state:Battle,seat:Seat) {
   const grade=stageGrade(won,remaining,stats.taken,state.player.maxHp,!!(split.total || assists))
   const threat=stats.lethal??stats.frequent
   return {
-    stats,won,grade,remaining,split,assists,teammate,threat,
+    stats,won,grade,remaining,split,assists,teammate,threat,moment:lossMoment(state,seat),
     warning:threat && (stats.lethal?'致命一击':'最常受击')+'　'+threat.boss+' · '+threat.move,
     rating:won?'胜利获得 A。有伤害或操作过机关时，承伤不超过最大生命的一半为 A+，零承伤为 S。':
       '按首领剩余生命评级。10% 以内为 B+，30% 以内为 B，60% 以内为 C，其余为 D。',
@@ -126,7 +127,7 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
       put('review-source',labels[selected?.source??'local'])
       const advice=reviewText(facts,selected?.focus??facts.choices[0])
       put('review-text',advice)
-      note.hidden=!facts.won && !!note.textContent && advice.includes(note.textContent)
+      note.hidden=!facts.won && !note.classList.contains('loss-moment') && !!note.textContent && advice.includes(note.textContent)
     }
     const model=meter.review?.model
     const entries=[['首领',meter.boss],['灵宠',meter.pet],['提示',meter.hint],['队友',meter.ally],['复盘',meter.review]] as const
@@ -152,13 +153,14 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
     history.open=false
     record.hidden=false
     note.hidden=false
+    note.classList.toggle('loss-moment',!!view?.moment)
     hit.hidden=true
     if(!view) {
       history.before(lessons,usage)
       return
     }
     detail.append(lessons,usage)
-    const {stats,grade,won,remaining,split,assists,teammate,threat,warning,rating}=view
+    const {stats,grade,won,remaining,split,assists,teammate,threat,warning,rating,moment}=view
     const {mine,ally}=petRoster(state,seat)
     const p=state.player,pet=petNames[mine]
     put('result-grade',grade)
@@ -174,11 +176,20 @@ export function createRecap(root:HTMLElement,partySeat?:Seat) {
       hit.hidden=false
       hit.children[0].textContent=warning
       hit.children[1].textContent=won?'你倒地后，队友完成讨伐':'本关命中你 '+threat.hits+' 次'
-      if(!won)note.textContent=threat.tip
+      if(!won && !moment)note.textContent=threat.tip
+    }
+    if(moment) {
+      const time=root.ownerDocument.createElement('time')
+      time.textContent=(state.pursuit?'联战 ':'')+battleClock(moment.time)
+      const next=root.ownerDocument.createElement('strong')
+      next.textContent='下一局'
+      note.replaceChildren(time,moment.event+'。',root.ownerDocument.createElement('br'),next,moment.next)
     }
     const frequent=stats.frequent
-    put('recap-insight',frequent && (won || frequent.boss!==threat?.boss || frequent.move!==threat?.move)
-      ? '最常受击　'+frequent.boss+' · '+frequent.move+' 命中你 '+frequent.hits+' 次。'+frequent.tip : '')
+    const insight=moment && stats.lethal && moment.next!==stats.lethal.tip ?
+      '致命一击　'+stats.lethal.move+'。'+stats.lethal.tip : ''
+    put('recap-insight',insight+(frequent && (won || frequent.boss!==threat?.boss || frequent.move!==threat?.move)
+      ? '最常受击　'+frequent.boss+' · '+frequent.move+' 命中你 '+frequent.hits+' 次。'+frequent.tip : ''))
     put('damage-total','伤害 '+split.total)
     put('hunter-name','你 · '+getProfession(p.job).name)
     put('pet-name','灵宠 · '+pet)

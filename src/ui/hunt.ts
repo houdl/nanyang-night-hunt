@@ -3,6 +3,8 @@ import { wildHint } from './wildHud'
 import { nightRoute } from '../game/nightRoute'
 import { localBattle } from '../game/localBattle'
 import { covering } from '../game/challenge'
+import { firstHunt } from './firstHunt'
+import './firstHunt.css'
 import type { GameAudio } from '../audio/gameAudio'
 import { ALLEY, canPullSand, inOil, nearestRope, nearRope } from '../game/alley'
 import { KITS, bosses, companionFor, inSkillArea, isAreaSkill, RULES, sandProtects, stepBattle, stepDuoBattle, timeToImpact } from '../game/combat'
@@ -26,6 +28,7 @@ import { aidButtonY, aidResult } from './aidHud'
 import { allyDirector, type AllyObservation } from '../game/allyDirector'
 import { createAgentHud } from './agentHud'
 import { allyOrder } from './allyHud'
+import { allyCall } from './allyCall'
 import { createPetGuide, requestHint } from '../game/pet'
 import { petDirector, requestPetOrder } from '../game/petDirector'
 import { browserLedger, petLedger } from '../game/petExperience'
@@ -178,6 +181,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const combo=comboDisplay(byId('hit-chain'),reduced)
   let state:Battle = duo?.first ?? fresh()
+  const lesson=party?undefined:firstHunt(root,stage,state.player.job,touch)
   if(!party)startTourStage(state,prior,!!prior)
   prior=undefined
   let firstMarked=linked && cleared(1)
@@ -310,7 +314,8 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
   const mechanism=lake?lakeHud:stilts?stiltHud:undefined
   const updateRoles=mechanism?.(root,arena,!!party,touch)
   if(mode==='ai')byId('ally-order').insertAdjacentHTML('beforeend',
-    '<b id="ally-cover">AI 自保中</b><span id="ally-resume">走位命中或用技能恢复协战</span>')
+    '<b id="ally-cover">AI 自保中</b><span id="ally-resume">走位命中或用技能恢复协战</span><span id="ally-call"></span>')
+  const callout=mode==='ai'?byId('ally-call'):undefined
   function updateAlly() {
     const advice=allyOrder(state,meter.ally,!party || (allowsAI() && party.online && !party.room.connected[1-party.seat]))
     allyBox.classList.toggle('managed',!!advice)
@@ -398,6 +403,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       lastPhase=phase
       lastRefresh=elapsed
       showEnemies(state,foes,target)
+      lesson?.render(state)
       set(reach,phase==='active' && !groveGuarded(state.grove) && (!mechanism || state.stilts?.phase==='exposed' || (lake && state.lake?.move!=='mirror')) ? rangeHint(p,b,state.shades.length,state.time<reachUntil?reachEvent:undefined) : '')
       const tip=phase==='active' && p.hp && (!party || online()) ? petGuide.read(state,touch) : undefined
       assist=agents.render(state,meter,tip,party?.tactics)
@@ -407,6 +413,14 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         allyBox.classList.toggle('covering',defensive)
         if(defensive)allyBox.classList.add('managed')
         else if(!updateRoles)updateAlly()
+        if(callout) {
+          const call=phase==='active'?allyCall(state):undefined
+          if(call) {
+            allyBox.classList.add('managed')
+            if(allyBox.dataset.call!==call.tone)allyBox.dataset.call=call.tone
+          } else if(allyBox.dataset.call)delete allyBox.dataset.call
+          set(callout,call?.text??'')
+        }
         life(mate,allyHp,allyShield)
         byId('ally-bar').style.transform='scaleX('+mate.hp/mate.maxHp+')'
       }
@@ -578,6 +592,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       node.className=guestHit?'guest-hit':support?type:type==='guard'||energyEvent||ally?'spirit':target
       if (strike) {
         node.dataset.impact=event.impact ?? 'tick'
+        if (event.linked)node.classList.add('linked')
         if (ally) node.classList.add('partner-hit')
       }
       node.textContent=guestHit?(alley?'血咒':'潮息')+' · '+(ally?'队友':'你')+' −'+amount:
@@ -619,6 +634,9 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
         // 直接出招可以打断演出，仍把这一次输入传给控制器。
         skip()
       }
+    } else if (lesson && e.code==='KeyH' && (phase==='ready' || phase==='active')) {
+      e.preventDefault()
+      lesson.toggle()
     } else if ((paused || phase==='settled') && e.code==='KeyB') {
       e.preventDefault()
       byId('return').click()
@@ -651,6 +669,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     byId('result').textContent=isPause?(party?'协战菜单':'暂歇片刻'):
       win ? lake ? (combinedVictory(state)?(hasPartner?'双灵弑龙':'灵宠弑龙'):'巨龙伏诛') : linked && alley ? '联战胜利' : '讨伐成功' : '讨伐失败'
     pauseSkills.hidden=!isPause
+    lesson?.review(isPause)
     byId('result-note').textContent=isPause ? tips.hold+'，命中回复能量。':
       win ? '已解锁第二关 · 雨后巷道。':
       '避开红色预警，等小鬼扑空后再反击。'
@@ -726,6 +745,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
     root.classList.remove('finale','finishing')
     combo.reset()
     sound.scene(place,'ready')
+    lesson?.restart()
     if(!party)startTourStage(next,state)
     state=next
     timing.reset()
@@ -955,6 +975,7 @@ export function mountHunt(outfit: Outfit, sound: GameAudio, leave: (map?:boolean
       }
       if(allyBrain) stepDuoBattle(state,[input,allyBrain.input(state,input)],pace)
       else stepBattle(state,input,pace)
+      lesson?.observe(state,input)
       trackTour(state)
       director.observe(state)
       allyPet?.observe(state)

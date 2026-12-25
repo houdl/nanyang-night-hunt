@@ -6,6 +6,7 @@ type Point={x:number,z:number}
 export type RidgeState={
   phase:'transform'|'windup'|'pounce'|'recover'|'exposed'
   strike:1|2|3, cycle:number, pillar:number|null, hitMask:number
+  dodgeSide?:number, dodged?:true, intercept?:number
 }
 export const RIDGE={
   bossHp:1220, width:2.2, lockAt:.63, pillarRadius:.76, transform:1.8, exposed:4.6,
@@ -34,10 +35,14 @@ function aim(s:Battle) {
   if(!s.partner?.hp)b.targetSeat=0
   else if(!s.player.hp)b.targetSeat=1
   const p=b.targetSeat?s.partner!:s.player
-  b.yaw=Math.atan2(p.x-b.x,p.z-b.z)
+  // 只在亮爪阶段封惯用闪避侧，锁定后与普通短扑使用同一条轨迹。
+  const angle=Math.atan2(p.x-b.x,p.z-b.z)
+  const offset=r.intercept && !b.targetSeat?r.intercept*1.65:0
+  const x=p.x-b.x+Math.cos(angle)*offset,z=p.z-b.z-Math.sin(angle)*offset
+  b.yaw=Math.atan2(x,z)
   const dx=Math.sin(b.yaw),dz=Math.cos(b.yaw)
   const edge=distanceToEdge(b,dx,dz)
-  let length=Math.min(edge,Math.hypot(p.x-b.x,p.z-b.z)+1.5,8)
+  let length=Math.min(edge,Math.hypot(x,z)+1.5,8)
   r.pillar=null
   if(r.strike===3) {
     // 第三扑越过诱饵一直扑到场边。预警和实际运动共用这个截断后的终点。
@@ -67,6 +72,13 @@ function wind(s:Battle) {
   clearPillars(b,1.05)
   r.hitMask=0
   b.targetSeat=s.partner?.hp && (r.cycle%2===0 || !s.player.hp)?1:0
+  delete r.dodged
+  delete r.intercept
+  // 连续两次向同侧躲短扑，下一次只预判一次。第三扑始终可以正常引向石柱。
+  if(!b.targetSeat && r.strike!==3 && Math.abs(r.dodgeSide??0)>=2) {
+    r.intercept=Math.sign(r.dodgeSide!)
+    delete r.dodgeSide
+  }
   enter(s,'windup',(r.strike===3?2.35:1.2)*(b.enraged ? .86 : 1))
   aim(s)
 }
@@ -78,6 +90,15 @@ type Effects={
 }
 export function updateRidge(s:Battle,before:number,fx:Effects) {
   const r=s.ridge!,b=s.boss
+  if(!b.targetSeat && r.strike!==3 && !r.dodged &&
+    ((r.phase==='windup' && before>=RIDGE.lockAt) || r.phase==='pounce') && s.player.action==='dodge') {
+    const side=Math.sin(s.player.yaw-b.yaw)
+    if(Math.abs(side)>.6) {
+      const last=r.dodgeSide??0
+      r.dodgeSide=(last*side>0?last:0)+Math.sign(side)
+      r.dodged=true
+    }
+  }
   switch(r.phase) {
     case 'transform':
       if(b.progress===1)wind(s)
@@ -106,6 +127,7 @@ export function updateRidge(s:Battle,before:number,fx:Effects) {
       b.x=endX
       b.z=endZ
       if(s.status!=='playing')return
+      if((net || b.progress===1) && !b.targetSeat && r.strike!==3 && !r.dodged)delete r.dodgeSide
       if(net) {
         fx.snare(s,b,net)
         r.phase='exposed'

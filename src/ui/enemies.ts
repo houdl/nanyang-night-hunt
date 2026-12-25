@@ -5,6 +5,7 @@ import { wildIntent } from './wildHud.ts'
 import { LAKE } from '../game/lake.ts'
 
 type Boss = Battle['boss']
+const responses={paired:'反制抱团',still:'反制站桩',running:'拦截游走'}
 
 function set(node: HTMLElement, text: string) {
   if (node.textContent!==text) node.textContent=text
@@ -40,7 +41,7 @@ export function lakeStrategy(state:Battle) {
   const sample=intel ? '选招时 · '+(intel.pairGap===99?'目标距龙 '+intel.gap+' 米':'两人相距 '+intel.pairGap+' 米')+'\n' : ''
   if(move) {
     const note=(executing===undefined?'':sample)+dragonNames[move]+(follow?' → '+dragonNames[follow]:combo===2?' · 追击':'')
-    return {status:executing===undefined?'本地':'AI 执行中',note}
+    return {status:lake.response?responses[lake.response]:(executing===undefined?'本地':'AI 执行中'),note}
   }
   if(executing!==undefined && follow)return {status:'AI 执行中',note:'追击 · '+dragonNames[follow]}
   if(tactic!==undefined)return {status:'AI 已选招',note:sample+'准备'+dragonNames[dragonChoices[tactic]]}
@@ -60,7 +61,7 @@ export function stiltStrategy(state:Battle,pending:boolean) {
     else if(pending)note='AI 正在筹划下轮'
     return {status:'合体失衡',note}
   }
-  if(h.cast)return {status:h.executing!==undefined?'AI 执行中':'本地',note:(h.light?'灯下反击 · ':'')+hauntNames[h.cast.move]}
+  if(h.cast)return {status:h.response?responses[h.response]:(h.executing!==undefined?'AI 执行中':'本地'),note:(h.light?'灯下反击 · ':'')+hauntNames[h.cast.move]}
   if(h.phase==='return')return {status:'回返',note:'灯火召回飞头'}
   if(h.light)return {note:'灯已亮 · 提防反击'}
   if(h.tactic!==undefined)return {status:'AI 已选招',note:'准备'+hauntNames[stiltMoves[h.tactic]]}

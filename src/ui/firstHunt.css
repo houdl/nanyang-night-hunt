@@ -1,0 +1,39 @@
+/* 借用地名与计时所在的右上角，中央预警和下方出招提示始终独立。 */
+.location:not(.guided) :is(#lesson-count,#lesson-step,#lesson-skip),
+.location.guided :is(#stage-no,#stage-name) { display:none }
+.location.guided {
+  display:grid; grid-template-columns:1fr auto auto; gap:2px 10px;
+  border-right:2px solid var(--teal); padding-inline:10px 6px;
+  background:linear-gradient(90deg,#04192496,#031822ed);
+  font:600 14px/1.4 system-ui; letter-spacing:0; white-space:nowrap;
+}
+.guided #timer { padding-left:0; border:0 }
+#lesson-count { color:var(--teal); font-size:13px }
+#lesson-skip { color:var(--gold); min-height:28px; padding-inline:5px; font-size:13px }
+#lesson-skip:hover { background:#ffdc8d22 }
+#lesson-step { grid-column:1/-1; text-align:right; padding-bottom:4px }
+#lesson-review { border-block:1px solid #ffdf9540; margin:10px 0; line-height:1.6; font-size:14px }
+#lesson-review summary { cursor:pointer; color:var(--gold); padding:9px }
+#lesson-review ol { text-align:left; padding-left:2em }
+#lesson-review li::marker { color:var(--teal) }
+#curtain #lesson-toggle { color:var(--teal); letter-spacing:.04em; min-height:40px }
+#curtain:has(#lesson-review:not([hidden])) { align-items:safe center; touch-action:pan-y }
+@media (pointer:coarse),(max-width:940px),(max-height:560px) {
+  #lesson-skip kbd { display:none }
+}
+@media (max-width:940px),(max-height:560px) {
+  .location.guided { top:calc(var(--top) + 38px); padding-inline:4px; gap:0 6px; font-size:12px }
+  #lesson-count,#lesson-skip { font-size:11px }
+  #lesson-skip { min-width:35px; min-height:25px }
+  #lesson-step { padding-bottom:1px }
+}
+@media (min-width:611px) and (max-height:400px) {
+  #hud:has(.guided) #ally[hidden] ~ #boss-feed { top:calc(var(--top) + 104px) }
+}
+@media (max-width:539px),(max-width:610px) and (min-height:481px) {
+  #hud:has(.guided) #enemy { top:calc(var(--top) + 115px) }
+  #hud:has(.guided) .agent-feed { top:calc(var(--top) + 218px) }
+}
+@media (max-width:365px) {
+  .location.guided { gap:0 4px }
+}

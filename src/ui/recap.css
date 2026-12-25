@@ -26,6 +26,8 @@
 #review-hit strong { font:700 18px/1.4 var(--serif); color:#ffc29c; letter-spacing:.05em }
 #review-hit span { color:var(--muted); font-size:.93em }
 #curtain.settlement #result-note { font-size:16px; text-wrap:balance; color:#fff1d4; line-height:1.6 }
+#result-note.loss-moment time,#result-note.loss-moment strong { color:var(--jade); font-variant-numeric:tabular-nums; margin-right:.55em; white-space:nowrap }
+#result-note.loss-moment strong { color:var(--gold); font-family:var(--serif) }
 #recap {
   display:grid; grid-template-columns:1fr 1.16fr; text-align:left;
   border-block:1px solid var(--line); padding-block:var(--space); margin-top:var(--space);

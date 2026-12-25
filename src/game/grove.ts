@@ -5,6 +5,7 @@ type Point={x:number,z:number}
 export type GroveState={
   phase:'chant'|'gather'|'burst'|'exposed'|'recover'
   sites:Point[], real:number, cycle:number, broken:boolean
+  quickBreaks?:number, shifted?:true
 }
 
 export const GROVE={
@@ -61,7 +62,18 @@ function enter(s:Battle,phase:GroveState['phase']) {
 }
 
 export function startGrove(s:Battle) {
-  s.grove=groveOpening((s.grove?.cycle??0)+1)
+  const previous=s.grove
+  const g=groveOpening((previous?.cycle??0)+1)
+  // 玩家连续两轮抢断，真身下一轮从另两个落点中选离玩家更远的一处。
+  // 换位在亮出蕉叶之前完成，揭示后即使玩家靠近也不再偷换真假。
+  if(previous?.broken && previous.quickBreaks) {
+    if(previous.quickBreaks>=2) {
+      const a=(g.real+1)%3,b=(g.real+2)%3
+      g.real=gap(s.player,g.sites[a])>gap(s.player,g.sites[b])?a:b
+      g.shifted=true
+    } else g.quickBreaks=previous.quickBreaks
+  }
+  s.grove=g
   s.boss.kind='pontianak'
   enter(s,'chant')
 }
@@ -75,6 +87,7 @@ export function interruptChant(s:Battle,p:Player) {
     return false
   }
   g.broken=true
+  g.quickBreaks=p===s.player && s.boss.progress<=.55?(g.quickBreaks??0)+1:0
   enter(s,'gather')
   s.events.push({type:'interrupt',target:'boss',seat:p===s.player?0:1,...site})
   return true

@@ -609,8 +609,8 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
         fx.burst({...boss,y:lake?2.86:stilts?1.86:1.05},'victory',gold)
       }
       if (breaksGuard(type,boss)) {
-        enemy.reaction.strike('heavy',boss.yaw+PI,time)
-        fx.burst({...boss,y:lake?2.45:stilts?1.78:.84},'fracture',jade)
+        enemy.reaction.strike('fracture',boss.yaw+PI,time)
+        fx.burst({...boss,y:lake?2.45:stilts?1.78:wild?1.45:.84},'fracture',jade)
       }
     }
     if(spells)spells.event(e,time)
@@ -622,7 +622,7 @@ export function createBattleView(scene, camera, appearance, partnerOutfit, reduc
       } else fx.burst({x,z,y:.95+(boss ? jumpHeight(boss,enemy.oil) : 0)},'guard',shadowColor)
     }
     if(type==='snare')fx.burst({x,z},'pickup',spellColor.net)
-    if(type==='absorb')fx.burst({x,z},'guard',spellColor.shield)
+    if(type==='absorb' || type==='rally')fx.burst({x,z},'guard',spellColor.shield)
     if(type==='cast' && boss){
       if(e.skill==='blink' && !reduced && previousTime>0){
         // 事件在本帧绘制前送达，旧模型的位置仍是闪现起点。

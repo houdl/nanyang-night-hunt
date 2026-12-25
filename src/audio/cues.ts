@@ -220,9 +220,13 @@ export function combatCues(play:PlayEffect) {
         case 'block': play('block',at,gain); break
         case 'burst': play('burst',at,gain); break
         case 'bolt': play('lightning',at,gain); break
-        case 'snare': play('vines',at,.82,.67); break
+        case 'snare':
+          play('vines',at,.82,.67)
+          if(victim.action==='stunned')play('fracture',side,.61,.94)
+          break
         case 'heal': play('bloom',at,.34*gain,1.28); break
         case 'absorb': play('ward',at,gain,.8); break
+        case 'rally': play('ward',at,.85,1.15); break
         case 'cast':
           if (e.skill) release(e.skill,at,gain)
           break

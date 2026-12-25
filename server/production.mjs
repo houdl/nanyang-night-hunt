@@ -7,7 +7,7 @@ import { brotliCompressSync, constants } from 'node:zlib'
 import { useAssetOrigin } from './assets.mjs'
 import { attachCoop } from './network.mjs'
 import { publicOrigins } from './origin.mjs'
-import { petMiddleware, petPlanner, readPetModel } from './pet.mjs'
+import { petMiddleware, servicePlanner } from './pet.mjs'
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -50,7 +50,7 @@ export function createProductionServer({ env = process.env, dist = fileURLToPath
       file.br = brotliCompressSync(file.body, { params: { [constants.BROTLI_PARAM_QUALITY]: 10 } })
     }
   }
-  const planner = petPlanner(readPetModel(undefined, env))
+  const planner = servicePlanner(env)
   const api = petMiddleware(planner, undefined, origins)
   const server = createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')

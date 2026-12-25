@@ -9,12 +9,12 @@ export function wildIntent(s:Battle) {
   if(g) {
     const name={chant:'三影吟唱',gather:g.broken?'吟唱已断 · 集合':'吟唱完成 · 避开红心',
       burst:'幻影爆发',exposed:'真身失衡',recover:'移形换位'}
-    return name[g.phase]+left
+    return (g.phase==='chant' && g.shifted?'变阵 · ': '')+name[g.phase]+left
   }
   if(r) {
     const count='第'+'一二三'[r.strike-1]+'扑'
     const target=b.targetSeat?'队友':'你'
-    if(r.phase==='windup')return count+' · '+(b.progress<RIDGE.lockAt?'追踪':'锁定')+target+left
+    if(r.phase==='windup')return count+' · '+(b.progress<RIDGE.lockAt?r.intercept?'预判':'追踪':'锁定')+target+left
     if(r.phase==='pounce')return count+' · 猛扑'
     if(r.phase==='exposed')return (r.pillar===null?'藤网截停':'撞柱失衡')+left
     return (r.phase==='transform'?'月下化形':'收招')+left
@@ -46,6 +46,7 @@ export function wildHint(s:Battle,hold:string,dodge:string,attack:string,notice:
       if(b.targetSeat)return '队友引敌，避开爪痕'
       if(b.progress>=RIDGE.lockAt || r.phase==='pounce')return '方向已锁定，'+dodge
       if(r.strike===3)return r.pillar===null?'站到虎人与石柱之间':'已对准石柱，等锁定再闪'
+      if(r.intercept)return '它在封你的惯用侧，等锁定后反向闪'
       return '等爪痕锁定，再'+dodge
     }
     if(r.phase==='recover' && r.strike===2)return b.targetSeat?'让队友引虎撞柱':'准备引扑，背靠石柱'

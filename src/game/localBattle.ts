@@ -9,6 +9,7 @@ export function localBattle(job:Profession, mode:LocalMode, stage:Stage, pursuit
   const state=typeof pursuit==='object'?structuredClone(pursuit):
     startStage(job,mode==='ai'?companionFor(job):null,stage,pursuit)
   if(mode==='ai')state.teamwork=beginTeamwork()
+  if(state.stilts || state.lake)state.movement={still:0,running:0,paired:0}
   return state
 }
 

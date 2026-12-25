@@ -17,6 +17,8 @@ node scripts/deploy-ubuntu.mjs ubuntu@192.0.2.10 --install-docker --public
 
 远端仅启动一个 `nanyang-night-hunt-demo` 容器，网页和模型接口共用端口。重新执行会替换本脚本管理的容器。新容器启动失败或内部健康检查超时会尝试恢复旧容器。外部验收失败不会自动回滚，请先检查安全组和访问地址。脚本不会替换其他同名容器。
 
+脚本会把 Docker 卷 `nanyang-night-hunt-demo-budget` 挂载到 `/data`，换容器时保留当天的模型费用记录。在 Ubuntu 上执行 `docker exec nanyang-night-hunt-demo npm run budget` 即可查看。独立试跑站与 Coolify 站点各用自己的账本，每站每天各有 10 元预算。
+
 ## 将已有容器的对外端口切换到 80
 
 在 Mac 的项目目录执行下方命令，将 IP 换成实际地址。服务器需要有空闲的 TCP 80 端口，安全组需允许测试网络访问它。

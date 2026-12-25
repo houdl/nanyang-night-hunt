@@ -1,7 +1,8 @@
-import { beginTeamwork, covering, defendOnly, leadTeam, type Teamwork } from './challenge.ts'
+import { beginTeamwork, covering, defendOnly, leadTeam, linkStrike, rally, type Teamwork } from './challenge.ts'
 import { GROVE, startGrove, updateGrove, interruptChant, groveGuarded, groveSkillLocked, nearestSpirit, type GroveState } from './grove.ts'
 import { RIDGE, startRidge, updateRidge, clearPillars, type RidgeState } from './ridge.ts'
 import { wildAlly } from './wildAlly.ts'
+import { observeMovement, type Movement } from './movement.ts'
 import { RULES } from './rules.ts'
 import { ARENA_RADIUS, distanceToEdge, crossing } from './arenaBounds.ts'
 import { hitCause, type HitCause } from './combatStats.ts'
@@ -117,7 +118,7 @@ export type BattleEvent = {
     | 'ability' | 'heal' | 'absorb' | 'snare' | 'bolt' | 'range' | 'burst' | 'block'
     | 'petCast' | 'petHurt' | 'petHeal' | 'petDown' | 'petRevive' | 'petAid' | 'petDodge'
     | 'collapse' | 'dragonPhase' | 'finalRage' | 'resonate' | 'finish' | 'dragonCast' | 'dragonBreak'
-    | 'interrupt' | 'illusion'
+    | 'interrupt' | 'illusion' | 'rally'
     | 'hauntCast' | 'hauntBreak' | 'hauntFail' | 'hauntHit' | 'hauntHeal'
   hauntMove?:HauntMove
   dragonMove?: DragonMove
@@ -128,6 +129,7 @@ export type BattleEvent = {
   skill?: AreaSkill
   ability?: Ability
   impact?: Strike | 'critical'
+  linked?:true
   target: 'player' | 'boss' | 'pet'
   seat?: Seat
   bossId?: BossId
@@ -136,6 +138,7 @@ export type BattleEvent = {
 }
 export type Battle = {
   teamwork?:Teamwork
+  movement?:Movement
   tour?:import('./tour.ts').Tour
   agentUsage?:import('./agentUsage.ts').AgentUsage
   bossReview?:import('./bossDecisions.ts').BossDecision[]
@@ -438,7 +441,9 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
     damage*=STILTS.huntDamage
     stagger=0
   }
-  const amount = Math.min(cap, Math.round(damage * (weak ? RULES.weaknessBonus : 1)))
+  const base=damage*(weak ? RULES.weaknessBonus : 1)
+  const linked=state.teamwork && direct && strike && cap>Math.round(base) && linkStrike(state,p,b)
+  const amount = Math.min(cap, Math.round(base*(linked?1.35:1)))
   if(lake?.goal && b.action==='windup' && direct) {
     const seat=p===state.player?0:1
     if(lake.contributed)lake.contributed[seat]=true
@@ -448,6 +453,7 @@ function hurtBoss(state: Battle, p: Player, b: Boss, damage: number, stagger: nu
   b.hp -= amount
   if(state.aid?.guest && b===state.boss)reflectAid(state,amount)
   const event:BattleEvent = {type:'hit', target:'boss', amount}
+  if(linked)event.linked=true
   if(typeof source==='string') event.ability=source
   // 保留减伤，去掉标记与失衡加成。取整、残血或阶段上限吃掉全部加成时不显示暴击。
   if(direct && strike && amount>0) event.impact=amount>Math.round(damage/markBonus) ? 'critical' : strike
@@ -2098,6 +2104,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
   if (state.status!=='playing') return
   if(state.teamwork)leadTeam(state,(player.action==='run' || player.action==='attack') &&
     Math.hypot(x-player.x,z-player.z)>dt*.5)
+  if(state.movement)observeMovement(state,Math.hypot(x-player.x,z-player.z),dt)
   if(state.grove || state.ridge) {
     const before=state.boss.progress
     advance(state.boss,dt)
@@ -2143,6 +2150,7 @@ function step(state: Battle, first: BattleInput, second: BattleInput | undefined
     if (player.hp) aim(state, player)
     if (partner?.hp) aim(state, partner)
   }
+  if(state.teamwork)rally(state)
 }
 
 export function stepBattle(state: Battle, input: BattleInput, dt: number): void {

@@ -122,6 +122,7 @@ ${reuse ? 'cat "$folder/.env" >"$file"' : 'cat >"$file"'}
 chmod 600 "$file"
 test "$(wc -l <"$file")" -eq 3
 candidate=$(dc create --label "$owner=managed" --env-file "$file" --restart unless-stopped \
+  --mount type=volume,source="$name-budget",target=/data \
   -e NIGHT_HUNT_PUBLIC_ORIGIN=${origin} -p ${bind}:${port}:3000 "$image")
 if dc container inspect "$name" >/dev/null 2>&1; then
   previous=$(dc inspect -f '{{.Id}}' "$name")
